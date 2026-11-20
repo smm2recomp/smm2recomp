@@ -1,0 +1,175 @@
+"""smm2recompBenchmark (recomp/docs/benchmark.md): the same course, played the same way, on any machine, and a report.
+
+    smm2recompBenchmark.exe [--runs N] [--out DIR] [--timeout S]
+    python -I tools/bench.py --exe <smm2recomp> [--runs N] [--out DIR] [--timeout S]   (what the .exe runs)
+
+It writes the benchmark's course and input (tools/bench_course.py: nothing of the game), plays it N times (2 by
+default: the first compiles the shaders this machine had not compiled yet, the second plays with them cached) with
+the direct boot and the pad script (RECOMP_BOOT_COURSE, RECOMP_PAD_SCRIPT), each run recording every frame
+(RECOMP_BENCH, runtime/bench.c), and writes benchmark-report.txt and .json (tools/bench_report.py) with each run's
+log and frames, into <data folder>/benchmark/<date-time> unless --out says otherwise.
+
+Each run plays on a copy of the saves (LARECOMP_SAVE_DIR): the player's own are never written. The settings are the
+player's own (read only). The shader and pipeline caches are the player's (cache/): the runs add to them, as playing
+does. Nothing goes online: no update check, the course server a closed loopback port, no account. A run that is
+not over after --timeout seconds (default 900) is stopped, with every process it started.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bench_course  # noqa: E402
+import bench_report  # noqa: E402
+
+
+def data_root(exe: Path) -> Path:
+    """The folder the game keeps its files in (runtime/paths.h, in the same order)."""
+    env = os.environ.get("LARECOMP_DATA_ROOT")
+    if env:
+        return Path(env)
+    if (Path.cwd() / "extracted").is_dir():
+        return Path.cwd()
+    if sys.platform == "win32":
+        return exe.parent
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/org.smcraft.smm2recomp"
+    xdg = os.environ.get("XDG_DATA_HOME", "")
+    return Path(xdg if xdg.startswith("/") else Path.home() / ".local/share") / exe.stem
+
+
+def game_running(exe: Path) -> bool:
+    if sys.platform != "win32":
+        return False
+    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe.name}", "/NH"], capture_output=True, text=True)
+    return exe.name.lower() in out.stdout.lower()
+
+
+def stop(p: subprocess.Popen) -> None:
+    """Ends the run and everything it started."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(p.pid, 9)
+        except OSError:
+            p.kill()
+    try:
+        p.wait(30)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+# Inherited settings left out of a run's environment: those that would take it online - the virtual LAN's relay
+# (runtime/net/vlan.c), the built-in server at boot (runtime/net/embed_server.c), the Nextendo sign-in at start (the
+# browser: runtime/ui/online_rows.mm), an OpenCourse World config and its preload test (games/smm2/mods/ocw.c) - and
+# a local Nextendo test server (RECOMP_NEXTENDO_API takes only a local address): none of them is what a run measures
+ONLINE_ENV = ("LARECOMP_LAN_RELAY", "LARECOMP_LAN_ROOM", "LARECOMP_LAN_SLOT", "RECOMP_EMBED_SERVER",
+              "RECOMP_NEXTENDO_SIGN_IN", "RECOMP_NEXTENDO_API", "RECOMP_OCW_CONFIG", "RECOMP_MOD_PRELOAD_TEST_OCW")
+
+
+def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int) -> dict:
+    d = out / f"run{n}"
+    d.mkdir(parents=True, exist_ok=True)
+    save = d / "save"
+    if (root / "save").is_dir():
+        shutil.copytree(root / "save", save, dirs_exist_ok=True)
+    else:
+        save.mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ONLINE_ENV}
+    env.update({
+        "RECOMP_BOOT_COURSE": str(out / "course.dat"),
+        "RECOMP_PAD_SCRIPT": str(out / "bench.pad"),
+        "RECOMP_PAD_EXIT": "1",
+        "RECOMP_BENCH": str(d / "frames.csv"),
+        "LARECOMP_SAVE_DIR": str(save),
+        "RECOMP_NO_UPDATE_CHECK": "1",
+        # Nothing goes online, whatever smm2mods.ini / the network settings say: the mod's course server is a closed
+        # loopback port with no account of the player's (not the built-in server, which fetches from TGRCode; not a
+        # server= of theirs, with their token), and the network backend is "ours", answered by the mod alone
+        # (runtime/net/netcfg.c). The environment comes before the ini files (games/smm2/mods/settings.c).
+        "RECOMP_MOD_COURSES": "server",
+        "RECOMP_MOD_SERVER": "http://127.0.0.1:9",
+        "RECOMP_MOD_TOKEN": "benchmark",
+        "RECOMP_NET_BACKEND": "ours",
+        "SMM2_SEED": "1",
+        "SMM2_SEED_ALL": "1",
+    })
+    log = d / "smm2recomp.log"
+    t0 = time.monotonic()
+    with open(log, "wb") as f:
+        p = subprocess.Popen([str(exe)], cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=f,
+                             stderr=subprocess.STDOUT, start_new_session=sys.platform != "win32")
+        try:
+            while True:
+                try:
+                    code = p.wait(timeout=30)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() - t0 > timeout:
+                        print(f"  run {n}: not over after {timeout} s: stopping it")
+                        stop(p)
+                        code = "timeout"
+                        break
+                    print(f"  run {n}: {time.monotonic() - t0:.0f} s")
+        except KeyboardInterrupt:
+            stop(p)
+            raise
+    secs = round(time.monotonic() - t0, 1)
+    print(f"  run {n}: done in {secs} s (exit {code})")
+    return {"record": str(d / "frames.csv"), "log": str(log), "exit": code, "seconds": secs}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="smm2recompBenchmark", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--exe", type=Path, help="the game (default: smm2recomp[.exe] next to this program's folder)")
+    ap.add_argument("--runs", type=int, default=2, help="how many times to play the course (default 2)")
+    ap.add_argument("--out", type=Path, help="the folder for the report, logs and frames "
+                                             "(default: benchmark/<date-time> in the game's data folder)")
+    ap.add_argument("--timeout", type=int, default=900,
+                    help="seconds a run may take before it is stopped (default 900)")
+    a = ap.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)  # (progress as it comes, also into a pipe or a file)
+    name = "smm2recomp.exe" if sys.platform == "win32" else "smm2recomp"
+    exe = (a.exe or Path(__file__).resolve().parent.parent / name).resolve()
+    if not exe.is_file():
+        print(f"The game is not where it should be: {exe}. Put smm2recompBenchmark next to smm2recomp.")
+        return 2
+    root = data_root(exe)
+    if not (root / "extracted").is_dir():
+        print(f"The game is not set up yet (no {root / 'extracted'}): start {exe.name} once, finish its setup screen "
+              "until the game runs, then run the benchmark again.")
+        return 2
+    if game_running(exe):
+        print(f"{exe.name} is running: close the game first (the benchmark starts it itself).")
+        return 2
+    if a.runs < 1:
+        print("--runs: 1 or more")
+        return 2
+    out = (a.out or root / "benchmark" / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")).resolve()
+    info = bench_course.write(out)
+    print(f"smm2recomp benchmark (course version {info['version']}): {a.runs} run(s), results in {out}")
+    print("The game starts, plays the course by itself and closes; leave the window alone until it is done.")
+    runs = []
+    for n in range(1, a.runs + 1):
+        print(f"Run {n} of {a.runs}")
+        runs.append(run_once(n, exe, root, out, a.timeout))
+    (out / "runs.json").write_text(json.dumps({"root": str(root), "exe": str(exe), "runs": runs}, indent=1) + "\n")
+    print()
+    print(bench_report.write(out, root, runs))
+    print(f"Report: {out / 'benchmark-report.txt'} (and benchmark-report.json; logs and frames in run*/)")
+    return 0 if all(r["exit"] == 0 for r in runs) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

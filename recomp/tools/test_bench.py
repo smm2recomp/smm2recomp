@@ -1,0 +1,132 @@
+"""Tests for the benchmark's course and report (tools/bench_course.py, tools/bench_report.py; docs/benchmark.md).
+usage: make test-bench   (python3 tools/test_bench.py)"""
+
+import json
+import struct
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bench_course  # noqa: E402
+import bench_report  # noqa: E402
+
+MS = 1_000_000
+
+
+def record(frames, end="cleared"):
+    """A frame record as runtime/bench.c writes it: frames are (ns, update, compiles, fbcopies, slow)."""
+    lines = ["# test", "version: test", f"end: {end}", "window: 1280x720", "frame,ns,update,compiles,fbcopies,slow"]
+    lines += [f"{i},{ns},{u},{c},{fb},{int(s)}" for i, (ns, u, c, fb, s) in enumerate(frames)]
+    return "\n".join(lines) + "\n"
+
+
+class Stats(unittest.TestCase):
+    def test_frame_times(self):
+        self.assertEqual(bench_report.frame_times([16 * MS, 33 * MS, 50 * MS]), [16.0, 17.0, 17.0])
+
+    def test_one_percent_low(self):
+        times = [10.0] * 198 + [40.0, 50.0]  # 200 frames: the slowest 1% is the 2 slowest
+        self.assertAlmostEqual(bench_report.one_percent_low(times), 1000 / 45)
+        self.assertAlmostEqual(bench_report.one_percent_low([10.0] * 50 + [20.0]), 50.0)  # fewer than 100: the slowest
+        self.assertAlmostEqual(bench_report.one_percent_low([10.0] * 101 + [30.0]), 1000 / 20)  # 102: 2 frames
+        self.assertEqual(bench_report.one_percent_low([]), 0.0)
+
+    def test_stats(self):
+        # 60 frames of 1/60 s, one update each, then one frame of 100 ms; 3 compiles, 1 copy, the last 30 frames slow
+        frames, ns = [], 0
+        for i in range(61):
+            ns += 100 * MS if i == 60 else MS * 1000 // 60
+            frames.append((ns, i + 1, 3 if i > 10 else 0, 1, i >= 31))
+        s = bench_report.stats(frames)
+        self.assertEqual(s["frames"], 61)
+        self.assertAlmostEqual(s["seconds"], 1.1, places=2)
+        self.assertAlmostEqual(s["avg_fps"], 61 / 1.1, places=0)
+        self.assertEqual(s["slowest_ms"], 100.0)
+        self.assertEqual(s["low_1pct_fps"], 10.0)
+        self.assertAlmostEqual(s["speed_pct"], 100 * 61 / 1.1 / 60, places=0)
+        self.assertEqual((s["compiles"], s["fbcopies"]), (3, 1))
+        self.assertAlmostEqual(s["mode30_pct"], 100 * 30 / 61, places=1)
+        # a part: its counts and time from the frame before it
+        part = bench_report.stats(frames[30:], frames[29])
+        self.assertEqual((part["frames"], part["compiles"], part["fbcopies"]), (31, 0, 0))
+        self.assertAlmostEqual(part["seconds"], 30 / 60 + 0.1, places=2)
+        self.assertEqual(bench_report.stats([]), {"frames": 0})
+
+    def test_parts(self):
+        frames = [(i * MS, u, 0, 0, False) for i, u in enumerate([1, 1, 2, 5, 6, 9, 9, 12])]
+        parts = [{"name": "a", "from": 0, "to": 5}, {"name": "b", "from": 5, "to": 9},
+                 {"name": "c", "from": 9, "to": 10}]
+        got = bench_report.split_parts(frames, parts)
+        self.assertEqual([len(fs) for _, fs, _ in got], [3, 2, 3])  # (the last part runs to the end: update 12)
+        self.assertIsNone(got[0][2])
+        self.assertEqual(got[1][2], frames[2])
+
+    def test_read_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "frames.csv"
+            p.write_text(record([(5 * MS, 1, 0, 1, True), (9 * MS, 2, 4, 2, False)], end="the input ended"))
+            info, frames = bench_report.read_record(p)
+        self.assertEqual(info["end"], "the input ended")
+        self.assertEqual(info["window"], "1280x720")
+        self.assertEqual(frames, [(5 * MS, 1, 0, 1, True), (9 * MS, 2, 4, 2, False)])
+
+    def test_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            bench_course.write(out)
+            frames = [(i * 20 * MS, i, i // 100, i, False) for i in range(1, 3001)]
+            (out / "r1.csv").write_text(record(frames))
+            (out / "r2.csv").write_text(record(frames[:500], end="the input ended before the course did"))
+            log = out / "log.txt"
+            log.write_text("[vk] gpu 0: Test GPU (api 1.3.250)\n"
+                           "[vk] using Test GPU: driver TestDriver (1.0), id 5, version 0x10\n")
+            runs = [{"record": str(out / "r1.csv"), "log": str(log), "exit": 0, "seconds": 70},
+                    {"record": str(out / "r2.csv"), "log": str(log), "exit": 0, "seconds": 20},
+                    {"record": str(out / "none.csv"), "log": str(log), "exit": "timeout", "seconds": 900}]
+            text = bench_report.write(out, out, runs)
+            rep = json.loads((out / "benchmark-report.json").read_text())
+        self.assertEqual(rep["machine"]["gpu"], "Test GPU")
+        self.assertEqual(rep["machine"]["vulkan"], "1.3.250")
+        self.assertEqual([r["valid"] for r in rep["runs"]], [True, False, False])
+        self.assertEqual(sum(p["frames"] for p in rep["runs"][0]["parts"]), 3000)
+        self.assertEqual(rep["runs"][0]["whole"]["avg_fps"], 50.0)
+        self.assertEqual(text.count("NOT A VALID RUN"), 2)
+        self.assertIn("whole run", text)
+
+
+class Course(unittest.TestCase):
+    def test_same_every_time(self):
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            ia, ib = bench_course.write(Path(a)), bench_course.write(Path(b))
+            for name in ("course.dat", "bench.pad", "bench.json"):
+                self.assertEqual((Path(a) / name).read_bytes(), (Path(b) / name).read_bytes(), name)
+        self.assertEqual(ia, ib)
+
+    def test_course_file(self):
+        data = bench_course.course_file(bench_course.build())
+        self.assertEqual(len(data), 0x10 + 0x5BFC0)
+        version, size, zero, crc, magic = struct.unpack_from("<IHHI4s", data)
+        self.assertEqual((version, size, zero, magic), (1, 0x10, 0, b"SCDL"))
+        self.assertEqual(crc, zlib.crc32(data[0x10:]))
+        self.assertEqual(data[0x10 + 0xF1:0x10 + 0xF3], b"3W")
+        for off in bench_course.AREA_OFFSETS:
+            objects, = struct.unpack_from("<i", data, 0x10 + off + 0x1C)
+            ground, = struct.unpack_from("<i", data, 0x10 + off + 0x3C)
+            self.assertTrue(0 < objects <= bench_course.OBJECTS_MAX and 0 < ground <= bench_course.GROUND_MAX)
+
+    def test_parts_cover_the_script(self):
+        parts = bench_course.PARTS
+        self.assertEqual(parts[0][2], 0)
+        for (_, _, _, end), (_, _, start, _) in zip(parts, parts[1:]):
+            self.assertEqual(end, start)
+        self.assertEqual(parts[-1][3], sum(n for n, _ in bench_course.SCRIPT))
+        script = bench_course.pad_script().splitlines()
+        self.assertEqual(len(script), 1 + len(bench_course.SCRIPT))
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0]] + [a for a in sys.argv[1:] if a != "-q"], verbosity=1 if "-q" in sys.argv else 2)
