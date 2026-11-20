@@ -17,8 +17,9 @@ smm2recompBenchmark.exe --runs 3 --out D:\bench --timeout 1200
 Close the game first. The game's window opens, plays the course by itself (about a minute at full speed, plus the
 start) and closes; then it does it again. Leave the window alone meanwhile: a run takes no keyboard or controller
 input, but another window over it, or a minimized one, changes what is measured. The report is printed at the end and
-written as `benchmark-report.txt` (to read, or to attach to an issue) and `benchmark-report.json`, next to each run's
-`run<n>/smm2recomp.log` (the full log) and `run<n>/frames.csv` (every frame).
+written as `benchmark-report.txt` (to read) and `benchmark-report.json`, next to each run's `run<n>/smm2recomp.log`
+(the full log) and `run<n>/frames.csv` (every frame); `benchmark-report.zip` holds them all (not the saves) to attach
+to an issue.
 
 From a source build: `python3 tools/bench.py --exe build/smm2/smm2recomp` (the same options; the data folder is
 found as the game finds it: `LARECOMP_DATA_ROOT`, a starting folder with `extracted/`, or the platform's own).
@@ -39,6 +40,8 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
    - `RECOMP_BENCH=run<n>/frames.csv`: the frame record (`runtime/bench.c`, below);
    - `LARECOMP_SAVE_DIR=run<n>/save`: a copy of the player's saves (the player's own are not written);
    - `SMM2_SEED=1`, `SMM2_SEED_ALL=1`: the course's random numbers the same every time;
+   - `RECOMP_SKIP_INTRO=1`: no logo animation before the title (the record starts at the course: it changes only the
+     load time);
    - `RECOMP_NO_UPDATE_CHECK=1`, `RECOMP_MOD_COURSES=server`, `RECOMP_MOD_SERVER=http://127.0.0.1:9`,
      `RECOMP_MOD_TOKEN=benchmark`, `RECOMP_NET_BACKEND=ours`: no update check, no built-in course server (it would
      fetch from TGRCode), the mod's course server a closed loopback port with no account of the player's, and the
@@ -68,9 +71,10 @@ the next run (`device.c quick_exit_handler`; without a record those two end with
 by hand writes it at exit too.
 
 The file: `key: value` lines (the build, how the run ended, window and internal resolution, upscaler, anti-aliasing,
-frame generation, present mode, frame pacing, the 30 fps switch), then `frame,ns,update,compiles,fbcopies,slow`, one
-line per frame: `ns` since the present before the first frame, `update` the script's clock, `compiles` and `fbcopies`
-since the first frame, `slow` 1 while the runtime asks the game for its 30 fps mode.
+frame generation, present mode, frame pacing, the 30 fps switch, the course's start on the wall clock), then
+`frame,ns,update,compiles,fbcopies,slow`, one line per frame: `ns` since the present before the first frame, `update`
+the script's clock, `compiles` and `fbcopies` since the first frame, `slow` 1 while the runtime asks the game for its
+30 fps mode.
 
 ## The report
 
@@ -81,11 +85,28 @@ Per part of the course, and for the whole run:
 | frames | frames presented |
 | avg fps | the frames / the time they took |
 | 1% low | the frame rate of the slowest 1% of frames: 1000 / their average frame time (at least one frame) |
+| 0.1% low | the same for the slowest 0.1% |
+| p99 ms | the 99th percentile frame time (nearest rank): 99% of frames take at most this |
 | slowest ms | the longest frame |
 | speed | player updates per second / 60: 100% is the game's full speed, less is slow motion |
 | 30 fps | the share of frames while the runtime asks the game for its 30 fps mode (`exec.c vk_pace_frame`) |
 | compiles | shader programs and pipelines the renderer built in the part, from the caches or not |
 | fbcopy | framebuffer copies (#106) |
+
+**The summary line**, at the top of the report and in the benchmark's output, one line to grep, from the reference run
+(an example of its form, the numbers made up):
+
+```
+Benchmark: result course=3dworld version=1 runs=2 run=2 avg_fps=50.0 low1_fps=40.0 low01_fps=30.0 p99_ms=25.0
+  max_ms=40.0 load_s=20.0 build=v0.7.16-...   (one line)
+```
+
+`course`, `version`: the course; `runs`: the runs; `run`: the reference run; then its whole-run avg fps, 1% low,
+0.1% low, p99 and slowest frame, its load time (`load_s`), and the build. `-` where a number is not known.
+
+**Load time**: from the start of the game (`tools/bench.py`, the wall clock) to the course's first frame (the record's
+`course start`), each run its own. The logo animation is skipped (`RECOMP_SKIP_INTRO=1`), so it is the title, the
+course's loading and the boot's own steps.
 
 A frame belongs to the part of the update it shows: the parts are ranges of the script's clock (the player's updates,
 `bench.json`), the same on every machine whatever its frame rate. The machine: the CPU, which game code it runs (AVX2 or

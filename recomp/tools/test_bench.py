@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -17,11 +18,30 @@ import bench_report  # noqa: E402
 MS = 1_000_000
 
 
-def record(frames, end="cleared"):
+def record(frames, end="cleared", start=None):
     """A frame record as runtime/bench.c writes it: frames are (ns, update, compiles, fbcopies, slow)."""
-    lines = ["# test", "version: test", f"end: {end}", "window: 1280x720", "frame,ns,update,compiles,fbcopies,slow"]
+    lines = ["# test", "version: test", f"end: {end}", "window: 1280x720"]
+    if start is not None:
+        lines.append(f"course start: {start} (ns since 1970, the wall clock)")
+    lines.append("frame,ns,update,compiles,fbcopies,slow")
     lines += [f"{i},{ns},{u},{c},{fb},{int(s)}" for i, (ns, u, c, fb, s) in enumerate(frames)]
     return "\n".join(lines) + "\n"
+
+
+def write_runs(out, runs, launched=None):
+    """runs: (folder, frames), each with a log and a save as tools/bench.py leaves them; the report's text and data"""
+    bench_course.write(out)
+    rows = []
+    for name, frames in runs:
+        (out / name / "save").mkdir(parents=True)
+        (out / name / "save" / "save.dat").write_text("a save")
+        start = launched + 12_300_000_000 if launched else None
+        (out / name / "frames.csv").write_text(record(frames, start=start))
+        (out / name / "smm2recomp.log").write_text("[vk] using Test GPU: driver T, id 1, version 1\n")
+        rows.append({"record": str(out / name / "frames.csv"), "log": str(out / name / "smm2recomp.log"), "exit": 0,
+                     "seconds": 140, "launched": launched})
+    text = bench_report.write(out, out, rows)
+    return text, json.loads((out / "benchmark-report.json").read_text())
 
 
 class Stats(unittest.TestCase):
@@ -35,6 +55,15 @@ class Stats(unittest.TestCase):
         self.assertAlmostEqual(bench_report.one_percent_low([10.0] * 101 + [30.0]), 1000 / 20)  # 102: 2 frames
         self.assertEqual(bench_report.one_percent_low([]), 0.0)
 
+    def test_lows_and_p99(self):
+        times = [10.0] * 1998 + [40.0, 60.0]  # 2000 frames: the slowest 0.1% is the 2 slowest
+        self.assertAlmostEqual(bench_report.slow_low(times, 0.001), 1000 / 50)
+        self.assertAlmostEqual(bench_report.slow_low([10.0] * 500 + [25.0], 0.001), 40.0)  # under 1000: 1 frame
+        self.assertEqual(bench_report.percentile([float(i) for i in range(1, 101)], 99), 99.0)
+        self.assertEqual(bench_report.percentile([float(i) for i in range(1, 201)], 99), 198.0)
+        self.assertEqual(bench_report.percentile([5.0], 99), 5.0)
+        self.assertEqual(bench_report.percentile([], 99), 0.0)
+
     def test_stats(self):
         # 60 frames of 1/60 s, one update each, then one frame of 100 ms; 3 compiles, 1 copy, the last 30 frames slow
         frames, ns = [], 0
@@ -47,6 +76,7 @@ class Stats(unittest.TestCase):
         self.assertAlmostEqual(s["avg_fps"], 61 / 1.1, places=0)
         self.assertEqual(s["slowest_ms"], 100.0)
         self.assertEqual(s["low_1pct_fps"], 10.0)
+        self.assertEqual((s["low_01pct_fps"], s["p99_ms"]), (10.0, 100.0))
         self.assertAlmostEqual(s["speed_pct"], 100 * 61 / 1.1 / 60, places=0)
         self.assertEqual((s["compiles"], s["fbcopies"]), (3, 1))
         self.assertAlmostEqual(s["mode30_pct"], 100 * 30 / 61, places=1)
@@ -68,11 +98,12 @@ class Stats(unittest.TestCase):
     def test_read_record(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "frames.csv"
-            p.write_text(record([(5 * MS, 1, 0, 1, True), (9 * MS, 2, 4, 2, False)], end="the input ended"))
+            p.write_text(record([(5 * MS, 1, 0, 1, True), (9 * MS, 2, 4, 2, False)], end="the input ended", start=123))
             info, frames = bench_report.read_record(p)
-        self.assertEqual(info["end"], "the input ended")
-        self.assertEqual(info["window"], "1280x720")
-        self.assertEqual(frames, [(5 * MS, 1, 0, 1, True), (9 * MS, 2, 4, 2, False)])
+            self.assertEqual(info["end"], "the input ended")
+            self.assertEqual(info["window"], "1280x720")
+            self.assertEqual(info["course start"], "123 (ns since 1970, the wall clock)")
+            self.assertEqual([tuple(f)[:5] for f in frames], [(5 * MS, 1, 0, 1, True), (9 * MS, 2, 4, 2, False)])
 
     def test_report(self):
         with tempfile.TemporaryDirectory() as d:
@@ -96,6 +127,27 @@ class Stats(unittest.TestCase):
         self.assertEqual(rep["runs"][0]["whole"]["avg_fps"], 50.0)
         self.assertEqual(text.count("NOT A VALID RUN"), 2)
         self.assertIn("whole run", text)
+        self.assertIn("load time unknown", text)
+
+    def test_report_summary_load_zip(self):
+        launched = 1_700_000_000 * 10**9
+        frames = [(round((i + 1) * 40 * MS), i + 1, 0, i + 1, False) for i in range(3400)]
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            text, rep = write_runs(out, [("run1", frames), ("run2", frames)], launched)
+            with zipfile.ZipFile(out / "benchmark-report.zip") as z:
+                names = sorted(z.namelist())
+        self.assertTrue(rep["summary"].startswith("Benchmark: result course=3dworld version=1 runs=2 run=2 "
+                                                  "avg_fps=25.0 low1_fps=25.0 low01_fps=25.0 p99_ms=40.0 max_ms=40.0 "
+                                                  "load_s=12.3 "))
+        self.assertTrue(rep["summary"].endswith(" build=test"))
+        self.assertTrue(text.startswith(rep["summary"] + "\n"))
+        self.assertEqual([r["load_s"] for r in rep["runs"]], [12.3, 12.3])
+        self.assertIn("loaded in 12.3 s", text)
+        self.assertEqual(text.strip().splitlines()[-1], "To report it: drag benchmark-report.zip (in this folder) "
+                         "into the issue.")
+        self.assertEqual(names, ["bench.json", "benchmark-report.json", "benchmark-report.txt", "run1/frames.csv",
+                                 "run1/smm2recomp.log", "run2/frames.csv", "run2/smm2recomp.log"])  # (no saves)
 
 
 class Course(unittest.TestCase):

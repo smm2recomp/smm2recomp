@@ -5,7 +5,8 @@
 // written when the run ends: bench_exit from the run's own ends (the course over: games/smm2/mods/boot.c; the script
 // done: runtime/hle/padscript.c), or at exit (the window closed). Without RECOMP_BENCH nothing here runs.
 //
-// The file: "key: value" lines (the build, how the run ended, the settings that change what is drawn), then
+// The file: "key: value" lines (the build, how the run ended, the settings that change what is drawn, the course's
+// start on the wall clock: the report's load time), then
 // "frame,ns,update,compiles,fbcopies,slow" and one line per frame: ns since the present before the first frame,
 // compiles and fbcopies counted from the course's first frame, slow 1 while the runtime asks the game for its 30 fps
 // mode (runtime/nvn/vulkan/exec.c vk_pace_frame).
@@ -13,6 +14,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "nvn/output_scale.h"
 #include "padscript.h"
@@ -40,6 +42,7 @@ static int on = -1;
 static Frame *frames;
 static size_t nframes, cap;
 static uint64_t t0, last, compiles0, fbcopies0;
+static int64_t start_wall_ns;  // the course's first frame, on the wall clock (the report's load time)
 static bool written;
 // frames grows at each present (the present thread) and is written once, at the end (a game thread, or exit): the
 // lock keeps them apart, and once stopped (the record being written, or no memory for more) no frame is added
@@ -87,6 +90,7 @@ static void write_record(const char *why) {
             : g_settings.present == PRESENT_VSYNC ? "fifo (V-Sync)" : "mailbox (low latency)");
     fprintf(f, "frame pacing: %s\n", getenv("RECOMP_NO_DISPLAY_PACE") ? "off (RECOMP_NO_DISPLAY_PACE)" : "60 Hz");
     fprintf(f, "30 fps mode switch: %s\n", pace && !atoi(pace) ? "off (LARECOMP_PACE=0)" : "on");
+    fprintf(f, "course start: %lld (ns since 1970, the wall clock)\n", (long long)start_wall_ns);
     fprintf(f, "frame,ns,update,compiles,fbcopies,slow\n");
     for (size_t i = 0; i < nframes; i++) {
         const Frame *r = &frames[i];
@@ -111,6 +115,9 @@ static void add_frame(void) {
     }
     if (!nframes) {
         t0 = last ? last : now;
+        struct timespec ts;
+        timespec_get(&ts, TIME_UTC);
+        start_wall_ns = (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
         atexit(at_exit);
         LOG("[bench] recording each frame from the course's first update\n");
     }

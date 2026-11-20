@@ -1,6 +1,7 @@
 """The benchmark's report (smm2recompBenchmark, recomp/docs/benchmark.md): from each run's frame record (RECOMP_BENCH,
-runtime/bench.c) and log, and the course's parts (tools/bench_course.py's bench.json), benchmark-report.txt to read and
-benchmark-report.json to process. The Python standard library only (it runs from a player package's python/).
+runtime/bench.c) and log, and the course's parts (tools/bench_course.py's bench.json), benchmark-report.txt to read,
+benchmark-report.json to process and benchmark-report.zip to attach to an issue. The Python standard library only (it
+runs from a player package's python/).
 
     python -I tools/bench_report.py <benchmark folder>     # (tools/bench.py runs it after the runs)
 
@@ -8,6 +9,8 @@ Per part of the course and for the whole run:
   frames      frames presented
   avg fps     frames / the time they took
   1% low      the frame rate of the slowest 1% of frames (their average frame time; at least one frame)
+  0.1% low    the same for the slowest 0.1%
+  p99 ms      the 99th percentile frame time (99% of frames take at most this)
   slowest     the longest frame, ms
   speed       the game's own progress against time: player updates per second / 60 (100% = the game's full speed,
               below it the game plays in slow motion)
@@ -26,6 +29,7 @@ import platform
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 
@@ -51,14 +55,26 @@ def frame_times(ns: list[int]) -> list[float]:
     return [(b - a) / 1e6 for a, b in zip([0] + ns[:-1], ns)]
 
 
-def one_percent_low(times_ms: list[float]) -> float:
-    """The frame rate of the slowest 1% of frames: 1000 / their average frame time (the slowest frame alone when
-    there are fewer than 100)."""
+def slow_low(times_ms: list[float], share: float) -> float:
+    """The frame rate of the slowest share of frames: 1000 / their average frame time (at least the slowest one)."""
     if not times_ms:
         return 0.0
-    k = max(1, math.ceil(len(times_ms) / 100))
+    k = max(1, math.ceil(len(times_ms) * share))
     slow = sorted(times_ms, reverse=True)[:k]
     return 1000.0 * k / sum(slow) if sum(slow) > 0 else 0.0
+
+
+def one_percent_low(times_ms: list[float]) -> float:
+    """The frame rate of the slowest 1% of frames (the slowest frame alone when there are fewer than 100)."""
+    return slow_low(times_ms, 0.01)
+
+
+def percentile(times_ms: list[float], p: float) -> float:
+    """The p-th percentile frame time (nearest rank: p% of frames take at most this)."""
+    if not times_ms:
+        return 0.0
+    s = sorted(times_ms)
+    return s[max(0, math.ceil(len(s) * p / 100) - 1)]
 
 
 def stats(frames: list[tuple], before: tuple | None = None) -> dict:
@@ -76,6 +92,8 @@ def stats(frames: list[tuple], before: tuple | None = None) -> dict:
         "seconds": round(total / 1000, 3),
         "avg_fps": round(1000 * len(frames) / total, 1) if total else 0.0,
         "low_1pct_fps": round(one_percent_low(times), 1),
+        "low_01pct_fps": round(slow_low(times, 0.001), 1),
+        "p99_ms": round(percentile(times, 99), 1),
         "slowest_ms": round(max(times), 1),
         "speed_pct": round(100 * (frames[-1][1] - u0) / (total / 1000) / 60, 1) if total else 0.0,
         "mode30_pct": round(100 * sum(1 for f in frames if f[4]) / len(frames), 1),
@@ -191,6 +209,7 @@ def game_code(root: Path) -> str:
 # ---- the report
 
 COLUMNS = [("frames", "frames", "{}"), ("avg_fps", "avg fps", "{:.1f}"), ("low_1pct_fps", "1% low", "{:.1f}"),
+           ("low_01pct_fps", "0.1% low", "{:.1f}"), ("p99_ms", "p99 ms", "{:.1f}"),
            ("slowest_ms", "slowest ms", "{:.1f}"), ("speed_pct", "speed", "{:.0f}%"),
            ("mode30_pct", "30 fps", "{:.0f}%"), ("compiles", "compiles", "{}"), ("fbcopies", "fbcopy", "{}")]
 
@@ -205,7 +224,8 @@ def table(rows: list[tuple[str, dict]]) -> list[str]:
 
 
 def build(folder: Path, root: Path, runs: list[dict]) -> dict:
-    """The report's data: runs = [{"record": path, "log": path, "exit": code or "timeout", "seconds": wall time}]."""
+    """The report's data: runs = [{"record": path, "log": path, "exit": code or "timeout", "seconds": wall time,
+    "launched": the wall clock in ns when it was started}]."""
     course = json.loads((folder / "bench.json").read_text())
     machine = {"cpu": cpu_name(), "game_code": game_code(root), "ram_gb": ram_gb(), "os": os_name(),
                "display_hz": display_hz()}
@@ -217,15 +237,38 @@ def build(folder: Path, root: Path, runs: list[dict]) -> dict:
             machine.update(gpu_from_log(log_text))
         info, frames = read_record(rec) if rec.exists() else ({}, [])
         if info and not settings:
-            settings = {k: v for k, v in info.items() if k not in ("version", "end")}
+            settings = {k: v for k, v in info.items() if k not in ("version", "end", "course start")}
             machine["smm2recomp"] = info.get("version", "unknown")
         ok = info.get("end") == "cleared" and r["exit"] == 0
+        start = re.match(r"-?\d+", info.get("course start", ""))
+        load = round((int(start.group()) - r["launched"]) / 1e9, 1) if start and r.get("launched") else None
         parts = [{"name": p["name"], **stats(fs, before)} for p, fs, before in split_parts(frames, course["parts"])]
-        out_runs.append({"run": n, "exit": r["exit"], "end": info.get("end", "no record (the run did not reach the "
-                         "course, or was stopped)"), "valid": ok, "wall_seconds": r.get("seconds"),
-                         "parts": parts, "whole": stats(frames), "log": log.name, "record": rec.name})
-    return {"benchmark": course["version"], "course_sha256": course["sha256"], "machine": machine,
-            "settings": settings, "runs": out_runs}
+        out_runs.append({"run": n, "exit": r["exit"],
+                         "end": info.get("end", "no record (the run did not reach the course, or was stopped)"),
+                         "valid": ok, "wall_seconds": r.get("seconds"), "load_s": load, "parts": parts,
+                         "whole": stats(frames), "log": log.name, "record": rec.name})
+    rep = {"benchmark": course["version"], "course": course.get("name", "course"), "course_sha256": course["sha256"],
+           "machine": machine, "settings": settings, "runs": out_runs}
+    rep["summary"] = summary(rep)
+    return rep
+
+
+def reference(rep: dict) -> dict | None:
+    """The run the numbers are quoted from: the last valid one (the caches warmest)."""
+    valid = [r for r in rep["runs"] if r["valid"]]
+    return valid[-1] if valid else None
+
+
+def summary(rep: dict) -> str:
+    """One line to grep (docs/benchmark.md "The summary line"), from the reference run."""
+    ref = reference(rep)
+    w = ref["whole"] if ref else {}
+    v = lambda key: "-" if w.get(key) is None else w[key]
+    load = "-" if not ref or ref["load_s"] is None else ref["load_s"]
+    return (f"Benchmark: result course={rep['course']} version={rep['benchmark']} runs={len(rep['runs'])}"
+            f" run={ref['run'] if ref else '-'} avg_fps={v('avg_fps')} low1_fps={v('low_1pct_fps')}"
+            f" low01_fps={v('low_01pct_fps')} p99_ms={v('p99_ms')} max_ms={v('slowest_ms')} load_s={load}"
+            f" build={rep['machine'].get('smm2recomp', 'unknown')}")
 
 
 def text(rep: dict) -> str:
@@ -234,6 +277,8 @@ def text(rep: dict) -> str:
     if m.get("driver"):
         gpu += f", driver {m['driver']} {m.get('driver_version', '')}".rstrip()
     lines = [
+        rep["summary"],
+        "",
         "smm2recomp benchmark report",
         "===========================",
         f"Benchmark course version {rep['benchmark']} (the same course and input on every machine:"
@@ -257,14 +302,34 @@ def text(rep: dict) -> str:
             else "with the caches as the runs before it left them"
         lines += ["", f"Run {r['run']} ({what})",
                   f"  ended: {r['end']}, exit {r['exit']}" + ("" if r["valid"] else "  ** NOT A VALID RUN: the course "
-                                                               "was not cleared; compare no numbers from it **")]
+                                                               "was not cleared; compare no numbers from it **"),
+                  f"  loaded in {r['load_s']} s (the start to the course's first update; the intro skipped)"
+                  if r["load_s"] is not None else "  load time unknown"]
         lines += table([(p["name"], p) for p in r["parts"]] + [("whole run", r["whole"])])
     lines += ["",
-              "avg fps: frames / their time. 1% low: the frame rate of the slowest 1% of frames. speed: the game's",
-              "progress (player updates per second / 60; 100% = full speed, less is slow motion). 30 fps: frames while",
-              "the runtime asks for the game's 30 fps mode. compiles: programs and pipelines built. fbcopy:",
-              "framebuffer copies. Logs: run*/smm2recomp.log; every frame: run*/frames.csv (recomp/docs/benchmark.md)."]
+              "avg fps: frames / their time. 1% low, 0.1% low: the frame rate of the slowest 1%, 0.1% of frames.",
+              "p99: 99% of frames take at most this. speed: the game's progress (player updates per second / 60;",
+              "100% = full speed, less is slow motion). 30 fps: frames while the runtime asks for the game's 30 fps",
+              "mode. compiles: programs and pipelines built. fbcopy: framebuffer copies.",
+              "Logs: run*/smm2recomp.log; every frame: run*/frames.csv (recomp/docs/benchmark.md).",
+              "To report it: drag benchmark-report.zip (in this folder) into the issue."]
     return "\n".join(lines) + "\n"
+
+
+def zip_report(folder: Path, runs: list[dict]) -> Path:
+    """benchmark-report.zip: the report, the course's parts and each run's log and frames - no saves, nothing of the
+    game, no paths of the player's beyond what the logs show."""
+    out = folder / "benchmark-report.zip"
+    names = ["benchmark-report.txt", "benchmark-report.json", "bench.json"]
+    for r in runs:
+        for p in (Path(r["log"]), Path(r["record"])):
+            if p.exists() and p.is_relative_to(folder):
+                names.append(p.relative_to(folder).as_posix())
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in dict.fromkeys(names):  # (once each)
+            if (folder / name).is_file():
+                z.write(folder / name, name)
+    return out
 
 
 def write(folder: Path, root: Path, runs: list[dict]) -> str:
@@ -272,6 +337,7 @@ def write(folder: Path, root: Path, runs: list[dict]) -> str:
     (folder / "benchmark-report.json").write_text(json.dumps(rep, indent=1) + "\n")
     t = text(rep)
     (folder / "benchmark-report.txt").write_text(t, encoding="utf-8")
+    zip_report(folder, runs)
     return t
 
 

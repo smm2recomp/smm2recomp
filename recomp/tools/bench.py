@@ -6,8 +6,8 @@
 It writes the benchmark's course and input (tools/bench_course.py: nothing of the game), plays it N times (2 by
 default: the first compiles the shaders this machine had not compiled yet, the second plays with them cached) with
 the direct boot and the pad script (RECOMP_BOOT_COURSE, RECOMP_PAD_SCRIPT), each run recording every frame
-(RECOMP_BENCH, runtime/bench.c), and writes benchmark-report.txt and .json (tools/bench_report.py) with each run's
-log and frames, into <data folder>/benchmark/<date-time> unless --out says otherwise.
+(RECOMP_BENCH, runtime/bench.c), and writes benchmark-report.txt, .json and .zip (tools/bench_report.py) with each
+run's log and frames, into <data folder>/benchmark/<date-time> unless --out says otherwise.
 
 Each run plays on a copy of the saves (LARECOMP_SAVE_DIR): the player's own are never written. The settings are the
 player's own (read only). The shader and pipeline caches are the player's (cache/): the runs add to them, as playing
@@ -104,9 +104,11 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int) -> dict:
         "RECOMP_NET_BACKEND": "ours",
         "SMM2_SEED": "1",
         "SMM2_SEED_ALL": "1",
+        "RECOMP_SKIP_INTRO": "1",  # (the logo animation: not measured, the record starts at the course)
     })
     log = d / "smm2recomp.log"
     t0 = time.monotonic()
+    launched = time.time_ns()
     with open(log, "wb") as f:
         p = subprocess.Popen([str(exe)], cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=f,
                              stderr=subprocess.STDOUT, start_new_session=sys.platform != "win32")
@@ -127,7 +129,7 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int) -> dict:
             raise
     secs = round(time.monotonic() - t0, 1)
     print(f"  run {n}: done in {secs} s (exit {code})")
-    return {"record": str(d / "frames.csv"), "log": str(log), "exit": code, "seconds": secs}
+    return {"record": str(d / "frames.csv"), "log": str(log), "exit": code, "seconds": secs, "launched": launched}
 
 
 def main() -> int:
@@ -168,6 +170,7 @@ def main() -> int:
     print()
     print(bench_report.write(out, root, runs))
     print(f"Report: {out / 'benchmark-report.txt'} (and benchmark-report.json; logs and frames in run*/)")
+    print(f"To report it: drag {out / 'benchmark-report.zip'} into the issue.")
     return 0 if all(r["exit"] == 0 for r in runs) else 1
 
 

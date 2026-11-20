@@ -39,6 +39,7 @@ import zlib
 from pathlib import Path
 
 VERSION = 1  # (bench.json, the report: a new course or input is a new version, its numbers not comparable)
+NAME = "3dworld"  # (bench.json, the report's summary line)
 
 BODY_SIZE = 0x5BFC0
 AREA_OFFSETS = (0x200, 0x2E0E0)   # main area, sub-area
@@ -167,6 +168,7 @@ def write(out: Path) -> dict:
     (out / "course.dat").write_bytes(course)
     (out / "bench.pad").write_bytes(pad.encode())
     info = {
+        "name": NAME,
         "version": VERSION,
         "course": "course.dat",
         "script": "bench.pad",
