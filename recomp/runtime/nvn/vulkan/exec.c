@@ -36,6 +36,8 @@ uint64_t prof_up_ns = ~0ull;  // textures.c upload checks (~0: profiling off)
 #define PROF_T0() uint64_t prof_t0_ = prof ? SDL_GetTicksNS() : 0
 #define PROF_ADD(v) do { if (prof) v += SDL_GetTicksNS() - prof_t0_; } while (0)
 static _Atomic int stat_compiles;
+static _Atomic uint64_t cum_compiles, cum_feedback_copies;  // never reset: a benchmark's record (renderer_bench_counts)
+static void count_compile(void) { atomic_fetch_add(&stat_compiles, 1), atomic_fetch_add(&cum_compiles, 1); }
 static uint64_t op_counts[CMD_COUNT];
 bool g_debug_frame;
 static char stats_text[2048];
@@ -181,6 +183,11 @@ void vk_pace_frame(void) {
             LOG("[pace] 2 s with headroom: back to the game's own choice\n");
         }
     }
+}
+
+// (runtime/bench.c) the shader compiles and framebuffer copies so far, and whether the 30 fps mode is asked for
+void renderer_bench_counts(uint64_t *compiles, uint64_t *fbcopies, bool *slow) {
+    *compiles = cum_compiles, *fbcopies = cum_feedback_copies, *slow = pace_slow;
 }
 
 // a pair's end counter (the 16 bytes after its start) is at least PACE_SLOW_NS after it while pace_slow
@@ -1526,7 +1533,7 @@ static void compile_program(void *arg) {
     free(sf);
     free(sg);
     p->layout = make_layout(p, p->gi ? 3 : 2, VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT);
-    atomic_fetch_add(&stat_compiles, 1);
+    count_compile();
     prog_state(p, p->vs && p->fs && (!p->gi || p->gs) ? BUILD_READY : BUILD_FAILED);
 }
 
@@ -1926,7 +1933,7 @@ static void build_pipeline(void *arg) {
         static int n;
         if (n++ < 10) LOG("[vk] pipeline creation failed: %d\n", r);
     }
-    atomic_fetch_add(&stat_compiles, 1);
+    count_compile();
     int v = r == VK_SUCCESS ? BUILD_READY : BUILD_FAILED;
     if (pp->async) build_finish(&pp->state, v);
     else atomic_store(&pp->state, v);
@@ -2230,7 +2237,7 @@ static void resolve_feedback(Prog *pr) {
                                                            existing->copy.levels, 0, 1, id, sa);
                 continue;
             }
-            stat_feedback_copies++;
+            stat_feedback_copies++, cum_feedback_copies++;
             if (ct_on()) LOG("[ct] snapshot %p %ux%u (was %s, si %d)\n", (void *)t, src->width, src->height, si >= 0 ? snap_why[si] : "new", si);
             vk_end_pass();
             TexBackend *dst = snapshot_image(t, src);
@@ -2940,7 +2947,7 @@ static void build_compute(void *arg) {
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
-    atomic_fetch_add(&stat_compiles, 1);
+    count_compile();
     prog_state(&cp->p, r == VK_SUCCESS ? BUILD_READY : BUILD_FAILED);
     if (r != VK_SUCCESS) LOG("[compute] pipeline failed: %d\n", r);
 }

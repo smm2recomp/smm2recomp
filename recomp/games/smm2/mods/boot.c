@@ -170,9 +170,13 @@ void boot_game_tick(Cpu *c) {
     if (state == IN_COURSE && last_update && (still || standing || mode != MODE_PLAY) && !getenv("RECOMP_BOOT_KEEP")) {
         LOG("[boot] the course ended (%s): the run ends with it\n", still ? "no player update for 120 frames"
             : standing ? "cleared, the player still for 30 frames" : "a scene change");
+        extern void bench_exit(const char *why);  // (runtime/bench.c: a benchmark's run leaves through exit())
+        bench_exit(cleared ? "cleared" : "ended without a clear");
         // _exit, not exit: the game's own threads are mid-course and its teardown is not wanted here. What a run
         // writes is written as it goes (a play recording flushes every update: games/smm2/playrec.c), so only this
-        // process's own buffers are left.
+        // process's own buffers are left. A benchmark's run (RECOMP_BENCH) left above through exit() instead: its
+        // record is written at the end, and exit() keeps the pipeline cache for its next run (no game teardown there
+        // either: device.c quick_exit_handler ends the process).
         fflush(NULL);
         _exit(0);
     }

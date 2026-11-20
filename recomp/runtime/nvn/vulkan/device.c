@@ -1002,6 +1002,8 @@ presented:;  // (frame generation: no window image for this frame's own present)
     g_frame_counter++;
     extern void vk_pace_frame(void);
     vk_pace_frame();  // (exec.c: the game's 30 fps mode when frames don't fit 60)
+    extern void bench_frame(void);
+    bench_frame();  // (runtime/bench.c: RECOMP_BENCH, a benchmark's record of each frame)
     extern void input_frame(uint64_t frame);
     input_frame(total_frames);
     static long slow_ms = -1;
