@@ -1,6 +1,7 @@
 // Two-pane settings pages (see option_rows.h): rows on the left, the selected / hovered row's description on the right.
 #include <ctype.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
