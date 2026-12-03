@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/formats", "crates/sim", "crates/editor", "crates/modes", "crates/netplay", "crates/server", "crates/online", "crates/cli", "crates/embed"]
+members = ["crates/formats", "crates/sim", "crates/editor", "crates/modes", "crates/netplay", "crates/server", "crates/online", "crates/cli", "crates/embed", "crates/smb1-import"]
 
 [workspace.package]
 edition = "2024"

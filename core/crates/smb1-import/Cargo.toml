@@ -1,0 +1,18 @@
+[package]
+name = "mmk-smb1-import"
+description = "Read NES Super Mario Bros. area data and render metatile maps"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mmk-editor = { path = "../editor" }
+mmk-formats = { path = "../formats" }
+clap.workspace = true
+crc32fast.workspace = true
+getrandom = { version = "0.3", features = ["std"] }
+mos6502 = "0.10.1"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true

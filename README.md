@@ -238,6 +238,7 @@ is documented at the top of `core/crates/server/src/lib.rs`.
 |---|---|
 | `recomp/` | the recompiler, the runtime and SMM2's game-specific code and mods ([recomp/README.md](recomp/README.md)) |
 | `core/` | the course server and shared course logic (Rust) |
+| [`mmk-smb1-import`](core/crates/smb1-import/) | read a local NES SMB1 cartridge as area JSON or export the World 1-1 SMM2 example |
 | `smmfmt/`, `tests/` | a Python reference implementation of the course file formats |
 | `docs/` | course file formats, toolchain, self-hosting, Windows |
 
