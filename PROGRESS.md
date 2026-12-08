@@ -1,6 +1,13 @@
 # Progress
 
 ## PAUSED 2026-10-25 after v0.5.5 (owner's call); resume from here
+- **Course supply for 0.7.20 (2026-12-08, branch feat/courses, WP0 only):** the contract is
+  `recomp/docs/course-supply.md` (split routing, the hub's routes, the on-device course pack from Hugging Face, ids,
+  states, the leak list, the work packages WP1-WP4, WP6a, WP7). Skeleton only: the new headers, modules and routes
+  compile and link (Mac exe with the built-in server) and answer as before 0.7.20 (routes 501); their tests are
+  "todo" (`build/test_hybrid --todo`, `build/test_supply_rules --todo`) or `#[ignore]` (`cargo test -- --ignored`).
+  Next, not in 0.7.20: Nextendo in-flow searches and downloads, Nextendo SMM2 Endless preload, Android's built-in
+  server, the SMM2 Endless entry fallback. DECISIONS.md 2026-12-08 "Course supply for 0.7.20".
 - **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked

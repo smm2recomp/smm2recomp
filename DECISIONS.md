@@ -2393,3 +2393,26 @@ service that doesn't answer, even with a live "not responding" state, invites pl
 Hiding rather than removing keeps the players who set it up working and lets it come back cheaply.
 **Would change:** TGRCode answering reliably again (then `OS_TGRCODE` moves back before `OS_PAGE_COUNT`, the probe
 for the page comes back, and the descriptions name it again).
+
+## 2026-12-08 — Course supply for 0.7.20: 100 Mario on every service, an optional pack built on the device
+
+**Decision:** the owner's, on the course-supply design and its review (the contract: `recomp/docs/course-supply.md`).
+With Nextendo or OpenCourse World chosen, Challenge Modes gets a split mode: the service keeps Course World, Network
+Play and SMM2's own Endless Challenge, and the mod answers only the 100 Mario part, its run kept by the built-in
+server on the device under SMM1's rules (its runs and bests are not sent to the service). 100 Mario's courses come
+from OCW's public course list and files (no login, paced), or on Nextendo from courses the player's own native play
+downloads (no request of ours to Nextendo in 0.7.20), then from an optional offline course pack. The pack is built on
+the player's device from Hugging Face's public copy of TheGreatRambler's `mm2_level` (CC BY-NC-SA 4.0) through the
+dataset viewer API; the project hosts no courses. Default none; sizes by number of courses, 10,000 suggested; "When
+needed" or "Never". The pack may fill Expert and Super Expert while the service is up; for Easy and Normal only when
+the service is down, slow, not chosen or out. OpenCourse World becomes the recommended, pre-selected choice on the
+first-start page. Other services' courses are cached compressed under `server/cache/` (own uploads stay `.bin`);
+their ids never move the own-upload counter, and a colliding id gets an alias. This replaces "courses stay outside
+the repo / not redistributed" (2026-10-17) for the pack: still nothing in the repo, but the app now downloads and
+keeps a selection on request, with the attribution shown.
+**Why:** TGRCode's archive stopped answering, and with Nextendo or OCW the mod answered nothing, so SMM1's 100 Mario
+was gone for them (the owner's iPad). The owner wants both modes on every service, no waits on skips, and an
+optional fallback, without hosting courses himself.
+**Would change:** a service offering a "random courses by difficulty" endpoint (then the feed asks it), Hugging Face
+refusing the viewer for this use (then the pack needs another path), or the owner wanting Nextendo's own requests in
+100 Mario (the in-flow searches, next after 0.7.20).
