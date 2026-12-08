@@ -52,6 +52,7 @@ def nca_path(entry):
 FAILS = []  # (exit code, output) of the NCAs hactool couldn't read, for the error
 EMPTY = {}  # data titles found but extracted to nothing: title -> hactool's last words
 MII_MODEL = '0100000000000802'  # (required: SMM2 stops at its first Mii without it, issue #28)
+EXT_TITLE, EXT_FONT = '0100000000000810', 'nintendo_ext_003.bfttf'  # (required: SMM2 stops at startup without it, #130)
 REVISION = {}  # NCA path -> the master key its contents are encrypted with (hactool's "Master Key Revision")
 # the firmware that first used each master key (21.0.0 = 0x14 checked on a dump; later ones are left unnamed)
 FIRST_FIRMWARE = {0x0: '1.0.0', 0x1: '3.0.0', 0x2: '3.0.1', 0x3: '4.0.0', 0x4: '5.0.0', 0x5: '6.0.0', 0x6: '6.2.0',
@@ -175,7 +176,9 @@ def main():
     print(f'sysdata: {nf} shared font files, {nd} data archives'
           + (f' (not in this firmware: {", ".join(missing)})' if missing else ''))
     print('@progress 1', flush=True)
-    old = keys_older_than(a.keys, [p for tid, p in found.items() if tid in EMPTY or tid in FONT_TITLES and not nf])
+    ext_ok = os.path.isfile(os.path.join(fonts, EXT_FONT))
+    old = keys_older_than(a.keys, [p for tid, p in found.items()
+                                   if tid in EMPTY or tid in FONT_TITLES and not nf or tid == EXT_TITLE and not ext_ok])
     if old:
         fail('KEYS_OLD', old,
              'Dump prod.keys again from your console with a Lockpick_RCM version that supports its firmware version '
@@ -199,6 +202,10 @@ def main():
     if 'nintendo_udsg-r_std_003.bfttf' not in os.listdir(fonts):
         fail('FONTS_MISSING', 'The console\'s shared fonts were not found in the firmware',
              'Choose the folder of your console\'s system NCAs (with the shared font titles 0100000000000810-814).')
+    if not ext_ok:  # (the game stops at startup without it: issue #130, set up with every other font)
+        fail('FONT_EXT', f'The console\'s button-glyph font ({EXT_TITLE}) couldn\'t be read from the firmware',
+             'The game needs it to start. Choose the complete folder of your console\'s system NCAs (e.g. Ryujinx\'s '
+             'bis/system/Contents/registered) and the prod.keys dumped from the same console after its last update.')
 
 
 if __name__ == '__main__':

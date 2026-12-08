@@ -164,6 +164,19 @@ static void load_fonts(void) {
     if (!fonts[0].addr) FATAL("no usable system font substitute\n");
     font_tried[0] = 1;
     load_dump_font(5);
+    // Without the button-glyph font the Standard one answers for it, which has none of the game's icon characters
+    // (U+E0xx): the game's text engine finds no glyph for the first one it lays out and stops at startup (a null glyph
+    // at 0x38, guest f_7000243530; issue #130, whose fonts/ held the Standard and Chinese fonts but not this one).
+    // Name the file, here and in the crash message
+    if (!fonts[5].addr) {
+        LOG("[pl] no fonts/%s.bfttf (the console's button-glyph font, system title 0100000000000810): the game stops "
+            "at startup without it; set the fonts up again from the firmware\n", dump_name[5]);
+        extern char g_fatal_hint[400];  // runtime/services/fs.c
+        if (!g_fatal_hint[0])
+            snprintf(g_fatal_hint, sizeof g_fatal_hint, "The console's button-glyph font (fonts/%s.bfttf, system title "
+                     "0100000000000810) is missing from the data folder: set the game up again with your firmware and "
+                     "that firmware's prod.keys (Settings > Game files).", dump_name[5]);
+    }
 }
 
 static const Font *font_for(uint64_t type) {

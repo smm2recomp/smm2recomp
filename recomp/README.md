@@ -59,7 +59,9 @@ time zones), from your own firmware dump and keys, read in place by `hactool`:
     tools/venv/bin/python games/smm2/sysdata.py --firmware <registered NCA folder> --keys <prod.keys> --data private/smm2
 
 Without the fonts (`private/smm2/fonts/`) the game stops at the title screen: its text engine needs the console's
-button-glyph font (a desktop font such as DejaVu Sans or Liberation Sans is no substitute there).
+button-glyph font (`nintendo_ext_003.bfttf`, system title 0100000000000810; a desktop font such as DejaVu Sans or
+Liberation Sans is no substitute there). With the other fonts but not that one it stops at startup (#130), so setup
+stops with `FONT_EXT` when it doesn't come out of the firmware.
 
 ## Building (Linux)
 

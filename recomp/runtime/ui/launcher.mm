@@ -126,6 +126,9 @@ static void env_set(const char *k, const char *v) {
 static const char MAIN_303[] = "c2dc405ac414c37c8b1c50219c7a0f0c";  // (games/smm2/versions.py: v3.0.3 main build id)
 static const char MAIN_100[] = "3ebb1eb2fffb029a8b87579b961a7b";    // (v1.0.0: the base game without the update)
 static const char *FONT_STD = "fonts" SEP "nintendo_udsg-r_std_003.bfttf";
+// The button-glyph font: the game stops at startup without it (#130: fonts/ held the Standard and Chinese fonts but not
+// this one, and the launcher took that as set up)
+static const char *FONT_EXT = "fonts" SEP "nintendo_ext_003.bfttf";
 
 static bool file_exists(const std::string &p) {
     struct stat st;
@@ -180,7 +183,9 @@ static bool game_files_ok(const std::string &root) {
     return starts_with(nso_build_id(root + SEP "exefs" SEP "main"), MAIN_303) && dir_exists(root + SEP "romfs") &&
            file_exists(root + SEP "exefs" SEP "main.npdm");
 }
-static bool fonts_ok(void) { return file_exists(FONT_STD); }  // (relative: the data root is the working directory)
+static bool fonts_ok(void) {  // (relative: the data root is the working directory)
+    return file_exists(FONT_STD) && file_exists(FONT_EXT);
+}
 
 extern "C" bool launcher_needed(const char *root, bool asked) {
     if (getenv("RECOMP_NO_LAUNCHER") && atoi(getenv("RECOMP_NO_LAUNCHER"))) return false;

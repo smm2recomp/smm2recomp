@@ -2315,3 +2315,20 @@ is no way for players to keep that. Mailbox stays the default because FIFO made 
 the whole game in the cases that chose mailbox (4-21 fps with the GPU idle).
 **Would change:** more Windows reports that FIFO fixes (and none that it slows): then V-Sync could be the Windows
 default.
+
+## 2026-12-08 — The button-glyph font is required: setup stops without it, the launcher sets the fonts up again (#130)
+
+**Decision:** `fonts/nintendo_ext_003.bfttf` (NintendoExtension, system title 0100000000000810) counts as part of
+the fonts: `sysdata.py` stops with `FONT_EXT` (or `KEYS_OLD`, when the keys are the reason) if it didn't come out of
+the firmware, the launcher's "fonts are there" check wants it as well as the Standard font (so a data folder without
+it goes back to the setup screen), and the game's log names it at startup (and the Windows / Linux crash message, by
+`g_fatal_hint`, as the Mii data does).
+**Why:** #130 ("issue gtx 1050") is a startup crash on every launch, not the "acquire failed" lines (two of its four
+logs have none): `exception c0000005 accessing 0x38` in guest f_7000243530, right after the system fonts load. Every
+one of its logs loads the Standard and Chinese fonts and never `nintendo_ext_003`; without it the Standard font
+answers for NintendoExt, the game finds no glyph for its first icon character (U+E06B) and writes through the null
+glyph. A Mac data folder without that one file crashes the same way (same guest frames, `accessing 0x38`,
+f_7000243530); with it the game starts. Setup only checked for the Standard font, so a firmware or keys that gave the
+other fonts but not this one passed as set up.
+**Would change:** a firmware without title 0100000000000810 that players need to use (none known), or a way to draw
+the icon characters without the console's font.
