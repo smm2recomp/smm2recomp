@@ -303,9 +303,18 @@ pub fn start_feed(store: Arc<Store>, config: HubConfig, image: Option<&[u8]>) ->
             // (its catalogue in cache/, which iOS doesn't back up)
             let cache = store.dir().join(CACHE_DIR);
             let _ = std::fs::create_dir_all(&cache);
-            Some(Box::new(
-                crate::ocw::Ocw::new(base, ip.as_deref()).with_catalogue(&cache),
-            ))
+            // (tests: MMK_OCW_TEST_BASE=http://127.0.0.1:<port> - a local stand-in for OCW's public
+            // API and files, on this machine only; real OCW is HTTPS, B14)
+            let ocw = match std::env::var("MMK_OCW_TEST_BASE") {
+                Ok(t)
+                    if t.starts_with("http://127.0.0.1:") || t.starts_with("http://localhost:") =>
+                {
+                    eprintln!("[hub] OpenCourse World's feed from the test stand-in at {t}");
+                    crate::ocw::Ocw::with_bases(&t, &t, None)
+                }
+                _ => crate::ocw::Ocw::new(base, ip.as_deref()),
+            };
+            Some(Box::new(ocw.with_catalogue(&cache)))
         }
         (Feed::TgrCode | Feed::Ocw { .. }, None) => {
             eprintln!("[hub] no game image: no course key table, the feed is not asked");
