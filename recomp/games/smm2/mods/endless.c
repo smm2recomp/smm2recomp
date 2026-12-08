@@ -760,9 +760,12 @@ static Json *next_courses(const char *path) {
 }
 
 // The run's next course (the server's queue head) on difficulty d of ruleset rs: its name for the credits, its
-// shaders, the run's current course (the mode played now only) and its file (the preload)
-static void next_course_ahead(int d, const char *rs) {
-    bool now = !strcmp(rs, RULESET());
+// shaders, its file (the preload) and, with set_current (a run the player started or moved on: New Game, Continue, a
+// clear or skip), the run's current course (the mode played now only). The warm-up doesn't set it (the menu only
+// browsed: a current left on a difficulty not played would give hooks.c's co-op set-up that course's style, and
+// world.c would count a Course World play of it as the run's)
+static void next_course_ahead(int d, const char *rs, bool set_current) {
+    bool now = set_current && !strcmp(rs, RULESET());
     char path[96];
     snprintf(path, sizeof path, "/api/endless/%s/next?count=1&ruleset=%s", DIFF[d], rs);
     Json *j = next_courses(path);
@@ -788,7 +791,7 @@ static void next_course_ahead(int d, const char *rs) {
 }
 
 static void *prefetch_thread(void *arg) {
-    next_course_ahead((int)(intptr_t)arg, RULESET());
+    next_course_ahead((int)(intptr_t)arg, RULESET(), true);
     return NULL;
 }
 
@@ -834,7 +837,7 @@ static void *warm_thread(void *arg) {
     Json *run = json_get(json_get(s, job.hundred ? "hundred_runs" : "runs"), DIFF[job.d]);
     bool going = json_bool(json_get(run, "active"), false) && !json_bool(json_get(run, "complete"), false);
     json_free(s);
-    if (going) next_course_ahead(job.d, rs);
+    if (going) next_course_ahead(job.d, rs, false);  // (its file only: not the run's current course)
     return NULL;
 }
 

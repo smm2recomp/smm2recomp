@@ -153,8 +153,10 @@ thread, so a skip or a clear starts the next course without waiting for its down
 - **Warm-up (0.7.20)**, with the built-in server (`courses=local` / `tgrcode`, or split mode): as Challenge Modes opens
   (its status request) and as a difficulty's tab opens, `POST /api/hub/warm?d=&ruleset=` tells the hub to top up that
   difficulty's stock (`recomp/docs/course-supply.md` I2), and with a run going its next course's file is fetched, so
-  the first course after a restart doesn't wait either. Once per difficulty and mode in 20 s; a hub without the route
-  yet (404 / 501) isn't asked again that session. Never with the player's own server.
+  the first course after a restart doesn't wait either (its file only: the run's current course is set by New Game /
+  Continue / a result, not by browsing the menu, so co-op's style check and Course World's results aren't changed). Once
+  per difficulty and mode in 20 s; a hub without the route yet (404 / 501) isn't asked again that session. Never with
+  the player's own server.
 - **OpenCourse World**: the game's own GetObject still runs: DataStore PrepareGetObject goes to OCW for every
   course, so OCW's own bookkeeping is unchanged. Only the file transfer is replaced. The file is fetched from
   `http://<domain>/level_data/<data id>` (public, no token). The game's own `GET` for it on port 80 is answered from
