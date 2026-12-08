@@ -14,14 +14,52 @@
 //   for nextendo. Course World, the Endless Challenge and 100 Mario are OCW's own.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef struct {
     bool world;   // the mod answers Course World's requests: courses, makers, the Endless Challenge, 100 Mario
     bool login;   // ... and the login: the enl session and Course World's login sequence (no NEX connection)
     bool hybrid;  // the game's own NEX client is logged in to the backend while the mod answers Course World
+    bool part;    // split (0.7.20, recomp/docs/course-supply.md): world is false, and the mod answers only the 100
+                  // Mario part of Challenge Modes (its run on the built-in server, the "hub"); Course World, Network
+                  // Play and SMM2's own Endless Challenge stay the backend's. Set by hy_mode_split only.
 } HyMode;
 
 // backend: the NetBackend in effect (0 ours, 1 local-nex, 2 nextendo, 3 ocw); hundred: hundred=1;
 // course_world: "" (unset), "mod" or "backend" (any other value counts as unset); courses_set: courses= was given
 // (smm2mods.ini or RECOMP_MOD_COURSES)
 HyMode hy_mode(int backend, bool hundred, const char *course_world, bool courses_set);
+
+// ---- Split routing (0.7.20; the contract is recomp/docs/course-supply.md, "I1"). WP0 skeleton: the bodies in
+// hybrid.c still answer as before the split (part is never set, hy_mod_answers is world); WP1 fills them in, and
+// tools/test_hybrid.c's "todo" cases say what they must do.
+
+// hy_mode plus the split: part is set for nextendo with Course World the backend's (course_world=backend, or unset
+// with courses= unset) and for ocw - unless challenge_service (challenge=service in smm2mods.ini: the escape hatch,
+// Challenge Modes all the backend's as before 0.7.20, no 100 Mario). Never together with world.
+HyMode hy_mode_split(int backend, bool hundred, const char *course_world, bool courses_set, bool challenge_service);
+
+// What kind of request a wrapper is (the leak list in course-supply.md names every wrapper's kind).
+typedef enum {
+    HY_RUN,     // an Endless run request: status (108), New Game (109), start (110), clear (111), skip (112), suspend
+                // (113), finish (114), play info (115), rank (116), the Endless search (79, type 0xE)
+    HY_COURSE,  // a request about one course: GetObject (PrepareGetObject 25 + the file), GetCourses (70), the
+                // course list info, the id check, comments, the bug report (142), CanPostRatingAndComment,
+                // PostRatingInfo, PostPlayResult
+    HY_WORLD,   // everything else of Course World and its login: lists, makers, uploads, Super Worlds, the
+                // application config, the player's own record
+} HyKind;
+
+// The mod answers this request (else the game's own request goes to the backend). hundred_part: the player is in
+// the 100 Mario part of Challenge Modes now (mod_hundred_rules()); mod_course: the request's course is one the hub
+// dealt (endless_has_course(id); ignored for HY_RUN and HY_WORLD).
+//   world set: true (as before 0.7.20). part set: HY_RUN -> hundred_part; HY_COURSE -> hundred_part && mod_course;
+//   HY_WORLD -> false. Neither: false.
+bool hy_mod_answers(HyMode m, HyKind kind, bool hundred_part, bool mod_course);
+
+// The built-in server's course feed for these settings, written into out (cap bytes): "tgrcode", "ocw:<base>"
+// (ocw_base: "https://<domain>", or "https://<domain>@<ip>" with an "ip" in ocw-config.json; never a token),
+// "nextendo" (push only: courses come from the player's own native play, no requests of the hub's), or "" (the hub
+// with no feed: held courses and the pack). Returns out, or NULL when no hub runs for these settings (courses=server
+// with the mod answering: the player's own server). courses: as resolved (online_rules.h os_courses).
+const char *hy_feed(int backend, HyMode m, const char *courses, const char *ocw_base, char *out, size_t cap);

@@ -59,6 +59,13 @@ PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_
 int plat_proc_wait(PlatProc p, bool block);  // exit code, or -1 while still running (block = false)
 void plat_proc_kill(PlatProc p);             // end it and what it started (then it's gone: no wait)
 bool plat_remove_tree(const char *dir);      // rm -rf
+// Free space where path is (a folder that exists), in bytes, as a download should judge it: statvfs's f_bavail
+// (macOS, Linux, Android), GetDiskFreeSpaceExA's caller-available bytes (Windows); iOS / iPadOS: the volume's
+// capacity for important usage (what iOS would free for the app; statfs under-reports it). 0: not known.
+uint64_t plat_free_bytes(const char *path);
+// Keep path (a file or folder) out of the device's backups: iOS / iPadOS: NSURLIsExcludedFromBackupKey (the course
+// pack and the built-in server's course cache: downloads, not the player's data). Elsewhere nothing to do: true.
+bool plat_exclude_from_backup(const char *path);
 #ifdef _WIN32
 #define PLAT_EXE_SUFFIX ".exe"
 #define PLAT_VENV_PYTHON "venv/Scripts/python.exe"  // relative to the venv's parent

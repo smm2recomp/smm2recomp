@@ -63,6 +63,11 @@ WEAK void game_online_setup_choose(int choice, char *note, unsigned long cap) {
 WEAK void game_online_setup_later(bool never) { (void)never; }
 WEAK int game_online_setup_rows(int choice, const GameModRow **out) { (void)choice; *out = NULL; return 0; }
 WEAK void game_online_setup_rows_changed(int choice) { (void)choice; }
+// ... and its optional offline course pack (runtime/game_rows.h): none, no rows
+WEAK bool game_course_pack(GameCoursePack *out) { (void)out; return false; }
+WEAK void game_course_pack_set(int size, int use) { (void)size, (void)use; }
+WEAK void game_course_pack_download(bool start) { (void)start; }
+WEAK void game_course_pack_delete(void) {}
 
 // ---- once per frame on the game's main thread (runtime/hle/input.c), and per presented frame (renderers)
 WEAK void warp_game_tick(Cpu *c) { (void)c; }

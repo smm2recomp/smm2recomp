@@ -67,6 +67,40 @@ void game_online_setup_choose(int choice, char *note, unsigned long cap);
 void game_online_setup_later(bool never);      // closed without a choice ("Later"; never: "Don't ask again")
 int game_online_setup_rows(int choice, const GameModRow **out);  // a choice's own fields while it is picked
 void game_online_setup_rows_changed(int choice);
+
+// ---- The optional offline course pack (0.7.20; recomp/docs/course-supply.md "I4"): its rows on the first-start page
+// (runtime/ui/online_setup.mm, section "OFFLINE COURSES (OPTIONAL)") and on the Online tab (runtime/ui/mods_page.mm,
+// "OFFLINE COURSES"). A game's own code fills it in (games/smm2/mods/course_pack.c); runtime/game_hooks.c: none, and
+// the rows are not drawn. Called on the UI thread: answers from state the game keeps, never a network wait.
+typedef enum {
+    GCP_NONE,         // no pack chosen
+    GCP_PLANNED,      // chosen, the download not started yet
+    GCP_DOWNLOADING,  // percent says how far
+    GCP_PAUSED,       // cancelled, the app was in the background, or no connection: goes on from where it was
+    GCP_READY,
+    GCP_ERROR,        // status says why
+    GCP_MISSING,      // deleted outside the game (the Files app): "Not there any more"
+} GameCoursePackState;
+typedef struct {
+    int state;                    // GameCoursePackState
+    unsigned have, want, played;  // courses held, chosen, dealt so far
+    unsigned long long bytes, total;  // on disk now; estimated on disk at want
+    int percent;                  // of the download (0-100)
+    const char *const *sizes;     // the SIZE ring's names: "None", "10,000 courses (about 29 MB)", ...
+    int nsizes, size;             // ... how many, and the one chosen (0: None)
+    int suggested;                // ... the one to pre-select when the player picks one (10,000)
+    int use;                      // USE IT: 0 "When needed", 1 "Never"
+    const char *status;           // COURSE PACK's value: "None", "Downloading 42%", "Ready, 10,000 courses, 29 MB"...
+    const char *desc;             // ... its description ("... N played so far.")
+    const char *supply;           // CHALLENGE COURSES' value: "OpenCourse World: 37 ready", "Not answering: course pack"
+    const char *credit;           // ABOUT THESE COURSES: the attribution (CC BY-NC-SA 4.0, TheGreatRambler)
+    unsigned long long free_bytes;  // free on this device where the pack goes (0: not known)
+    bool delete_armed;            // DELETE was pressed once: the next press deletes
+} GameCoursePack;
+bool game_course_pack(GameCoursePack *out);     // its state now (false: no pack in this game or build: no rows)
+void game_course_pack_set(int size, int use);   // SIZE / USE IT changed (saved at once: course_pack=, course_pack_use=)
+void game_course_pack_download(bool start);     // DOWNLOAD (true) / CANCEL DOWNLOAD (false)
+void game_course_pack_delete(void);             // DELETE: the first press arms, the second deletes
 #ifdef __cplusplus
 }
 #endif

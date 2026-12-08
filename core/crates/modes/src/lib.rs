@@ -16,6 +16,8 @@
 //!   [`coursebot::CoursebotStore`] keeps the files over a pluggable blob store.
 //! - [`dojo`]: Yamamura's Dojo lesson list (from the owner's imported `lessons/index.json`),
 //!   lesson starts and the saved completion marks / Maker Basics / Nina flags.
+//! - [`supply`]: the course supply's pure rules (0.7.20, `recomp/docs/course-supply.md`): the
+//!   pick's tier order by source, the low-water mark, a pull source's ok / slow / down state.
 //!
 //! Deterministic: randomness comes from a caller-seeded generator so runs can be replayed.
 
@@ -27,6 +29,7 @@ pub mod hundred;
 pub mod pool;
 pub mod replay;
 pub mod save;
+pub mod supply;
 
 /// Small deterministic generator (xorshift64*), seeded by the caller.
 #[derive(Clone, Debug)]

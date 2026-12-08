@@ -465,3 +465,12 @@ uint64_t plat_memory_available(void) {
     fclose(f);
     return (have ? avail : free_kb + cached) * 1024ull;  // (MemAvailable: Linux 3.14 and later)
 }
+
+// ---- free space and backups (platform.h; the course pack, 0.7.20)
+#include <sys/statvfs.h>
+uint64_t plat_free_bytes(const char *path) {
+    struct statvfs s;
+    if (!path || statvfs(path, &s) != 0) return 0;
+    return (uint64_t)s.f_bavail * (uint64_t)s.f_frsize;
+}
+bool plat_exclude_from_backup(const char *path) { (void)path; return true; }  // (nothing to do)

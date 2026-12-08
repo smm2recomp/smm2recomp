@@ -1,6 +1,7 @@
 // Tests for games/smm2/mods/hybrid.c: which parts of Course World the mod answers for each online backend. Run by
 // tools/test_hybrid.sh.
-// Usage: test_hybrid [case...]   (no case: all of them)
+// Usage: test_hybrid [--todo] [case...]   (no case: all of them but the "todo" ones, which --todo adds: the
+// split's, 0.7.20, until WP1 has done them)
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -65,17 +66,103 @@ static void mode_edges(void) {
           m.login, m.hybrid);
 }
 
-static const struct { const char *name; void (*fn)(void); } cases[] = {
-    {"mode_table", mode_table},
-    {"mode_edges", mode_edges},
+// ---- split routing (0.7.20, recomp/docs/course-supply.md "I1"). These are WP1's: "todo" until hybrid.c does them
+// (run them with --todo, or by name).
+
+// (backend, hundred, course_world, courses_set, challenge=service) -> {world, login, hybrid, part}
+static void split_table(void) {
+    static const struct { int backend; bool hundred; const char *cw; bool set, svc; HyMode want; } rows[] = {
+        {0, true, "", false, false, {1, 1, 0, 0}},       // ours: as before (the mod's whole path)
+        {0, false, "", false, false, {0, 0, 0, 0}},
+        {2, true, "backend", false, false, {0, 0, 0, 1}},  // Nextendo's Course World: split, 100 Mario the mod's
+        {2, false, "", false, false, {0, 0, 0, 1}},      // ... whatever hundred= says, course_world= unset too
+        {2, true, "", true, false, {1, 0, 1, 0}},        // courses= set: hybrid as before, no split
+        {2, true, "mod", false, false, {1, 0, 1, 0}},
+        {2, true, "backend", true, false, {0, 0, 0, 1}},  // course_world=backend wins over courses=
+        {2, true, "backend", false, true, {0, 0, 0, 0}},  // challenge=service: Challenge Modes all Nextendo's
+        {3, true, "", false, false, {0, 0, 0, 1}},       // ocw: split
+        {3, true, "mod", true, false, {0, 0, 0, 1}},     // ... course_world= / courses= can't ask the mod back in
+        {3, true, "", false, true, {0, 0, 0, 0}},        // ... challenge=service: all OCW's, as before 0.7.20
+        {1, true, "backend", false, false, {0, 0, 0, 1}},  // local-nex + course_world=backend: split (the leak test)
+        {1, true, "", false, false, {0, 0, 0, 0}},       // local-nex unset: as before
+        {1, true, "mod", false, false, {1, 0, 1, 0}},
+        {7, true, "backend", false, false, {0, 0, 0, 0}},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        HyMode m = hy_mode_split(rows[i].backend, rows[i].hundred, rows[i].cw, rows[i].set, rows[i].svc);
+        HyMode w = rows[i].want;
+        CHECK(m.world == w.world && m.login == w.login && m.hybrid == w.hybrid && m.part == w.part,
+              "hy_mode_split(%d, %d, \"%s\", %d, %d) = {%d,%d,%d,%d}, want {%d,%d,%d,%d}", rows[i].backend,
+              rows[i].hundred, rows[i].cw, rows[i].set, rows[i].svc, m.world, m.login, m.hybrid, m.part, w.world,
+              w.login, w.hybrid, w.part);
+    }
+}
+
+// who answers each kind of request (the leak list)
+static void mod_answers(void) {
+    HyMode world = {1, 0, 1, 0}, part = {0, 0, 0, 1}, none = {0, 0, 0, 0};
+    static const struct { int mode; HyKind k; bool hp, mc, want; } rows[] = {
+        {0, HY_RUN, false, false, true},  {0, HY_COURSE, false, false, true}, {0, HY_WORLD, false, false, true},
+        {1, HY_RUN, true, false, true},   // in 100 Mario: every run request is the mod's (no 109-116 to the service)
+        {1, HY_RUN, false, false, false},  // in SMM2's Endless: the service's own
+        {1, HY_COURSE, true, true, true},  // a hub course in 100 Mario: the mod's (no 70, 142, rating, play result)
+        {1, HY_COURSE, true, false, false},  // a course the hub didn't deal: the service's
+        {1, HY_COURSE, false, true, false},  // SMM2's Endless with an id the hub also dealt: the service's
+        {1, HY_WORLD, true, true, false},  // Course World, app config, own record: the service's, unmerged
+        {2, HY_RUN, true, true, false},   {2, HY_COURSE, true, true, false}, {2, HY_WORLD, true, true, false},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        HyMode m = rows[i].mode == 0 ? world : rows[i].mode == 1 ? part : none;
+        bool got = hy_mod_answers(m, rows[i].k, rows[i].hp, rows[i].mc);
+        CHECK(got == rows[i].want, "hy_mod_answers(mode %d, kind %d, hundred_part %d, mod_course %d) = %d, want %d",
+              rows[i].mode, rows[i].k, rows[i].hp, rows[i].mc, got, rows[i].want);
+    }
+}
+
+// the built-in server's feed per setting
+static void feeds(void) {
+    char out[96];
+    static const struct { int backend; HyMode m; const char *courses, *ocw, *want; } rows[] = {
+        {0, {1, 1, 0, 0}, "tgrcode", "", "tgrcode"},
+        {0, {1, 1, 0, 0}, "local", "", ""},
+        {0, {1, 1, 0, 0}, "server", "", NULL},             // the player's own server: no hub
+        {2, {0, 0, 0, 1}, "local", "", "nextendo"},        // split on Nextendo: push only
+        {2, {1, 0, 1, 0}, "tgrcode", "", "tgrcode"},       // hybrid: its courses= as before
+        {2, {1, 0, 1, 0}, "server", "", NULL},
+        {3, {0, 0, 0, 1}, "local", "https://opencourse.world", "ocw:https://opencourse.world"},
+        {3, {0, 0, 0, 1}, "local", "https://opencourse.world@203.0.113.7", "ocw:https://opencourse.world@203.0.113.7"},
+        {3, {0, 0, 0, 1}, "local", "", ""},                // no OCW domain known: the hub with the pack only
+        {3, {0, 0, 0, 0}, "local", "https://opencourse.world", NULL},  // challenge=service: no hub
+        {1, {0, 0, 0, 1}, "local", "", ""},                // local-nex split (tests): no feed
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        memset(out, 'x', sizeof out);
+        const char *got = hy_feed(rows[i].backend, rows[i].m, rows[i].courses, rows[i].ocw, out, sizeof out);
+        bool ok = rows[i].want ? got && !strcmp(got, rows[i].want) : !got;
+        CHECK(ok, "hy_feed(%d, part %d, \"%s\", \"%s\") = %s, want %s", rows[i].backend, rows[i].m.part,
+              rows[i].courses, rows[i].ocw, got ? got : "NULL", rows[i].want ? rows[i].want : "NULL");
+    }
+}
+
+static const struct { const char *name; void (*fn)(void); bool todo; } cases[] = {
+    {"mode_table", mode_table, false},
+    {"mode_edges", mode_edges, false},
+    {"split_table", split_table, true},  // (todo: WP1)
+    {"mod_answers", mod_answers, true},
+    {"feeds", feeds, true},
 };
 
 int main(int argc, char **argv) {
     int bad = 0;
+    bool todo = false, named = false;
+    for (int i = 1; i < argc; i++) todo |= !strcmp(argv[i], "--todo"), named |= strcmp(argv[i], "--todo") != 0;
     for (size_t k = 0; k < sizeof cases / sizeof *cases; k++) {
-        bool wanted = argc < 2;
+        bool wanted = !named && (!cases[k].todo || todo);
         for (int i = 1; i < argc; i++) wanted |= !strcmp(argv[i], cases[k].name);
-        if (!wanted) continue;
+        if (!wanted) {
+            if (cases[k].todo && !named) printf("todo %s (--todo runs it)\n", cases[k].name);
+            continue;
+        }
         int before = failures;
         cases[k].fn();
         printf("%s %s\n", failures == before ? "ok  " : "FAIL", cases[k].name);

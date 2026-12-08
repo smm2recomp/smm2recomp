@@ -367,3 +367,21 @@ uint64_t plat_memory_available(void) {
     if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &n) != KERN_SUCCESS) return 0;
     return ((uint64_t)vm.free_count + vm.inactive_count + vm.speculative_count + vm.purgeable_count) * vm_page_size;
 }
+
+// ---- free space and backups (platform.h; the course pack, 0.7.20). WP0 skeleton: statvfs everywhere; the iOS
+// important-usage capacity and the iOS backup exclusion are WP7's.
+#include <sys/statvfs.h>
+uint64_t plat_free_bytes(const char *path) {
+    struct statvfs s;
+    if (!path || statvfs(path, &s) != 0) return 0;
+    return (uint64_t)s.f_bavail * (uint64_t)s.f_frsize;
+}
+bool plat_exclude_from_backup(const char *path) {
+#if TARGET_OS_IPHONE
+    (void)path;
+    return false;  // (TODO WP7: NSURLIsExcludedFromBackupKey through CFURLSetResourcePropertyForKey)
+#else
+    (void)path;
+    return true;  // (macOS: nothing to do; Time Machine keeps the data folder as it is)
+#endif
+}

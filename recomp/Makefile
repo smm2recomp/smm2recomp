@@ -593,7 +593,15 @@ build/test_online_setup: tools/test_online_setup.c games/smm2/mods/online_rules.
 	    games/smm2/mods/hybrid.c
 test-online-setup: build/test_online_setup
 	./build/test_online_setup
-.PHONY: test-hybrid test-online-setup
+# The course supply's pure rules on the mod's side (games/smm2/mods/supply_rules.c, 0.7.20: docs/course-supply.md):
+# no game files. Its "todo" cases (WP1, WP7) run with `build/test_supply_rules --todo`
+build/test_supply_rules: tools/test_supply_rules.c games/smm2/mods/supply_rules.c games/smm2/mods/supply_rules.h \
+                         games/smm2/mods/hybrid.h runtime/net/embed_server.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -std=c11 -O1 -Wall -o $@ tools/test_supply_rules.c games/smm2/mods/supply_rules.c
+test-supply-rules: build/test_supply_rules
+	./build/test_supply_rules
+.PHONY: test-hybrid test-online-setup test-supply-rules
 
 # Audio > Mute in background: the target gain and its fade (runtime/services/bg_mute.h), no game files
 build/test_bg_mute: tools/test_bg_mute.c runtime/services/bg_mute.h

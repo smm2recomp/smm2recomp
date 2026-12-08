@@ -45,7 +45,8 @@
 //! | GET | `/api/makers/<maker id>/super_worlds` | the worlds a player has a play record of, the latest first |
 //!
 //! The Endless Challenge routes (`endless` module) need a signed-in account; the server holds
-//! the run as SMM2's does.
+//! the run as SMM2's does. The hub's routes (`hub` module: `/api/hub`, `/api/pack`, the courses
+//! a player's native play brings in) are the 0.7.20 course supply's (`recomp/docs/course-supply.md`).
 //!
 //! Accounts (`accounts` module) are a name and a secret token sent as `Authorization: Bearer
 //! <token>`; uploads, votes and comments from an account carry its name and maker ID. Anonymous
@@ -69,7 +70,10 @@ use serde_json::{Value, json};
 
 pub mod accounts;
 pub mod endless;
+pub mod hub;
 pub mod lists;
+pub mod ocw;
+pub mod pack;
 pub mod superworlds;
 pub mod upstream;
 
@@ -1500,6 +1504,10 @@ pub fn handle(
     let who = signed_in().map(|a| a.maker_id.as_str());
     // course objects carry their comment count and the signed-in player's own relation to them
     let mark = |v: &mut Value| store.annotate(signed_in(), v);
+    // (the hub's routes first: /api/endless/candidates would otherwise read as a difficulty)
+    if let Some(r) = hub::route(store, method, &parts, &q, who, body) {
+        return r;
+    }
     if let Some(r) = endless::route(store, method, &parts, &q, who, body) {
         return r;
     }

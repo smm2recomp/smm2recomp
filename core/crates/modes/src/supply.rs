@@ -1,0 +1,370 @@
+//! The course supply's pure rules for the Endless Challenge and 100 Mario pick (0.7.20; the contract
+//! is `recomp/docs/course-supply.md`): which source a course should come from first (the tier
+//! order, OWNER_DECISIONS 3), when a difficulty's stock is short (the low-water mark), and the
+//! state of a pull source from its recent answers (ok / slow / down, with separate thresholds for
+//! listings and course files).
+//!
+//! WP0 skeleton: the types and constants are the contract; the function bodies are stubs (WP2
+//! fills them in), and the `#[ignore]`d tests below say what they must do (`cargo test -p
+//! mmk-modes supply -- --ignored`).
+
+use crate::endless::Difficulty;
+
+/// Where a held course came from (`Meta.source` in the server's index).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// The device's own: uploads, and courses held before 0.7.20.
+    Local,
+    /// TGRCode's archive (`courses=tgrcode`).
+    TgrCode,
+    /// The offline course pack (Hugging Face `TheGreatRambler/mm2_level`).
+    Archive,
+    /// OpenCourse World's public API.
+    Ocw,
+    /// Nextendo Network: harvested from the player's own native play.
+    Nextendo,
+}
+
+impl Source {
+    /// The name in `index.json`, the HTTP routes and the mod (`"local"`, `"tgrcode"`,
+    /// `"archive"`, `"ocw"`, `"nextendo"`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Local => "local",
+            Source::TgrCode => "tgrcode",
+            Source::Archive => "archive",
+            Source::Ocw => "ocw",
+            Source::Nextendo => "nextendo",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        Some(match s {
+            "local" => Source::Local,
+            "tgrcode" => Source::TgrCode,
+            "archive" => Source::Archive,
+            "ocw" => Source::Ocw,
+            "nextendo" => Source::Nextendo,
+            _ => return None,
+        })
+    }
+}
+
+/// The state of the hub's feed (`GET /api/hub` `feed_state`; the numbers are the C side's
+/// `EMBED_FEED_*`, runtime/net/embed_server.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeedState {
+    /// No feed: held courses and the pack only (`courses=local`).
+    None = 0,
+    Ok = 1,
+    /// Answering, but slowly (or busy): the pack may fill.
+    Slow = 2,
+    /// Not answering: the pack fills; asked again after [`DOWN_FOR_S`].
+    Down = 3,
+    /// A feed that is only pushed into (Nextendo: harvested courses); never slow or down.
+    Push = 4,
+}
+
+impl FeedState {
+    pub fn name(self) -> &'static str {
+        match self {
+            FeedState::None => "none",
+            FeedState::Ok => "ok",
+            FeedState::Slow => "slow",
+            FeedState::Down => "down",
+            FeedState::Push => "push",
+        }
+    }
+}
+
+/// `course_pack_use=`: "When needed" (fallback) or "Never". There is no "Always"
+/// (OWNER_DECISIONS 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackUse {
+    Fallback,
+    Never,
+}
+
+/// How a course fits the difficulty asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// Rated, in the difficulty's band (the ruleset's: SMM2's clear-rate bands or SMM1's
+    /// fail-rate bands).
+    Band,
+    /// Rated, in a widened band (as `pick` / `pick_hundred` widen today).
+    Wide,
+    /// Too few attempts to be rated (a band hint at most).
+    Unrated,
+}
+
+/// The pick's tier for a course: lower is dealt first; None: never dealt. `from_pack`: the
+/// course comes from the pack (not imported yet, or imported with source `archive`); every
+/// other source counts as the service's (the device's own courses too).
+///
+/// The order (OWNER_DECISIONS 3; course-supply.md "Tier order"):
+/// - Easy and Normal while the feed is Ok or Push: service band, service wide, pack band, pack
+///   wide, unrated (0..=4) - the pack only once the service has none left.
+/// - Expert and Super Expert, or any difficulty while the feed is Slow, Down or None: service
+///   band, pack band, service wide, pack wide, unrated.
+/// - `PackUse::Never`: pack courses are None.
+pub fn tier(
+    _from_pack: bool,
+    _fit: Fit,
+    _d: Difficulty,
+    _feed: FeedState,
+    _pack_use: PackUse,
+) -> Option<u8> {
+    None // (TODO WP2)
+}
+
+/// Held, unplayed courses per difficulty below which the hub asks its feed for more
+/// (`Job::Short(d)`) and the pack is counted on: 20 (12 for Super Expert).
+pub fn low_water(d: Difficulty) -> usize {
+    match d {
+        Difficulty::SuperExpert => 12,
+        _ => 20,
+    }
+}
+
+/// The stock of a difficulty is short.
+pub fn short(_held_unplayed: usize, _d: Difficulty) -> bool {
+    false // (TODO WP2)
+}
+
+/// A listing answer (a search, a list page) slower than this counts as slow.
+pub const SLOW_LIST_MS: u64 = 8_000;
+/// A course file slower than this counts as slow (OCW's files took 5-6.3 s while it was
+/// healthy, #61: a listing's threshold would flap).
+pub const SLOW_FILE_MS: u64 = 20_000;
+/// Slow answers in a row before the state is Slow (one outlier doesn't flip it).
+pub const SLOW_AFTER: u32 = 2;
+/// Answers in time in a row before Slow is Ok again.
+pub const OK_AFTER: u32 = 3;
+/// Failures in a row (no connection, a timeout, HTTP 5xx) before the state is Down...
+pub const DOWN_AFTER_FAILS: u32 = 3;
+/// ... or failures only, for this long.
+pub const DOWN_AFTER_S: u64 = 120;
+/// Once Down, nothing is asked for this long; then one request probes it.
+pub const DOWN_FOR_S: u64 = 300;
+
+/// One answer of a pull source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// In `ms`; `file`: a course file (else a listing).
+    Ok { ms: u64, file: bool },
+    /// HTTP 429: counts as slow, never as down.
+    Busy,
+    /// No connection, a timeout or HTTP 5xx.
+    Failed,
+}
+
+/// The state of a pull source from its answers ([`FeedState`]); `now_s` is any monotonic clock
+/// in seconds.
+#[derive(Clone, Debug, Default)]
+pub struct FeedHealth {
+    pub push: bool,
+    pub has_feed: bool,
+    pub slow_run: u32,
+    pub ok_run: u32,
+    pub fail_run: u32,
+    pub first_fail_s: Option<u64>,
+    pub down_until_s: Option<u64>,
+    pub slow: bool,
+}
+
+impl FeedHealth {
+    /// A health record for a feed (`has_feed` false: [`FeedState::None`]; `push`:
+    /// [`FeedState::Push`], whatever it is told).
+    pub fn new(has_feed: bool, push: bool) -> Self {
+        Self {
+            has_feed,
+            push,
+            ..Self::default()
+        }
+    }
+
+    /// Note an answer.
+    pub fn note(&mut self, _now_s: u64, _answer: Answer) {
+        // (TODO WP2)
+    }
+
+    /// The state now.
+    pub fn state(&self, _now_s: u64) -> FeedState {
+        FeedState::None // (TODO WP2)
+    }
+
+    /// The source may be asked now (false while Down, until [`DOWN_FOR_S`] have passed: then
+    /// once, as a probe).
+    pub fn may_ask(&self, _now_s: u64) -> bool {
+        true // (TODO WP2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Difficulty::*;
+    use FeedState as F;
+    use Fit::*;
+
+    #[test]
+    fn source_names_round_trip() {
+        for s in [
+            Source::Local,
+            Source::TgrCode,
+            Source::Archive,
+            Source::Ocw,
+            Source::Nextendo,
+        ] {
+            assert_eq!(Source::from_name(s.name()), Some(s));
+        }
+        assert_eq!(Source::from_name("tgr"), None);
+    }
+
+    #[test]
+    #[ignore = "WP2: tier order"]
+    fn tier_easy_normal_service_first() {
+        for d in [Easy, Normal] {
+            for feed in [F::Ok, F::Push] {
+                let t = |p, f| tier(p, f, d, feed, PackUse::Fallback);
+                assert_eq!(t(false, Band), Some(0));
+                assert_eq!(t(false, Wide), Some(1));
+                assert_eq!(t(true, Band), Some(2));
+                assert_eq!(t(true, Wide), Some(3));
+                assert_eq!(t(false, Unrated), Some(4));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "WP2: tier order"]
+    fn tier_pack_fills_hard_bands_and_failing_feeds() {
+        let cases = [
+            (Expert, F::Ok),
+            (SuperExpert, F::Push),
+            (Easy, F::Slow),
+            (Normal, F::Down),
+            (Easy, F::None),
+        ];
+        for (d, feed) in cases {
+            let t = |p, f| tier(p, f, d, feed, PackUse::Fallback);
+            assert_eq!(t(false, Band), Some(0), "{d:?} {feed:?}");
+            assert_eq!(t(true, Band), Some(1), "{d:?} {feed:?}");
+            assert_eq!(t(false, Wide), Some(2), "{d:?} {feed:?}");
+            assert_eq!(t(true, Wide), Some(3), "{d:?} {feed:?}");
+            assert_eq!(t(false, Unrated), Some(4), "{d:?} {feed:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "WP2: tier order"]
+    fn tier_never_keeps_the_pack_out() {
+        for d in [Easy, Normal, Expert, SuperExpert] {
+            for feed in [F::None, F::Ok, F::Slow, F::Down, F::Push] {
+                for fit in [Band, Wide, Unrated] {
+                    assert_eq!(tier(true, fit, d, feed, PackUse::Never), None);
+                }
+                assert!(tier(false, Band, d, feed, PackUse::Never).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn low_water_marks() {
+        assert_eq!(low_water(Easy), 20);
+        assert_eq!(low_water(SuperExpert), 12);
+    }
+
+    #[test]
+    #[ignore = "WP2: low water"]
+    fn short_below_low_water() {
+        assert!(short(19, Easy));
+        assert!(!short(20, Easy));
+        assert!(short(11, SuperExpert));
+        assert!(!short(12, SuperExpert));
+    }
+
+    #[test]
+    #[ignore = "WP2: feed health"]
+    fn health_slow_needs_two_in_a_row_and_files_have_their_own_threshold() {
+        let mut h = FeedHealth::new(true, false);
+        assert_eq!(h.state(0), F::Ok);
+        h.note(
+            1,
+            Answer::Ok {
+                ms: 9_000,
+                file: false,
+            },
+        );
+        assert_eq!(h.state(1), F::Ok, "one slow listing");
+        h.note(
+            2,
+            Answer::Ok {
+                ms: 9_000,
+                file: false,
+            },
+        );
+        assert_eq!(h.state(2), F::Slow);
+        let mut h = FeedHealth::new(true, false);
+        for t in 0..5 {
+            h.note(
+                t,
+                Answer::Ok {
+                    ms: 6_300,
+                    file: true,
+                },
+            ); // OCW's healthy file times
+        }
+        assert_eq!(h.state(5), F::Ok);
+        let mut h = FeedHealth::new(true, false);
+        h.note(1, Answer::Busy);
+        h.note(2, Answer::Busy);
+        assert_eq!(h.state(2), F::Slow, "busy counts as slow");
+        for t in 3..6 {
+            h.note(
+                t,
+                Answer::Ok {
+                    ms: 500,
+                    file: false,
+                },
+            );
+        }
+        assert_eq!(h.state(6), F::Ok, "three in time: ok again");
+    }
+
+    #[test]
+    #[ignore = "WP2: feed health"]
+    fn health_down_after_three_failures_then_a_probe() {
+        let mut h = FeedHealth::new(true, false);
+        for t in 0..3 {
+            h.note(t, Answer::Failed);
+        }
+        assert_eq!(h.state(3), F::Down);
+        assert!(!h.may_ask(3 + DOWN_FOR_S - 1));
+        assert!(h.may_ask(3 + DOWN_FOR_S));
+        h.note(
+            400,
+            Answer::Ok {
+                ms: 300,
+                file: false,
+            },
+        );
+        assert_eq!(h.state(400), F::Ok);
+        // failures only for two minutes count too, however few
+        let mut h = FeedHealth::new(true, false);
+        h.note(0, Answer::Failed);
+        h.note(DOWN_AFTER_S + 1, Answer::Failed);
+        assert_eq!(h.state(DOWN_AFTER_S + 1), F::Down);
+    }
+
+    #[test]
+    #[ignore = "WP2: feed health"]
+    fn health_none_and_push() {
+        assert_eq!(FeedHealth::new(false, false).state(0), F::None);
+        let mut h = FeedHealth::new(true, true);
+        for t in 0..5 {
+            h.note(t, Answer::Failed);
+        }
+        assert_eq!(h.state(5), F::Push);
+    }
+}

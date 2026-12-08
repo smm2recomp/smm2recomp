@@ -463,3 +463,11 @@ uint64_t plat_memory_available(void) {
     if (!GlobalMemoryStatusEx(&m)) return 0;
     return m.ullAvailPhys < m.ullAvailPageFile ? m.ullAvailPhys : m.ullAvailPageFile;
 }
+
+// ---- free space and backups (platform.h; the course pack, 0.7.20)
+uint64_t plat_free_bytes(const char *path) {
+    ULARGE_INTEGER avail;
+    if (!path || !GetDiskFreeSpaceExA(path, &avail, NULL, NULL)) return 0;
+    return (uint64_t)avail.QuadPart;
+}
+bool plat_exclude_from_backup(const char *path) { (void)path; return true; }  // (nothing to do)

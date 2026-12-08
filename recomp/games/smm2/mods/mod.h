@@ -98,6 +98,22 @@ void endless_note_course(uint64_t data_id, const char *code);  // course.c -> en
 // own id everywhere (own courses, "me"). A secret: never logged.
 void mod_set_backend_pid(uint64_t pid);
 
+// ---- the course supply in split mode (0.7.20, recomp/docs/course-supply.md; supply.c, WP1). WP0 skeleton: these do
+// nothing yet.
+// Challenge Modes for these settings: 0 no 100 Mario (the backend's own, or the mod off), 1 the mod answers all of it
+// (ours, hybrid), 2 split (the 100 Mario part the mod's, SMM2's Endless the backend's: HyMode.part)
+int mod_challenge(void);
+// This session's SMM2 Endless part is answered by the hub (the entry fallback; not in 0.7.20: always false)
+bool mod_endless_ours_now(void);
+// Harvest (supply_rules.h sr_harvest): a native course download the game just made (the 0x5C000 file, the id it
+// asked for) and a native list's CourseInfo entries go to the hub (PUT /api/remote/<source>/<data_id>/data, POST
+// /api/endless/candidates) on a host thread; never a request to the backend.
+void supply_harvest_file(uint64_t data_id, const void *file, size_t len);
+void supply_harvest_list(uint64_t list_addr, int count);
+// The backend's player id for the hub's own-course exclusion (PUT /api/hub/me; from online.c with the backend's own
+// record). A secret: never logged.
+void supply_note_service_pid(int backend, uint64_t pid);
+
 // ---- the overlay menu's "Try it now" rows (triggers.c; the type is runtime/game_hooks.c's): a mod adds its own from a
 // constructor. available() and trigger() are called on the UI thread: trigger() only records a request, the mod
 // applies it on the game's thread.

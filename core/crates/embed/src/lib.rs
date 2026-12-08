@@ -59,6 +59,134 @@ pub unsafe extern "C" fn mmk_embed_start(
     *port
 }
 
+/// What `mmk_embed_start2` is started with (C: `MmkEmbedConfig`, recomp/runtime/net/embed_server.c;
+/// the contract: `recomp/docs/course-supply.md` "I4"). Null strings count as absent.
+#[repr(C)]
+pub struct MmkEmbedConfig {
+    /// The server's folder (created).
+    pub dir: *const c_char,
+    /// The local account's name.
+    pub name: *const c_char,
+    /// `"tgrcode"`, `"ocw:<base>"`, `"nextendo"` or `""` ([`mmk_server::hub::Feed`]).
+    pub feed: *const c_char,
+    /// The course pack's folder; null: no pack.
+    pub pack_dir: *const c_char,
+    /// `"fallback"` or `"never"`.
+    pub pack_use: *const c_char,
+    /// The game's executable as loaded (as `mmk_embed_start`'s `image`).
+    pub image: *const u8,
+    pub image_len: usize,
+}
+
+/// As [`mmk_embed_start`], with the 0.7.20 configuration (one server per process: a later call
+/// of either returns the first's port). WP0 skeleton: the `tgrcode` feed and no feed start as
+/// before; the OCW and Nextendo feeds and the pack are WP2-4's (they start with no feed for now).
+///
+/// # Safety
+/// `cfg` points at a valid `MmkEmbedConfig` whose strings are NUL-terminated (or null) and whose
+/// `image` points at `image_len` readable bytes (or is null); `token_out` has room for
+/// `token_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mmk_embed_start2(
+    cfg: *const MmkEmbedConfig,
+    token_out: *mut c_char,
+    token_cap: usize,
+) -> u16 {
+    if cfg.is_null() {
+        return 0;
+    }
+    let c = unsafe { &*cfg };
+    let feed = if c.feed.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(c.feed) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let upstream: *const c_char = match mmk_server::hub::Feed::parse(&feed) {
+        Some(mmk_server::hub::Feed::TgrCode) => c"tgrcode".as_ptr(),
+        Some(mmk_server::hub::Feed::None) => std::ptr::null(),
+        _ => {
+            eprintln!("[embed-server] feed {feed:?}: not done yet, started with no feed"); // (TODO WP2, WP4)
+            std::ptr::null()
+        }
+    };
+    unsafe {
+        mmk_embed_start(
+            c.dir,
+            upstream,
+            c.image,
+            c.image_len,
+            c.name,
+            token_out,
+            token_cap,
+        )
+    }
+}
+
+/// The course pack's status (C: `EmbedPackStatus`; `state` is `EMBED_PACK_*`, `use_` 0 fallback,
+/// 1 never).
+#[repr(C)]
+pub struct MmkPackStatus {
+    pub state: i32,
+    pub have: u32,
+    pub want: u32,
+    pub played: u32,
+    pub bytes: u64,
+    pub total_est: u64,
+    pub use_: i32,
+    pub error: [c_char; 128],
+}
+
+/// The hub's status (C: `EmbedHubStatus`; `feed_state` is `EMBED_FEED_*`; per difficulty Easy,
+/// Normal, Expert, Super Expert).
+#[repr(C)]
+pub struct MmkHubStatus {
+    pub feed_state: i32,
+    pub service: [u32; 4],
+    pub pack: [u32; 4],
+}
+
+/// The pack's status now; false: no hub, or no pack yet. WP0 skeleton: false (TODO WP3).
+///
+/// # Safety
+/// `out` points at a writable `MmkPackStatus` (or is null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mmk_pack_status(_out: *mut MmkPackStatus) -> bool {
+    false
+}
+
+/// The pack's size (courses; 0: none) and use (`"fallback"`, `"never"`). WP0 skeleton: false
+/// (TODO WP3).
+///
+/// # Safety
+/// `pack_use` is NUL-terminated (or null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mmk_pack_configure(_courses: u32, _pack_use: *const c_char) -> bool {
+    false
+}
+
+/// Start / go on with the pack's download (`start`) or pause it. WP0 skeleton: false (TODO WP3).
+#[unsafe(no_mangle)]
+pub extern "C" fn mmk_pack_download(_start: bool) -> bool {
+    false
+}
+
+/// Delete the pack (courses in a run's queue stay). WP0 skeleton: false (TODO WP3).
+#[unsafe(no_mangle)]
+pub extern "C" fn mmk_pack_delete() -> bool {
+    false
+}
+
+/// The hub's feed state and stock. WP0 skeleton: false (TODO WP2).
+///
+/// # Safety
+/// `out` points at a writable `MmkHubStatus` (or is null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mmk_hub_status(_out: *mut MmkHubStatus) -> bool {
+    false
+}
+
 fn start(
     dir: &Path,
     upstream: Option<&str>,
