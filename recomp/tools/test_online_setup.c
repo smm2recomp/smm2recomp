@@ -127,23 +127,49 @@ static void keep_writes(void) {
 }
 
 static void later_writes(void) {
-    static const struct { const char *setup; bool ini, never; const char *want; } rows[] = {
-        {NULL, true, false, ""},                        // Later, a player from before the page: nothing written
-        {NULL, false, false, "online_setup=later"},     // Later, a new player (no smm2mods.ini yet)
-        {"later", true, false, "online_setup=later"},   // ... again (the same line, rewritten)
-        {NULL, true, true, "online_setup=never"},       // Don't ask again
-        {NULL, false, true, "online_setup=never"},
-        {"later", true, true, "online_setup=never"},
-        {"nextendo", true, false, ""},                  // the page opened again from the Online tab and left: the
-        {"kept", true, true, ""},                       // choice stays
-        {"never", true, false, ""},
+    // (backend, courses_set, course_world: the settings as read; they matter only to "Don't ask again" from a player
+    // from before the page)
+    static const struct { const char *setup; bool ini, never; int backend; bool cs; const char *cw; const char *want; } rows[] = {
+        {NULL, true, false, 0, false, "", ""},                        // Later, a player from before the page: nothing
+        {NULL, true, false, 2, false, "", ""},                        //  written (the page comes back)
+        {NULL, false, false, 0, false, "", "online_setup=later"},     // Later, a new player (no smm2mods.ini yet)
+        {"later", true, false, 0, false, "", "online_setup=later"},   // ... again (the same line, rewritten)
+        // Don't ask again, a player from before the page: what they have, kept ("Keep what I have"'s writes)
+        {NULL, true, true, 0, false, "", "courses=tgrcode online_setup=never"},
+        {NULL, true, true, 2, false, "", "course_world=mod courses=tgrcode online_setup=never"},
+        {NULL, true, true, 2, false, NULL, "course_world=mod courses=tgrcode online_setup=never"},
+        {NULL, true, true, 0, true, "", "online_setup=never"},       // (courses= set already: as it is)
+        {"", true, true, 2, true, "", "online_setup=never"},
+        {NULL, true, true, 3, false, "", "courses=tgrcode online_setup=never"},
+        // Don't ask again, a new player (or after Later): the new defaults, nothing else
+        {NULL, false, true, 0, false, "", "online_setup=never"},
+        {NULL, false, true, 2, false, "", "online_setup=never"},
+        {"later", true, true, 2, false, "", "online_setup=never"},
+        {"nextendo", true, false, 2, false, "backend", ""},           // the page opened again from the Online tab and
+        {"kept", true, true, 0, false, "", ""},                       // left: the choice stays
+        {"never", true, false, 0, false, "", ""},
+        {"never", true, true, 0, false, "", ""},
     };
     for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
         OsWrite w[OS_MAX_WRITES];
-        int n = os_later_writes(rows[i].setup, rows[i].ini, rows[i].never, w);
-        CHECK(!strcmp(joined(w, n), rows[i].want), "later(\"%s\", %d, %d) writes \"%s\", want \"%s\"",
-              rows[i].setup ? rows[i].setup : "(null)", rows[i].ini, rows[i].never, joined(w, n), rows[i].want);
+        int n = os_later_writes(rows[i].setup, rows[i].ini, rows[i].never, rows[i].backend, rows[i].cs, rows[i].cw, w);
+        CHECK(!strcmp(joined(w, n), rows[i].want), "later(\"%s\", %d, %d, %d, %d, \"%s\") writes \"%s\", want \"%s\"",
+              rows[i].setup ? rows[i].setup : "(null)", rows[i].ini, rows[i].never, rows[i].backend, rows[i].cs,
+              rows[i].cw ? rows[i].cw : "(null)", joined(w, n), rows[i].want);
     }
+    // Don't ask again from the old hybrid player (backend=nextendo, nothing else): still hybrid from TGRCode, as
+    // before - not Nextendo's own Course World for good
+    OsWrite w[OS_MAX_WRITES];
+    int n = os_later_writes(NULL, true, true, 2, false, "", w);
+    const char *cw = "", *courses = NULL;
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(w[i].key, "course_world")) cw = w[i].val;
+        if (!strcmp(w[i].key, "courses")) courses = w[i].val;
+    }
+    HyMode m = hy_mode(2, true, cw, courses != NULL);
+    CHECK(m.world && m.hybrid && courses && !strcmp(os_courses(courses, true), "tgrcode"),
+          "don't ask again, old hybrid: hybrid from TGRCode as before (world %d hybrid %d)", m.world, m.hybrid);
+    CHECK(!os_page_due(w[n - 1].val, false, false, NULL), "don't ask again, old hybrid: not shown again");
     // and the page's rule reads them back as meant
     CHECK(os_page_due("later", false, false, NULL), "after Later: shown again");
     CHECK(!os_page_due("never", false, false, NULL), "after Don't ask again: not shown");

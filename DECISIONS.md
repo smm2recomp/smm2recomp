@@ -2341,7 +2341,9 @@ Play come from: Nextendo Network (recommended; `backend=nextendo`, `course_world
 OpenCourse World (`backend=ocw`, domain and token), TGRCode's archive (`courses=tgrcode`, with a live "answering / not
 responding" check) or a course server of the player's own (`courses=server`, address and token). The answer is kept as
 `online_setup=` in `smm2mods.ini`; "Later" brings it back at the next start, "Don't ask again" never, and the Online
-tab opens it at any time. A player from before the page (an smm2mods.ini without `online_setup=`) also gets "Keep what
+tab opens it at any time. "Don't ask again" from a player from before the page keeps what they have (as "Keep what I
+have", with `online_setup=never`): they would read it as "leave my setup alone", and the new defaults would otherwise
+move their Course World off TGRCode (or from hybrid to Nextendo's own) for good, with no notice after it. A player from before the page (an smm2mods.ini without `online_setup=`) also gets "Keep what
 I have", which writes down what their old defaults meant (`courses=tgrcode`; with Nextendo and no course setting,
 `course_world=mod`). Until a choice is made the mod stays on (no SMM2 sign-in or Mii prompt) with `courses=local`: the
 built-in server with only this device's courses, and a notice saying no service is chosen yet.

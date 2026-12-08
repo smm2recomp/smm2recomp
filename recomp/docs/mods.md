@@ -54,7 +54,7 @@ all work it. It opens by itself about two seconds into a start while `online_set
 | My own course server, its address and token on the page | `backend=ours`, `hundred=1`, `courses=server`, `server=`, `token=` (only fields that aren't empty), `online_setup=server` |
 | Keep what I have (only a player from before the page: an smm2mods.ini without `online_setup=`) | what the old defaults meant: `courses=tgrcode` where `courses=` was unset; with `backend=nextendo` and neither `course_world=` nor `courses=` set also `course_world=mod` (that was hybrid); then `online_setup=kept` |
 | Later (also closing the menu with the page up) | a new player: `online_setup=later` (it shows at the next start); a player from before the page: nothing (Keep stays offered) |
-| Don't ask again | `online_setup=never` |
+| Don't ask again | a new player: `online_setup=never` (Course World has only this device's courses until a service is chosen in the Online tab; the button says so); a player from before the page: what "Keep what I have" writes, with `online_setup=never` (they keep what they have, rather than the new defaults for good) |
 
 A changed backend wants the game restarted: the page shows "Restart the game now" (the Online tab's). A course source
 changed after the built-in server has started (one per process) takes effect when the app starts again; the page

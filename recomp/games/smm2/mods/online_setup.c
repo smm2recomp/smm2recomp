@@ -335,12 +335,11 @@ void game_online_setup_choose(int choice, char *note, unsigned long cap) {
 void game_online_setup_later(bool never) {
     mod_settings_load();
     OsWrite w[OS_MAX_WRITES];
-    int n = os_later_writes(g_mod.online_setup, g_mod.ini_found, never, w);
-    for (int i = 0; i < n; i++) {
-        mod_ini_set(w[i].key, w[i].val);
-        if (!strcmp(w[i].key, "online_setup")) snprintf(g_mod.online_setup, sizeof g_mod.online_setup, "%s", w[i].val);
-    }
+    int n = os_later_writes(g_mod.online_setup, g_mod.ini_found, never, net_backend_setting(), g_mod.courses_set,
+                            g_mod.course_world, w);
     LOG("[mod] online setup: %s\n", never ? "don't ask again" : "later");
+    char note[200];  // (apply: courses= switched as "Keep what I have" switches it; the note isn't shown, the page closes)
+    if (n) apply(w, n, note, sizeof note);
 }
 
 int game_online_setup_rows(int choice, const GameModRow **out) {

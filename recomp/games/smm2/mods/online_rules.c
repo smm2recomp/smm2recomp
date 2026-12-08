@@ -64,11 +64,18 @@ int os_keep_writes(int backend_setting, bool courses_set, const char *course_wor
     return put(out, n, "online_setup", "kept");
 }
 
-int os_later_writes(const char *setup, bool ini_found, bool never, OsWrite out[OS_MAX_WRITES]) {
+int os_later_writes(const char *setup, bool ini_found, bool never, int backend_setting, bool courses_set,
+                    const char *course_world, OsWrite out[OS_MAX_WRITES]) {
     bool unanswered = !setup || !*setup || !strcmp(setup, "later");
     if (!unanswered) return 0;
+    bool existing = os_existing_player(ini_found, setup);
+    if (never && existing) {  // (what they have, kept: their old settings' meaning, as "Keep what I have" keeps it)
+        int n = os_keep_writes(backend_setting, courses_set, course_world, out);
+        out[n - 1].val = "never";
+        return n;
+    }
     if (never) return put(out, 0, "online_setup", "never");
-    return os_existing_player(ini_found, setup) ? 0 : put(out, 0, "online_setup", "later");
+    return existing ? 0 : put(out, 0, "online_setup", "later");
 }
 
 int os_current(int backend_setting, const char *courses, bool courses_set, const char *course_world) {

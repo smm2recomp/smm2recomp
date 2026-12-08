@@ -43,8 +43,12 @@ int os_keep_writes(int backend_setting, bool courses_set, const char *course_wor
 // "Later" (and closing the page): nothing for a player from before the page (so they keep "Keep what I have" until
 // they choose), online_setup=later for a new one (so a later start doesn't take them for one from before), nothing
 // once a choice is made (the page opened again from the Online tab and left). "Don't ask again": online_setup=never,
-// unless a choice is made already. setup: online_setup= as read; ini_found: smm2mods.ini was there.
-int os_later_writes(const char *setup, bool ini_found, bool never, OsWrite out[OS_MAX_WRITES]);
+// unless a choice is made already - and for a player from before the page what "Keep what I have" writes, with
+// online_setup=never (they would read it as "leave my setup alone": without it the page's new defaults would take
+// their Course World away from TGRCode, or from Nextendo hybrid to Nextendo's own, for good and with nothing said).
+// setup: online_setup= as read; ini_found: smm2mods.ini was there; the rest as os_keep_writes.
+int os_later_writes(const char *setup, bool ini_found, bool never, int backend_setting, bool courses_set,
+                    const char *course_world, OsWrite out[OS_MAX_WRITES]);
 
 // Which of the choices the settings amount to now (-1: none of them - a player before any choice, with this device's
 // own courses; hybrid; local-nex). courses: as set (NULL / "" unset).

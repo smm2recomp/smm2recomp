@@ -113,8 +113,16 @@ bool online_setup_page(float scale) {
         if (opt_button("Later", "Closes this page. It comes back at the next start until you choose; until then Course "
                        "World has only this device's own courses."))
             game_online_setup_later(false), g_done = true, close = true;
-        if (opt_button("Don't ask again", "Closes this page for good. You can still choose a service in the menu: "
-                       "Online, Online service."))
+        // (a player from before the page keeps what they have; a new one has this device's own courses: said here,
+        // since nothing says it again)
+        char never_desc[400];
+        if (s.keep)
+            snprintf(never_desc, sizeof never_desc, "Closes this page for good and keeps what you have: %s You can "
+                     "still choose a service in the menu: Online, Online service.", s.kept);
+        else
+            snprintf(never_desc, sizeof never_desc, "Closes this page for good; Course World then has only this "
+                     "device's own courses. You can still choose a service in the menu: Online, Online service.");
+        if (opt_button("Don't ask again", never_desc))
             game_online_setup_later(true), g_done = true, close = true;
     } else if (opt_button(g_at_start ? "Close" : "Back", g_at_start ? "Back to the game." : "Back to the Online tab.")) {
         g_done = true, close = true;
