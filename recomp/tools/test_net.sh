@@ -51,7 +51,7 @@ clang "$OUT"/obj/*.o $LIBS -o "$OUT/test_net$EXE"
 # the second binary: netcfg.c + token.c + ssl.c + json.c with the stand-in account, and the same Mbed TLS objects
 mkdir -p "$OUT/obj_cfg"
 pids=()
-for f in runtime/net/netcfg.c runtime/net/token.c runtime/net/json.c runtime/services/ssl.c tools/test_netcfg.c tools/test_nextendo_stub.c; do
+for f in runtime/net/netcfg.c runtime/net/token.c runtime/net/json.c runtime/net/roots.c runtime/services/ssl.c tools/test_netcfg.c tools/test_nextendo_stub.c; do
     clang $FLAGS -c "$f" -o "$OUT/obj_cfg/$(basename "$f" .c).o" &
     pids+=($!)
 done

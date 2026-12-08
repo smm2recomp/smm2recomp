@@ -121,10 +121,11 @@ static void nextendo_routes(void) {
     CHECK(!net_resolve("nintendo.net.evil.test", &ip), "a look-alike resolved");
     const NetBackendOption *o;
     int n = net_backend_options(&o);
-    CHECK(n == 3 && o[2].id == NET_BACKEND_NEXTENDO && o[2].available, "nextendo not available when signed in");
-    CHECK(!strcmp(o[2].desc, "Network Play (online co-op and versus) on Nextendo's community servers. Course World, "
-                             "the Endless Challenge and 100 Mario stay on your course source (TGRCode or your server). "
-                             "Needs a Nextendo account (sign in below)."), "desc %s", o[2].desc);
+    CHECK(n == 4 && o[2].id == NET_BACKEND_NEXTENDO && o[2].available, "nextendo not available when signed in");
+    CHECK(!strcmp(o[2].desc, "Course World, the Endless Challenge and Network Play (online co-op and versus) on "
+                             "Nextendo's community servers. Needs a free Nextendo account (sign in below). With "
+                             "course_world=mod in smm2mods.ini Course World and 100 Mario come from the mod's course "
+                             "source instead, and only Network Play is Nextendo's."), "desc %s", o[2].desc);
 }
 
 static void nextendo_hosts_local_only(void) {  // net_hosts= stays local-only; it comes first

@@ -27,3 +27,10 @@ size_t nextendo_nex_token(char *out, size_t cap) {
     memcpy(out, stub_nex, n + 1);
     return n;
 }
+
+// (the start's online-status check, netcfg.c: "couldn't ask" - the account is taken as it is, as with no network)
+bool nextendo_online_status(int timeout_ms, bool *allow, char *reason, size_t cap) {
+    (void)timeout_ms, (void)reason, (void)cap;
+    *allow = true;
+    return false;
+}
