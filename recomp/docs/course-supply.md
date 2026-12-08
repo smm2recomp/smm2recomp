@@ -455,15 +455,20 @@ it is changed here first.
   - Years mixed (the owner's resolution): the plan is made of units of 1,000 courses, each 8 `/rows` pages at
     seeded offsets over the whole dataset (2019-2022, every check made on the device), then 3 `/filter` pages per
     band, then one castle page per band. A page whose band has its share (want / 7 by the end of its unit; castles:
-    an eighth of the band) is marked done with no request, so `/filter` (2019 only) fills what `/rows` left short:
+    one per 100 Mario run of the band's difficulty, plus half - Easy 8, Normal and Expert 16, Super Expert 6 courses
+    a run) is marked done with no request, so `/filter` (2019 only) fills what `/rows` left short:
     in the real pack below 185 of 203 courses came from `/rows`. A bigger size adds units, a smaller one drops them
     from the end (their pieces deleted).
   - Pace: 2 s from start to start (the owner: at most one call per 2 s per device), not 3.
   - `pack.json` `totals` has 15 numbers (7 bands, 7 bands' castles, the dataset's rows); each page has `unit`; also
     `filter_off`, `fallback_next`, `run` (the download goes on at the next start), `started`. Pieces are named after
     their page (`r-<offset>.mmkp`, `f<band>-<offset>`, `c<band>-<offset>`, `x...` for a `/rows` stand-in).
-  - Fallback: three `/filter` refusals (4xx) in a row, or three 5xx answers followed by a `/rows` page that works,
-    switch the `/filter` pages to `/rows` pages for good (a 5xx-only outage of everything just pauses).
+  - Fallback: three `/filter` refusals (4xx) in a row, or three 5xx answers or timeouts followed by a `/rows` page
+    that works, switch the `/filter` and castle pages to `/rows` pages for good (a 5xx-only outage of everything just
+    pauses). Three such failures on the totals: the totals measured on 2026-12-08 make the plan, and its `/rows`
+    pages go ahead.
+  - The Archive's picks other than a run's end take a castle only while the castles left outnumber the runs the
+    other courses left can make (`spare_castles`), so the last run of a difficulty still ends on a fresh castle.
   - `Pack::delete` returns `Deleted {removed, kept, dropped}`; `pack::delete_with_store` drops the store's copies of
     dealt pack courses except those in an active run's queue. The hub starts the pack with
     `pack::start(&store, pack_dir, pack_use)` (opens it, attaches it for `/api/pack` and `mmk_pack_*`, resumes a

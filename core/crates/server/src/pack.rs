@@ -91,9 +91,21 @@ pub const UNIT: u32 = 1000;
 pub const ROWS_PER_UNIT: u32 = 8;
 /// `/filter` pages per band per unit (about 70 of 100 pass; skipped once the band has its share).
 pub const FILTER_PER_UNIT: u32 = 3;
-/// A band's castles (100 Mario's last course of a run, `"theme"=2`) wanted: one per this many of
-/// its courses (runs are 8 or 16 courses long).
-pub const CASTLE_SHARE: u32 = 8;
+/// The 100 Mario difficulty each band's courses are dealt on (fail rates, [`difficulty_of`]):
+/// 66-100 Easy, 34-66 and 26-34 Normal, 12-26 and 5-12 Expert, 3-5 and 0-3 Super Expert.
+pub const BAND_DIFFICULTY: [Difficulty; 7] = [
+    Difficulty::Easy,
+    Difficulty::Normal,
+    Difficulty::Normal,
+    Difficulty::Expert,
+    Difficulty::Expert,
+    Difficulty::SuperExpert,
+    Difficulty::SuperExpert,
+];
+/// Castles (100 Mario's last course of a run, `"theme"=2`) wanted beyond one per run of the band's
+/// difficulty, percent (a run whose clears are short, or a batch that holds no run's end, still
+/// takes one; castles are plentiful in the dataset: 27,904 in the 0-3 band alone).
+pub const CASTLE_MARGIN_PCT: u32 = 50;
 /// `PlannedPage::band` of a `/rows` page (every band).
 pub const ROWS_BAND: u8 = u8::MAX;
 
@@ -145,8 +157,8 @@ pub const BANDS: [Band; 7] = [
     },
 ];
 /// One page of castle courses (`"theme"=2`: 100 Mario's last course) per this many courses of a
-/// band, at least (the plan has one per band per unit; it is skipped while the band has
-/// [`CASTLE_SHARE`]'s castles).
+/// band, at least (the plan has one per band per unit; it is skipped while the band has its
+/// castles, `castle_target`).
 pub const CASTLE_EVERY: u32 = 1000;
 
 /// The band of a clear rate (percent).
@@ -465,9 +477,14 @@ fn band_target(want: u32, unit: u32, band: usize) -> u32 {
     share(want.min((unit + 1).saturating_mul(UNIT)), band)
 }
 
-/// A band's castles wanted by then.
+/// 100 Mario's run length on a band's difficulty (Easy 8, Normal and Expert 16, Super Expert 6).
+fn run_of(band: usize) -> u32 {
+    mmk_modes::hundred::Difficulty::ALL[BAND_DIFFICULTY[band].index()].run_length() as u32
+}
+
+/// A band's castles wanted by then: one per run of its courses, plus [`CASTLE_MARGIN_PCT`].
 fn castle_target(want: u32, unit: u32, band: usize) -> u32 {
-    band_target(want, unit, band).div_ceil(CASTLE_SHARE)
+    (band_target(want, unit, band) * (100 + CASTLE_MARGIN_PCT)).div_ceil(100 * run_of(band))
 }
 
 /// Words never kept in a course's name or description (a safety net: Nintendo's own filter ran
@@ -963,20 +980,20 @@ enum Got200 {
     Busy(Option<u64>),
     /// Another 4xx: the request itself is refused (422: the viewer can't do it).
     Refused(u16),
-    /// A 5xx (`Some`) or no answer (`None`), with a sentence.
-    Failed(Option<u16>, String),
+    /// A 5xx or no answer, with a sentence.
+    Failed(String),
 }
 
 fn ask(http: &mut dyn Http, url: &str) -> Got200 {
     match http.get(url) {
         Ok((200, body, _)) => match serde_json::from_slice(&body) {
             Ok(v) => Got200::Ok(v),
-            Err(e) => Got200::Failed(Some(200), format!("an answer that isn't JSON ({e})")),
+            Err(e) => Got200::Failed(format!("an answer that isn't JSON ({e})")),
         },
         Ok((429, _, wait)) => Got200::Busy(wait),
         Ok((s, _, _)) if (400..500).contains(&s) => Got200::Refused(s),
-        Ok((s, _, _)) => Got200::Failed(Some(s), format!("HTTP {s}")),
-        Err(e) => Got200::Failed(None, e),
+        Ok((s, _, _)) => Got200::Failed(format!("HTTP {s}")),
+        Err(e) => Got200::Failed(e),
     }
 }
 
@@ -1016,8 +1033,9 @@ fn fill_totals(totals: &mut Vec<u64>) {
 fn worker(sh: Arc<Shared>, mut http: Box<dyn Http>) {
     let mut busy = sh.tuning.busy;
     let mut fails = 0usize;
-    // (`/filter` answers refused in a row (422); 5xx in a row: the next one is tried from `/rows`
-    // instead, and if that works `/filter` is left for good - a general outage only pauses)
+    // (`/filter` answers refused in a row (422); 5xx or timeouts in a row: on the totals the
+    // measured ones are used, on the pages the next one is tried from `/rows` instead, and if that
+    // works `/filter` is left for good - a general outage only pauses)
     let mut refused = 0;
     let mut filter_5xx = 0;
     loop {
@@ -1119,9 +1137,11 @@ fn worker(sh: Arc<Shared>, mut http: Box<dyn Http>) {
                     }
                 }
             }
-            Got200::Failed(status, why) => {
+            Got200::Failed(why) => {
                 eprintln!("[course-pack] {url}: {why}");
-                if filter && status.is_some() && matches!(job, Job::Page { .. }) {
+                if filter {
+                    // (a 5xx or no answer in time, a total's or a page's: a cold /filter query can
+                    // take longer than the timeout while /rows answers at once)
                     filter_5xx += 1;
                 }
                 if fails < sh.tuning.backoff.len() {
@@ -1162,6 +1182,15 @@ fn switch_to_rows(sh: &Shared, why: &str) {
 /// The next request (pages whose band has its share are marked done here, with no request);
 /// `probe`: a `/filter` page is tried from `/rows` (after 5xx answers).
 fn next_job(sh: &Shared, st: &mut St, probe: bool) -> Result<Job, PackError> {
+    if st.plan.totals.len() < 14 && probe {
+        // (`/filter` failing on the totals: the measured ones make the plan, so its `/rows` pages
+        // go ahead; `/filter` itself stays on, its pages tried from `/rows` while it fails)
+        eprintln!("[course-pack] the viewer's /filter gives no totals: the measured ones are used");
+        fill_totals(&mut st.plan.totals);
+        st.plan.totals.push(ROWS_TOTAL);
+        st.plan = plan(st.plan.want, st.plan.seed, &st.plan.totals.clone());
+        sh.save(st)?;
+    }
     if st.plan.totals.len() < 14 {
         let i = st.plan.totals.len();
         let url = filter_url_at(&sh.base, i % 7, i >= 7, 0, 1);
@@ -1193,7 +1222,8 @@ fn next_job(sh: &Shared, st: &mut St, probe: bool) -> Result<Job, PackError> {
         }
         let (url, filter, fallback) = match p.kind() {
             PageKind::Rows => (rows_url_at(&sh.base, p.offset), false, false),
-            PageKind::Filter if st.filter_off || probe => {
+            // (a castle page too while `/filter` fails: a `/rows` page has castles of its own)
+            PageKind::Filter | PageKind::Castle if st.filter_off || probe => {
                 let rows_total = st.plan.totals.get(14).copied().unwrap_or(ROWS_TOTAL);
                 let o =
                     permuted(st.fallback_next, rows_total / PAGE, st.plan.seed, 77).unwrap_or(0);
@@ -1791,6 +1821,17 @@ pub struct Archive {
     pub hundred: bool,
 }
 
+/// Castles a pick that isn't a run's end may take: under 100 Mario, those past one for each run
+/// the other courses left can make (`plain` of them, runs of `d`'s length), so the last run of a
+/// difficulty still ends on a fresh castle; under SMM2's bands, all of them.
+fn spare_castles(castles: usize, plain: usize, d: Difficulty, hundred: bool) -> usize {
+    if !hundred {
+        return castles;
+    }
+    let run = mmk_modes::hundred::Difficulty::ALL[d.index()].run_length();
+    castles.saturating_sub(plain.div_ceil(run))
+}
+
 impl Archive {
     /// The pack in `dir` (its own reader; a hub with a [`Pack`] uses [`Pack::archive`]).
     pub fn open(dir: &Path) -> Archive {
@@ -1822,16 +1863,22 @@ impl Archive {
             // (100 Mario's Normal band takes Easy courses too, once its own run short)
             pool = fits(&st, true);
         }
+        let (mut castles, mut plain): (Vec<usize>, Vec<usize>) =
+            pool.into_iter().partition(|&i| st.entries[i].castle);
         let mut chosen = Vec::new();
-        if let Some(k) = (count >= 2)
-            .then(|| pool.iter().position(|&i| st.entries[i].castle))
-            .flatten()
-        {
-            chosen.push(pool.swap_remove(k));
+        if count >= 2 && !castles.is_empty() {
+            chosen.push(castles.swap_remove(0));
         }
-        while chosen.len() < count && !pool.is_empty() {
-            let k = (st.next_rand() % pool.len() as u64) as usize;
-            chosen.push(pool.swap_remove(k));
+        // (100 Mario: the other picks take a castle only while the castles left outnumber the runs
+        // the courses left can make, so the last run of a difficulty still ends on a fresh one)
+        while chosen.len() < count && !(castles.is_empty() && plain.is_empty()) {
+            let spare = spare_castles(castles.len(), plain.len(), d, self.hundred);
+            let k = (st.next_rand() % (plain.len() + spare) as u64) as usize;
+            chosen.push(if k < plain.len() {
+                plain.swap_remove(k)
+            } else {
+                castles.swap_remove(k - plain.len())
+            });
         }
         let mut out = Vec::with_capacity(chosen.len());
         for i in chosen {
@@ -2243,7 +2290,33 @@ mod tests {
         assert_eq!((0..7).map(|b| share(1000, b)).sum::<u32>(), 1000);
         assert_eq!(band_target(1500, 0, 0), 143);
         assert_eq!(band_target(1500, 1, 0), 215);
-        assert_eq!(castle_target(1000, 0, 0), 18);
+        // castles: one per run of the band's 100 Mario difficulty, plus half (Easy runs are 8 long,
+        // Normal's and Expert's 16, Super Expert's 6)
+        assert_eq!(castle_target(1000, 0, 0), 27);
+        assert_eq!(castle_target(1000, 0, 1), 14);
+        assert_eq!(castle_target(1000, 0, 4), 14);
+        assert_eq!(castle_target(1000, 0, 5), 36);
+        assert_eq!(castle_target(1000, 0, 6), 36);
+        // a 10,000-course pack: Super Expert's two bands hold a castle for every run and more
+        let se: u32 = (5..7).map(|b| castle_target(10_000, 9, b)).sum();
+        let se_runs = (5..7)
+            .map(|b| band_target(10_000, 9, b))
+            .sum::<u32>()
+            .div_ceil(6);
+        assert!(se >= se_runs * 3 / 2, "{se} castles for {se_runs} runs");
+    }
+
+    #[test]
+    fn castles_are_kept_for_the_runs_ends() {
+        // Super Expert (runs of 6): 60 courses left make 10 runs, so 10 of 12 castles are kept
+        assert_eq!(spare_castles(12, 60, Difficulty::SuperExpert, true), 2);
+        assert_eq!(spare_castles(10, 60, Difficulty::SuperExpert, true), 0);
+        // Easy (runs of 8): 7 courses left are one more run
+        assert_eq!(spare_castles(3, 7, Difficulty::Easy, true), 2);
+        // only castles left: all of them
+        assert_eq!(spare_castles(4, 0, Difficulty::Normal, true), 4);
+        // SMM2's bands (no castle end): any
+        assert_eq!(spare_castles(3, 60, Difficulty::SuperExpert, false), 3);
     }
 
     #[test]
@@ -2556,7 +2629,9 @@ mod tests {
         finish(&p, 60);
         let s = p.status();
         assert_eq!(s.state, PackState::Ready, "{s:?}");
-        assert!(s.have >= 950 && s.have <= 1000, "{s:?}");
+        // (castle pages may keep castles past a full band: at most the bands' castle shares more)
+        let castles: u32 = (0..7).map(|b| castle_target(1000, 0, b)).sum();
+        assert!(s.have >= 950 && s.have <= 1000 + castles, "{s:?}");
         let st = p.shared.st.lock().unwrap();
         let (n, c) = st.counts();
         for b in 0..7 {
@@ -2692,7 +2767,13 @@ mod tests {
         let n = m.script.n.load(Ordering::SeqCst);
         finish(&p, 60);
         assert_eq!(p.status().state, PackState::Ready);
-        assert!(p.status().have >= have - 5);
+        // (full again; castles kept past a full band the first time may not all come back, as
+        // the bands filled meanwhile)
+        assert!(
+            p.status().have >= have.min(300) - 5,
+            "{have} {:?}",
+            p.status()
+        );
         // (only that page again, and its makers: up to 100 of them, 40 a request)
         let again = m.script.n.load(Ordering::SeqCst) - n;
         assert!((2..=4).contains(&again), "{again}");
@@ -2859,6 +2940,59 @@ mod tests {
         let pack_json: Value =
             serde_json::from_slice(&fs::read(dir.join("pack.json")).unwrap()).unwrap();
         assert_eq!(pack_json["filter_off"], true);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The stand-in through HTTP that never hears back from `/filter` (the timeout, at once).
+    struct FilterTimesOut(HfHttp);
+
+    impl Http for FilterTimesOut {
+        fn get(&mut self, url: &str) -> Result<(u16, Vec<u8>, Option<u64>), String> {
+            if url.contains("/filter?") && !url.contains("mm2_user") {
+                return Err("timeout: global".into());
+            }
+            self.0.get(url)
+        }
+    }
+
+    #[test]
+    fn filter_failing_on_the_totals_uses_the_measured_ones_and_rows() {
+        // a 5xx on every /filter request, the totals' too (the viewer's index down, /rows up)
+        let m = mock::start();
+        let dir = tmp("totals5xx");
+        let p = open(&dir, &m);
+        p.configure(200, PackUse::Fallback).unwrap();
+        m.script.filter_status.store(500, Ordering::SeqCst);
+        finish(&p, 60);
+        let s = p.status();
+        assert_eq!(s.state, PackState::Ready, "{s:?}");
+        let st = p.shared.st.lock().unwrap();
+        assert_eq!(st.plan.totals[..7], MEASURED[..], "the measured totals");
+        assert!(st.entries.len() >= 150, "{}", st.entries.len());
+        drop(st);
+        let totals_asked = mock::urls(&m.script)
+            .iter()
+            .filter(|u| u.contains("/filter?") && u.ends_with("length=1"))
+            .count();
+        assert_eq!(
+            totals_asked, 3,
+            "three totals tried, then the measured ones"
+        );
+        let _ = fs::remove_dir_all(&dir);
+        // no answer in time from /filter (a cold index query): the same
+        let m = mock::start();
+        let dir = tmp("totalstimeout");
+        let p = Pack::open_with(
+            &dir,
+            &m.base,
+            mock::fast(),
+            Arc::new(|| Box::new(FilterTimesOut(HfHttp::new()))),
+        );
+        p.configure(200, PackUse::Fallback).unwrap();
+        finish(&p, 60);
+        let s = p.status();
+        assert_eq!(s.state, PackState::Ready, "{s:?}");
+        assert!(p.shared.st.lock().unwrap().entries.len() >= 150);
         let _ = fs::remove_dir_all(&dir);
     }
 

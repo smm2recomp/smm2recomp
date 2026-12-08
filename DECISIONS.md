@@ -2449,9 +2449,12 @@ players finding the pack's courses repeated (then a bigger fill or a per-run sha
 **Decision:** the pack (WP3, `core/crates/server/src/pack.rs`) is planned in units of 1,000 courses: 8 pages of the
 dataset viewer's `/rows` at seeded random offsets over the whole dataset (courses from 2019 to 2022, every check made
 on the device), then `/filter` pages per clear-rate band and castle pages, each skipped without a request once its
-band has its share (a seventh of the size; castles an eighth of the band). Requests are paced 2 s from start to start
-(the contract said 3). Three `/filter` refusals in a row, or 5xx answers that a `/rows` page then gets past, move
-the rest of the pack to `/rows`. `BYTES_PER_COURSE_EST` is 5,100 (measured) instead of 2,900.
+band has its share (a seventh of the size; castles one per 100 Mario run of the band's difficulty plus half: Easy
+runs are 8 long, Normal's and Expert's 16, Super Expert's 6). Requests are paced 2 s from start to start (the
+contract said 3). Three `/filter` refusals in a row, or 5xx answers or timeouts that a `/rows` page then gets past,
+move the rest of the pack to `/rows`; if `/filter` fails that way on the bands' totals, the totals measured on
+2026-12-08 make the plan (the dataset's revision is pinned, so they hold). The Archive's picks other than a run's end
+take a castle only while castles outnumber the runs the band's other courses can make. `BYTES_PER_COURSE_EST` is 5,100 (measured) instead of 2,900.
 **Why:** the owner's resolution: `/filter` only indexes the dataset's first ten days (2019), so a pack from it alone
 would be all 2019 courses; `/rows` alone can't fill the scarce bands (3-5 % clear rate is about one row in sixty) or
 the castles each run ends on without thousands of requests. 2 s keeps one device under a third of Hugging Face's
