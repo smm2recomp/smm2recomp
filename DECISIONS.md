@@ -2302,3 +2302,16 @@ of the texture's state in the slot as the sampler pool does, would need the rend
 objects (keyed by the texture object) to work from a copy, and a backend kept alive for every slot left behind.
 **Would change:** a draw that visibly misses an image while the log names emptied slots (then the slot should keep
 the texture, a copy or a reference held until the slot is registered over).
+
+## 2026-12-08 — Video > Frame pacing: V-Sync (FIFO) as a choice on Vulkan, mailbox stays the default (#85, #129)
+
+**Decision:** a "Frame pacing" option in Video (Windows, Linux, Android; not on Apple's platforms): Low latency
+(mailbox, the default, as before) or V-Sync (FIFO). The ini key is `present = mailbox|vsync`; a change remakes the
+swapchain at the next frame; `LARECOMP_VK_PRESENT` still overrides it, and the log says which mode is in use.
+**Why:** on Windows, players see a steady 60 fps and yet a hitch when scrolling: their logs show one frame of about
+32 ms in almost every 2-second window (#85: RTX 5060, 60 Hz; other Windows logs the same on Intel and NVIDIA; #129
+describes the same microstutter). On Linux it doesn't happen. The #85 reporter tried `LARECOMP_VK_PRESENT=fifo` and the stutter was gone; a file of environment variables
+is no way for players to keep that. Mailbox stays the default because FIFO made a throttled or busy compositor slow
+the whole game in the cases that chose mailbox (4-21 fps with the GPU idle).
+**Would change:** more Windows reports that FIFO fixes (and none that it slows): then V-Sync could be the Windows
+default.

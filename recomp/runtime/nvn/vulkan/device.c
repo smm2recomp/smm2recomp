@@ -349,21 +349,34 @@ void vk_pipeline_cache_save(void) {
 }
 
 // ================================================================== swapchain
+static int sc_present = -1;  // the Frame pacing setting the swapchain was made with (vk_frame_begin remakes it on a change)
+
 static VkPresentModeKHR present_mode(void) {
     // MAILBOX by default: the game paces itself (vi.c's emulated 60 Hz vsync), and with FIFO every submission
     // queued behind the one waiting for a window image, so the game's fence waits followed the presentation engine:
     // a throttled / captured / busy compositor slowed the whole game (4-21 fps with the GPU mostly idle; mailbox:
-    // 60). No tearing. LARECOMP_VK_PRESENT=fifo|immediate|mailbox to choose.
+    // 60). No tearing. Video > Frame pacing "V-Sync" is FIFO: on Windows, mailbox showed one frame of about 32 ms in
+    // almost every 2 s at a steady 60 fps, a hitch when scrolling, which FIFO took away (#85, #129).
+    // LARECOMP_VK_PRESENT=fifo|immediate|mailbox overrides the setting.
     const char *e = getenv("LARECOMP_VK_PRESENT");
-    VkPresentModeKHR want = !e || !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
+    sc_present = g_settings.present;
+    VkPresentModeKHR want = !e ? (sc_present == PRESENT_VSYNC ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR)
+                          : !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
                           : !strcmp(e, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
     uint32_t n = 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, NULL);
     VkPresentModeKHR m[16];
     if (n > 16) n = 16;
     vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, m);
-    for (uint32_t i = 0; i < n; i++) if (m[i] == want) return want;
-    return VK_PRESENT_MODE_FIFO_KHR;
+    VkPresentModeKHR got = VK_PRESENT_MODE_FIFO_KHR;
+    for (uint32_t i = 0; i < n; i++) if (m[i] == want) got = want;
+    static int logged = -1;  // (once per mode: the swapchain is remade on every resize)
+    if (logged != (int)got) {
+        logged = (int)got;
+        LOG("[vk] present mode %s%s\n", got == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (V-Sync)" : got == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate",
+            got != want ? " (the one asked for is not offered)" : e ? " (LARECOMP_VK_PRESENT)" : "");
+    }
+    return got;
 }
 
 static void surface_lost(void);
@@ -593,7 +606,9 @@ bool vk_frame_begin(const float clear[4]) {
     if (!w || !h) return false;  // minimised
     if (!g_vk.surface && !recreate_surface()) return false;
     if (atomic_exchange(&dp_stale, false)) recreate_swapchain();
-    if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height) recreate_swapchain();
+    if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height ||
+        sc_present != g_settings.present)  // (Video > Frame pacing changed)
+        recreate_swapchain();
     if (!g_vk.swapchain) return false;
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;

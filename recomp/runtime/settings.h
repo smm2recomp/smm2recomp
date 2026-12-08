@@ -12,6 +12,8 @@ enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /
 #define UPSCALE_SHARP UPSCALE_FSR1
 #endif
 enum { AA_OFF = 0, AA_SMAA = 1 };
+// Vulkan's present mode (Video > Frame pacing, #85; not on Apple's platforms, which present through Metal)
+enum { PRESENT_LOW_LATENCY = 0 /* mailbox */, PRESENT_VSYNC = 1 /* FIFO */ };
 enum { FRAMEGEN_OFF = 0, FRAMEGEN_120 = 1, FRAMEGEN_REPLAY = 2 };  // runtime/nvn/framegen.h; REPLAY: Metal's frame replay
                                                                   // (renderer.m), elsewhere the same as 120
 // Menu colour themes (runtime/ui/menu.mm kThemes: the palettes, in this order; names are the ini values)
@@ -33,6 +35,7 @@ typedef struct {
     int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (MetalFX: macOS, FSR 1: Windows)
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
     int frame_gen;       // FRAMEGEN_*: an in-between frame per real one for 120 Hz displays (the game stays at 60)
+    int present;         // PRESENT_*: how frames reach the display on Vulkan (runtime/nvn/vulkan/device.c present_mode)
     float volume;        // master volume, 1 = 100%
     bool reverb;         // room reverb effect
     bool movie_audio;

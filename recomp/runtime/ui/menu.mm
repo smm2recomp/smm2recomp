@@ -832,6 +832,14 @@ static void tab_display(void) {
                "small artifacts. Replay (experimental): the game draws the in-between frame itself, with everything "
                "where it was half a frame earlier - no artifacts from guessing, but more work for the GPU. Does "
                "nothing on a 60 Hz display.");
+#ifndef __APPLE__  // (Vulkan's present mode, runtime/nvn/vulkan/device.c: Metal has no such choice)
+    static const char *pacing[] = {"Low latency", "V-Sync"};
+    opt_choice("Frame pacing", &g_settings.present, pacing, 2, PRESENT_LOW_LATENCY,
+               "How finished frames reach the display. V-Sync: each frame waits for the display's next refresh, in "
+               "order - the smoothest motion; try it if scrolling stutters while the frame rate shows 60. Low latency: "
+               "the newest frame is shown at each refresh, also without tearing; on some systems V-Sync lets a busy "
+               "desktop slow the whole game down, so this is the default.");
+#endif
 
     opt_section("Game");
     if (opt_toggle("Skip intro", &g_settings.skip_intro, false,
