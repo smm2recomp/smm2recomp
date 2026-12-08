@@ -235,11 +235,16 @@ void mod_account_info(char *name, size_t cap, uint32_t best[4]) {
     unlocked[2] = best[1] > 0, unlocked[3] = best[2] > 0;
 }
 
-// The menu's Expert / Super Expert tabs: a locked one doesn't open. The tab handlers (main+0x1a22260 / +0x1a22320 /
-// +0x1a223e0 / +0x1a224a0, Easy .. Super Expert) also finish the menu's tab step (an event 0x7c queued, the map's
-// +0x290 set), so a locked press runs the handler of the tab already chosen (the last difficulty, main+0x2c3f618)
-// instead: the menu stays where it is and keeps taking input. Left out entirely, the menu stopped answering on
-// Windows with the SMM1 screens off (#77).
+// The menu's Expert / Super Expert tabs: a locked one doesn't open. A tab handler (main+0x1a22260 / +0x1a22320 /
+// +0x1a223e0 / +0x1a224a0, Easy .. Super Expert; this+0x280 = the menu page) queues the tab's event (0x7a + d), sets
+// the page's difficulty (+0x290) and, only when the menu's difficulty (main+0x2c3f618) changes, sets it and puts the
+// page in its difficulty change (+0x284 = 6: the map redrawn). By then the press has already turned the pressed tab
+// on and the others off, and the menu takes no input until that change has run. So a locked press runs the handler
+// of the tab already chosen with the menu's difficulty set to another one first (the page goes through its change and
+// comes back on the same difficulty), then turns the locked tab off and the chosen one on again: the tab buttons'
+// virtual +0x140 (on, at once), as the page's Appear does for its first tab (layout +0x268: the tabs from entry 2,
+// main+0x1a24710) [obs]. Run as it was (v0.7.6) the chosen tab's handler changed nothing, no difficulty change came,
+// and the menu stopped answering with the locked tab shown chosen, taps and buttons alike [obs, #77].
 static void tab_handler(Cpu *c, int d, uint64_t addr) {
     if (!mod_hundred() || difficulty_open(d)) { guest_call_orig(c, addr); return; }
     static const char *const names[4] = {"Easy", "Normal", "Expert", "Super Expert"};
@@ -247,7 +252,17 @@ static void tab_handler(Cpu *c, int d, uint64_t addr) {
     int32_t cur = (int32_t)g32(MAIN_ADDR(0x2c3f618));
     if (cur < 0 || cur > 3 || !difficulty_open(cur)) cur = 0;
     LOG("[mod] %s is locked: complete a %s run first (%s stays)\n", names[d], names[d - 1], names[cur]);
+    uint64_t self = c->x[0];
+    s32(MAIN_ADDR(0x2c3f618), (uint32_t)(cur + 1) % 4);
     guest_call_orig(c, MAIN_ADDR(handlers[cur]));
+    uint64_t page = g64(self + 0x280), lay = page ? g64(page + 0x228) : 0, tabs = lay ? g64(lay + 0x268) : 0;
+    for (int on = 0; on < 2 && tabs; on++) {  // (off first: the locked tab, then the chosen one on)
+        int i = on ? cur : d;
+        uint64_t btn = g32(lay + 0x260) >= (uint32_t)i + 3 ? g64(tabs + 8ull * (uint64_t)(i + 2)) : 0;
+        if (!btn) continue;
+        c->x[0] = btn, c->x[1] = (uint64_t)on, c->x[2] = (uint64_t)on;  // (off: the Off animation; on: at once)
+        guest_call(c, g64(g64(btn) + 0x140));
+    }
 }
 static void tab_expert(Cpu *c) { tab_handler(c, 2, MAIN_ADDR(0x1a223e0)); }
 static void tab_super_expert(Cpu *c) { tab_handler(c, 3, MAIN_ADDR(0x1a224a0)); }
