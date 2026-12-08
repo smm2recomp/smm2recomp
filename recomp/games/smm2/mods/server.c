@@ -85,6 +85,8 @@ static int request_typed(const char *method, const char *path, const char *body,
     }
     if (t_waited) g_wait_since = 0;
     kernel_host_wait_end();
+    extern void course_source_note(int status, const char *error);  // online_setup.c: a notice when it isn't answering
+    course_source_note(st, r->error);
     bool text = body && !strcmp(type, "application/json");
     if (!st) LOG("[mod] %s %s: %s\n", method, path, r->error);
     else if (!quiet)

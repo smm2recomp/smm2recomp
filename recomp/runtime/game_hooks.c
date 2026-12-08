@@ -53,6 +53,16 @@ WEAK void game_texture_final(uint64_t addr) { (void)addr; }
 // ---- a game's mod settings that are not switches, in the same tab after them (runtime/game_rows.h): none
 WEAK int game_mod_rows(const GameModRow **out) { *out = NULL; return 0; }
 WEAK void game_mod_rows_changed(void) {}
+// ... and its first-start Online service page (runtime/game_rows.h): none
+WEAK bool game_online_setup_due(void) { return false; }
+WEAK bool game_online_setup(GameOnlineSetup *out) { (void)out; return false; }
+WEAK void game_online_setup_choose(int choice, char *note, unsigned long cap) {
+    (void)choice;
+    if (cap) note[0] = 0;
+}
+WEAK void game_online_setup_later(bool never) { (void)never; }
+WEAK int game_online_setup_rows(int choice, const GameModRow **out) { (void)choice; *out = NULL; return 0; }
+WEAK void game_online_setup_rows_changed(int choice) { (void)choice; }
 
 // ---- once per frame on the game's main thread (runtime/hle/input.c), and per presented frame (renderers)
 WEAK void warp_game_tick(Cpu *c) { (void)c; }

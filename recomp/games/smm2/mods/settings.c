@@ -7,15 +7,20 @@
 //   RECOMP_MOD_RULESET=<name>    ruleset=<name>     hundred (SMM1's 100 lives, 8/16/16/6 clears; default) or smm2
 //   RECOMP_MOD_TIMEOUT_MS=<n>    timeout_ms=<n>     per request (default 8000)
 //   RECOMP_MOD_LOG=1             log=1              log requests and overrides
-//   RECOMP_MOD_COURSES=<src>     courses=<src>      server (the server above) or tgrcode (a server built into the
-//                                                   game, fed from TGRCode's archive of SMM2 courses; iOS default;
-//                                                   hybrid's default)
+//   RECOMP_MOD_COURSES=<src>     courses=<src>      server (the server above), tgrcode (a server built into the
+//                                                   game, fed from TGRCode's archive of SMM2 courses) or local (that
+//                                                   built-in server with only its own courses: nothing is fetched).
+//                                                   Unset: local (online_rules.h; TGRCode was the default until
+//                                                   2026-12-08, when its archive stopped answering: #131)
 //   RECOMP_MOD_COURSE_WORLD=<w>  course_world=<w>   with another backend than ours: mod (the mod answers Course
 //                                                   World, the Endless Challenge and 100 Mario while the game's NEX
-//                                                   client logs in to the backend: hybrid; nextendo's default) or
-//                                                   backend (all of Course World from the backend; hybrid.h)
+//                                                   client logs in to the backend: hybrid) or backend (all of Course
+//                                                   World from the backend). Unset with nextendo: backend, unless
+//                                                   courses= is set (hybrid.h)
 //   RECOMP_MOD_PRELOAD=0         preload=0          don't fetch the next Endless courses ahead (on by default;
 //                                                   course_preload.h)
+//                                online_setup=<w>   the first-start "Online service" page's answer (online_rules.h:
+//                                                   absent or later: it shows; never, or the service chosen: not)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +30,7 @@
 #include "mod.h"
 #include "../../../runtime/game_rows.h"
 #include "hybrid.h"
+#include "online_rules.h"
 #include "../../../runtime/net/netcfg.h"
 #include "../../../runtime/net/nextendo.h"
 #include "../../../runtime/net/online.h"
@@ -37,13 +43,14 @@ static void set(const char *key, const char *val) {
     else if (!strcmp(key, "courses"))
         snprintf(g_mod.courses, sizeof g_mod.courses, "%s", val), g_mod.courses_set = true;
     else if (!strcmp(key, "course_world")) snprintf(g_mod.course_world, sizeof g_mod.course_world, "%s", val);
-    else if (!strcmp(key, "server")) snprintf(g_mod.server, sizeof g_mod.server, "%s", val);
+    else if (!strcmp(key, "server")) snprintf(g_mod.server, sizeof g_mod.server, "%s", val), g_mod.server_set = true;
     else if (!strcmp(key, "token")) snprintf(g_mod.token, sizeof g_mod.token, "%s", val);
     else if (!strcmp(key, "ruleset")) snprintf(g_mod.ruleset, sizeof g_mod.ruleset, "%s", val);
     else if (!strcmp(key, "timeout_ms")) g_mod.timeout_ms = atoi(val);
     else if (!strcmp(key, "log")) g_mod.log = atoi(val) != 0;
     else if (!strcmp(key, "challenge_mode")) g_mod.mode_endless = !strcmp(val, "endless");
     else if (!strcmp(key, "preload")) g_mod.preload = atoi(val) != 0;
+    else if (!strcmp(key, "online_setup")) snprintf(g_mod.online_setup, sizeof g_mod.online_setup, "%s", val);
 }
 
 void mod_settings_load(void) {
@@ -52,15 +59,18 @@ void mod_settings_load(void) {
     done = 1;
     snprintf(g_mod.server, sizeof g_mod.server, "http://127.0.0.1:8080");
     snprintf(g_mod.ruleset, sizeof g_mod.ruleset, "hundred");
-    // Online (Course World, Challenge Modes) with courses from TGRCode through the built-in server unless the ini says
-    // otherwise, on every platform: without an smm2mods.ini (a new player's data folder) the desktop builds used to
-    // leave the mod off, and Course World then ran SMM2's own sign-in, asked for a Mii and fell back to the title
-    // (user reports, 2026-10-22; iOS had these defaults already)
+    // The mod answers Course World and its login unless the ini says otherwise, on every platform: without an
+    // smm2mods.ini (a new player's data folder) the desktop builds used to leave the mod off, and Course World then ran
+    // SMM2's own sign-in, asked for a Mii and fell back to the title (user reports, 2026-10-22). Its courses: what the
+    // player chose on the first-start "Online service" page (online_setup.c); until then this device's own (courses=
+    // unset: the built-in server without a feed). TGRCode, the default from 2026-10-22, is no default any more: its
+    // archive answered 502 for days and a new player's Course World, Endless Challenge and 100 Mario had no courses
+    // (#131, DECISIONS.md 2026-12-08).
     g_mod.hundred = true;
-    snprintf(g_mod.courses, sizeof g_mod.courses, "tgrcode");
     g_mod.timeout_ms = 8000;
     g_mod.preload = true;
     FILE *f = fopen(getenv("RECOMP_MOD_INI") ? getenv("RECOMP_MOD_INI") : "smm2mods.ini", "r");
+    g_mod.ini_found = f != NULL;
     if (f) {
         char line[512];
         while (fgets(line, sizeof line, f)) {
@@ -86,29 +96,38 @@ void mod_settings_load(void) {
     if (g_mod.timeout_ms <= 0) g_mod.timeout_ms = 8000;
     extern volatile bool cp_verbose;  // (course_preload.c: its fetches and hits in the log too)
     cp_verbose = g_mod.log;
-    if (strcmp(g_mod.courses, "tgrcode")) snprintf(g_mod.courses, sizeof g_mod.courses, "server");
+    snprintf(g_mod.courses, sizeof g_mod.courses, "%s", os_courses(g_mod.courses, g_mod.courses_set));
     smm2_session = g_mod.mode_endless;  // (the mode used last: its rules from the first menu request on)
-    HyMode m = hy_mode(net_backend(), g_mod.hundred, g_mod.course_world);
-    if (m.hybrid && !g_mod.courses_set) {  // (hybrid: no account on a server of ours needed)
-        snprintf(g_mod.courses, sizeof g_mod.courses, "tgrcode");
-        LOG("[mod] hybrid: courses from TGRCode (courses= not set)\n");
-    }
+    HyMode m = hy_mode(net_backend(), g_mod.hundred, g_mod.course_world, g_mod.courses_set);
     if (m.hybrid)
         LOG("[mod] hybrid: the game logs in to the %s backend (Network Play); Course World, the Endless Challenge and "
             "100 Mario from the mod\n", net_backend_key(net_backend()));
+    else if (net_backend() == NET_BACKEND_NEXTENDO)
+        LOG("[mod] Course World, the Endless Challenge and Network Play from Nextendo Network\n");
     if (m.world && !strcmp(g_mod.courses, "tgrcode"))
         LOG("[mod] 100 Mario Challenge on: courses from TGRCode (built-in server), ruleset %s\n", g_mod.ruleset);
+    else if (m.world && !strcmp(g_mod.courses, "local"))
+        LOG("[mod] 100 Mario Challenge on: this device's own courses (built-in server, no feed%s), ruleset %s\n",
+            g_mod.online_setup[0] ? "" : "; no online service chosen yet", g_mod.ruleset);
     else if (m.world)
         LOG("[mod] 100 Mario Challenge on: server %s, ruleset %s, %s\n", g_mod.server, g_mod.ruleset,
             g_mod.token[0] ? "signed in" : "NO TOKEN (set RECOMP_MOD_TOKEN)");
 }
 
-// ---- courses=tgrcode: the course server built into the app (core/crates/embed, runtime/net/embed_server.h; it
-// returns false when the build doesn't link it), on a loopback port with a local account, fed from TGRCode's course
-// archive (it finds the course key table in the loaded game itself). The same server the runtime starts at boot
-// on iOS (embed_server_boot: one server per process, a second start returns the first's address). If it can't
-// start, the mod falls back to server= / token=.
+// ---- courses=tgrcode / local: the course server built into the app (core/crates/embed, runtime/net/embed_server.h;
+// it returns false when the build doesn't link it), on a loopback port with a local account; with tgrcode fed from
+// TGRCode's course archive (it finds the course key table in the loaded game itself), with local only the courses
+// it holds (the player's own, and what an earlier feed brought). One server per process: a second start returns the
+// first's address, so the feed is the one of the first request until the app starts again (mod_builtin_feed). If it
+// can't start, the mod falls back to server= / token=.
 #include "../../../runtime/net/embed_server.h"
+
+static char builtin_feed[16];      // the feed the built-in server started with ("" none yet)
+static char builtin_url[64], builtin_token[160];  // ... where it answers, its local account's token
+static volatile bool courses_used;  // a request has gone to the course source this session
+const char *mod_builtin_feed(void) { return builtin_feed; }
+bool mod_courses_used(void) { return courses_used; }
+bool mod_server_named(void) { mod_settings_load(); return g_mod.server_set; }
 
 static void start_builtin_server(void) {
     char url[256], token[160], nx_name[64];
@@ -117,25 +136,57 @@ static void start_builtin_server(void) {
     if (!getenv("RECOMP_USER_NAME") && net_backend() == NET_BACKEND_NEXTENDO &&
         nextendo_username(nx_name, sizeof nx_name) && nx_name[0])
         name = nx_name;
-    if (embed_server_start("server", "tgrcode", name, url, sizeof url, token, sizeof token)) {
+    bool tgr = !strcmp(g_mod.courses, "tgrcode");
+    if (embed_server_start("server", tgr ? "tgrcode" : NULL, name, url, sizeof url, token, sizeof token)) {
         snprintf(g_mod.server, sizeof g_mod.server, "%s", url);
         snprintf(g_mod.token, sizeof g_mod.token, "%s", token);
-        LOG("[mod] built-in course server on %s (courses from TGRCode)\n", url);
+        snprintf(builtin_feed, sizeof builtin_feed, "%s", g_mod.courses);
+        snprintf(builtin_url, sizeof builtin_url, "%s", url);
+        snprintf(builtin_token, sizeof builtin_token, "%s", token);
+        LOG("[mod] built-in course server on %s (%s)\n", url, tgr ? "courses from TGRCode" : "this device's own courses");
     } else {
         LOG("[mod] the built-in course server didn't start; using server=%s\n", g_mod.server);
     }
 }
 
+// The course source chosen while the game runs (the Online service page, online_setup.c): true when it takes effect
+// now, false when it waits for the app to start again - the built-in server already runs with another feed (one per
+// process). server / token (NULL: unchanged) are a server of the player's own, for courses=server.
+bool mod_switch_courses(const char *courses, const char *server, const char *token) {
+    mod_settings_load();
+    bool builtin = !strcmp(courses, "tgrcode") || !strcmp(courses, "local");
+    if (builtin && builtin_feed[0] && strcmp(builtin_feed, courses)) return false;
+    snprintf(g_mod.courses, sizeof g_mod.courses, "%s", courses);
+    g_mod.courses_set = true;
+    if (builtin && builtin_feed[0]) {  // (back to the server that runs: its address and account again)
+        snprintf(g_mod.server, sizeof g_mod.server, "%s", builtin_url);
+        snprintf(g_mod.token, sizeof g_mod.token, "%s", builtin_token);
+    } else if (!builtin) {
+        if (server) snprintf(g_mod.server, sizeof g_mod.server, "%s", server), g_mod.server_set = server[0] != 0;
+        if (token) snprintf(g_mod.token, sizeof g_mod.token, "%s", token);
+        size_t n = strlen(g_mod.server);
+        while (n && g_mod.server[n - 1] == '/') g_mod.server[--n] = 0;
+    }
+    LOG("[mod] courses from %s from now on\n", !strcmp(courses, "tgrcode") ? "TGRCode" : builtin ? "this device" :
+        g_mod.server);
+    return true;
+}
+
 void mod_server_ready(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     mod_settings_load();
-    if (!strcmp(g_mod.courses, "tgrcode")) pthread_once(&once, start_builtin_server);
+    courses_used = true;
+    if (!strcmp(g_mod.courses, "tgrcode") || !strcmp(g_mod.courses, "local")) pthread_once(&once, start_builtin_server);
 }
 
 // Who answers what, per online backend (hybrid.h, backend.c): with ours the mod answers everything (hundred=1) or
-// nothing; with nextendo the game's own NEX client logs in and the mod answers Course World (hybrid) unless
-// course_world=backend; with local-nex only course_world=mod makes it hybrid.
-static HyMode mode(void) { mod_settings_load(); return hy_mode(net_backend(), g_mod.hundred, g_mod.course_world); }
+// nothing; with nextendo the game's own NEX client logs in and Course World is Nextendo's unless the mod has a course
+// source set (course_world=mod, or courses= without course_world=: hybrid); with local-nex only course_world=mod makes
+// it hybrid.
+static HyMode mode(void) {
+    mod_settings_load();
+    return hy_mode(net_backend(), g_mod.hundred, g_mod.course_world, g_mod.courses_set);
+}
 bool mod_hundred(void) { return mode().world; }
 bool mod_hybrid(void) { return mode().hybrid; }
 bool mod_answers_login(void) { return mode().login; }
@@ -162,7 +213,7 @@ bool net_pretend_online(void) { return mod_answers_login() || (getenv("RECOMP_PR
 // off: SMM2's own Endless Challenge, against our server under SMM2's rules); costumes, mid-air shell jumps and
 // overlapping pipes will follow.
 typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;
-static bool t_hundred = true, t_tgrcode, t_preload = true;
+static bool t_hundred = true, t_tgrcode, t_tgrcode_was, t_preload = true;
 static bool t_costumes;  // (mods/costume.c)
 bool costumes_setting(void);
 void costumes_set_setting(bool on);
@@ -204,8 +255,9 @@ static int mod_toggles(const GameModToggle **out) {
          &t_hundred, true},
         {"Courses: TGRCode (off: my server)",
          "On: courses come from TGRCode's archive of SMM2 courses, through a course server built into the game "
-         "(no account needed). Off: the course server set in smm2mods.ini (server=, token=). Takes effect at the "
-         "next start.",
+         "(no account needed; with Nextendo Network only where Course World is the mod's). Off: the course server "
+         "set in smm2mods.ini (server=, token=), or this device's own courses when none is set. The Online tab's "
+         "Online service page chooses among all of them. Takes effect at the next start.",
          &t_tgrcode, false},
         {"Preload the next course",
          "While a course of the Endless Challenge or 100 Mario Challenge is played, the next courses are "
@@ -224,7 +276,7 @@ static int mod_toggles(const GameModToggle **out) {
     mod_settings_load();
     if (!g_mod.hundred && net_backend_setting() == NET_BACKEND_OURS) { *out = NULL; return 0; }
     t_hundred = !strcmp(g_mod.ruleset, "hundred");
-    t_tgrcode = !strcmp(g_mod.courses, "tgrcode");
+    t_tgrcode = t_tgrcode_was = !strcmp(g_mod.courses, "tgrcode");
     t_costumes = costumes_setting();
     t_preload = g_mod.preload;
     *out = toggles;
@@ -235,10 +287,15 @@ static void mod_toggles_changed(void) {
     snprintf(g_mod.ruleset, sizeof g_mod.ruleset, "%s", t_hundred ? "hundred" : "smm2");
     mod_ini_set("ruleset", g_mod.ruleset);
     LOG("[mod] 100 Mario Challenge (SMM1) %s\n", t_hundred ? "on" : "off");
-    const char *courses = t_tgrcode ? "tgrcode" : "server";
-    if (strcmp(courses, g_mod.courses)) {  // (the server in use stays until the next start)
+    // (only when the switch itself moved: courses=local reads as "off" too, and must not turn into "server" by
+    // itself. Off: our server where one is set, this device's own courses where none is. The server in use stays until
+    // the next start.)
+    if (t_tgrcode != t_tgrcode_was) {
+        bool own = mod_server_named();
+        const char *courses = t_tgrcode ? "tgrcode" : own ? "server" : "local";
         mod_ini_set("courses", courses);
-        LOG("[mod] courses from %s at the next start\n", t_tgrcode ? "TGRCode" : "your server");
+        t_tgrcode_was = t_tgrcode;
+        LOG("[mod] courses from %s at the next start\n", t_tgrcode ? "TGRCode" : own ? "your server" : "this device");
     }
     if (t_preload != g_mod.preload) {
         g_mod.preload = t_preload;

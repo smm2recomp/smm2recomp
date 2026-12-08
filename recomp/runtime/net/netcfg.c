@@ -344,15 +344,15 @@ bool net_tls_pin(uint8_t out[32]) {
 int net_backend_options(const NetBackendOption **out) {
 #define OPTS(nextendo_available)                                                                                      \
     {{NET_BACKEND_OURS, "ours", "Our server",                                                                         \
-      "Course World against your course server (the mod's server= setting), answered by the mod. Nothing else "      \
-      "goes online.", true},                                                                                          \
+      "Course World answered by the mod from its course source: TGRCode's archive, your own course server "          \
+      "(server=), or this device's own courses until you choose (Online service, above). No Network Play.", true},   \
      {NET_BACKEND_LOCAL_NEX, "local-nex", "Local test server",                                       \
       "The game's own online code talks to a NEX test server on this computer or your local network "                \
       "(tools/nex_test_server). For development; Course World needs our server.", false},                             \
      {NET_BACKEND_NEXTENDO, "nextendo", "Nextendo Network",                                                           \
-      "Network Play (online co-op and versus) on Nextendo's community servers. Course World, the Endless "          \
-      "Challenge and 100 Mario stay on your course source (TGRCode or your server). Needs a Nextendo account "       \
-      "(sign in below).",                                                                                             \
+      "Course World, the Endless Challenge and Network Play (online co-op and versus) on Nextendo's community "      \
+      "servers. Needs a free Nextendo account (sign in below). With course_world=mod in smm2mods.ini Course World "   \
+      "and 100 Mario come from the mod's course source instead, and only Network Play is Nextendo's.",               \
       nextendo_available},                                                                                            \
      {NET_BACKEND_OCW, "ocw", "OpenCourse World",                                                                     \
       "Course World against your own OpenCourse World account: the game's own online code talks to OCW's server. "  \

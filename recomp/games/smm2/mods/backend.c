@@ -13,12 +13,15 @@
 //
 //   course_world=mod | backend              RECOMP_MOD_COURSE_WORLD (settings.c)
 //
-// backend=ours (default) is the mod's path: the overrides answer Course World and the login from our course server
-// (with hundred=1). Any other backend runs the game's own NEX client on the runtime's network stack, and the mod
-// answers less (hybrid.h, settings.c):
-// - nextendo: hybrid ("Nextendo for multiplayer only"): the game's NEX client logs in to Nextendo (Network Play is
-//   theirs) while the mod's overrides keep answering Course World, the Endless Challenge and 100 Mario from
-//   TGRCode (the default here) or our server; course_world=backend leaves all of Course World to Nextendo.
+// backend=ours (default) is the mod's path: the overrides answer Course World and the login from the course source
+// (with hundred=1; courses=, settings.c). Any other backend runs the game's own NEX client on the runtime's network
+// stack, and the mod answers less (hybrid.h, settings.c):
+// - nextendo: Course World, the Endless Challenge and Network Play are Nextendo's (course_world=backend, what the
+//   first-start Online service page writes, and what course_world= unset means while courses= is unset too: nothing
+//   of the mod's would feed Course World since TGRCode stopped being a default, DECISIONS.md 2026-12-08). Hybrid
+//   ("Nextendo for multiplayer only", course_world=mod or courses= set): the game's NEX client logs in to Nextendo
+//   (Network Play is theirs) while the mod's overrides answer Course World, the Endless Challenge and 100 Mario from
+//   the course source. Either way a login that fails before it ever succeeded sends the session to ours (online.c).
 // - local-nex: the mod's online overrides are off (mod_hundred() is false); course_world=mod makes it hybrid, as
 //   with nextendo (offline tests against tools/nex_test_server).
 #include <stdio.h>

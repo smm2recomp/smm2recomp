@@ -20,20 +20,32 @@ typedef struct {
     char server[256];    // RECOMP_MOD_SERVER / server=: our server's base URL ("http://127.0.0.1:8080")
     char token[160];     // RECOMP_MOD_TOKEN / token=: the account token (`mmk register`)
     char ruleset[16];    // RECOMP_MOD_RULESET / ruleset=: "hundred" (SMM1's rules, default) or "smm2"
-    char courses[16];    // RECOMP_MOD_COURSES / courses=: "server" (server= above) or "tgrcode" (a server built into the
-                         // game, fed from TGRCode's course archive; iOS default)
+    char courses[16];    // RECOMP_MOD_COURSES / courses=: "server" (server= above), "tgrcode" (a server built into
+                         // the game, fed from TGRCode's course archive) or "local" (that server with its own courses
+                         // only); unset: "local" (online_rules.h os_courses; TGRCode until 2026-12-08, #131)
     int timeout_ms;      // RECOMP_MOD_TIMEOUT_MS / timeout_ms=: per HTTP request (default 8000)
     bool log;            // RECOMP_MOD_LOG / log=1: log every request and override
     bool mode_endless;   // challenge_mode=endless: Challenge Modes opens on SMM2's Endless Challenge (the last one used)
     char course_world[16];  // RECOMP_MOD_COURSE_WORLD / course_world=: with another backend than ours, who answers
-                            // Course World: "mod" or "backend" ("" unset: nextendo -> the mod; hybrid.h)
-    bool courses_set;    // courses= was given (ini or environment); unset, hybrid takes its courses from TGRCode
+                            // Course World: "mod" or "backend" ("" unset: nextendo -> the backend unless courses= is
+                            // set; hybrid.h)
+    bool courses_set;    // courses= was given (ini or environment); with nextendo it asks for hybrid (hybrid.h)
+    bool server_set;     // server= was given (ini or environment)
+    char online_setup[16];  // online_setup=: the first-start "Online service" page's answer ("" never answered;
+                            // online_rules.h)
+    bool ini_found;      // smm2mods.ini was there when the settings were read (a player from before the page)
     bool preload;        // RECOMP_MOD_PRELOAD / preload=: the next Endless courses are fetched ahead (default on;
                          // course_preload.h)
 } ModSettings;
 extern ModSettings g_mod;
 void mod_settings_load(void);   // once (idempotent)
-void mod_server_ready(void);    // before the first request: with courses=tgrcode, start the built-in server (once)
+void mod_server_ready(void);    // before the first request: with courses=tgrcode / local, start the built-in server
+const char *mod_builtin_feed(void);  // ... the courses it started with ("tgrcode", "local"; "" not started)
+bool mod_courses_used(void);    // a request has gone to the course source this session
+bool mod_server_named(void);    // server= is set (a course server of the player's own)
+bool mod_switch_courses(const char *courses, const char *server, const char *token);  // now (true) or at the next app
+                                                                                      // start (false)
+void mod_ini_set(const char *key, const char *val);  // smm2mods.ini: replace or add one key=value line
 bool mod_hundred(void);         // the mod answers Course World (the 100 Mario mod is on; hybrid too)
 bool mod_hybrid(void);          // ... while the game's own NEX client is logged in to the backend (hybrid.h)
 bool mod_answers_login(void);   // the mod answers the login too (backend ours: no NEX connection)

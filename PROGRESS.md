@@ -8,6 +8,18 @@
   and with SMM2's menu (no SMM1 screens) every difficulty is open (DECISIONS 2026-12-08). Tested in play against a
   local course server (report: `/Volumes/SSD/Games/nxnative/ZEL_build/review/smm2/fix/endless/REPORT.md`). Open: with
   a 100 Mario run of that difficulty already started (0 clears), the switch then New Game continued the run instead.
+
+- **First-start "Online service" page (2026-12-08, branch `fix/online-setup`, #131 / #124):** TGRCode answered 502 for
+  days and was the default course source everywhere, so a new player's Course World was empty. Now a page at the first
+  start (overlay menu; mouse, keyboard, controller, touch) picks Nextendo Network (recommended; Course World from
+  Nextendo, `course_world=backend`), OpenCourse World, TGRCode's archive (live up / down state) or the player's own
+  server; "Later" asks again next start, "Don't ask again"; players from before get "Keep what I have". Nothing defaults
+  to TGRCode (`courses=` unset: this device's own courses; iOS boot no longer starts TGRCode); a rate-limited notice
+  when the course source fails; Nextendo's login-failure fallback now covers its own Course World. Tests:
+  `make test-online-setup`, `make test-hybrid` (both in `scripts/check.sh`). Seen on the Mac: a fresh folder shows the
+  page, Nextendo, TGRCode (by touch), Keep and Later write the ini, the next start doesn't show it, a copy of a real player's ini shows it once with
+  Keep. Not seen: iOS / Windows / Linux runs, a live Nextendo login through the page, the login-failure fallback with
+  `course_world=backend`. DECISIONS.md 2026-12-08, `recomp/docs/mods.md` ("The Online service page").
 - **SMM1 title letters (2026-11-04, on main, not released; Mac only, no iPad):** the owner's request, a mod off by
   default ("SMM1 title letters", Look and sound; needs the SMM1 dump). On SMM2's title screen each logo letter does
   what SMM1's did: its SMM1 animation over SMM2's letter, SMM1's sounds, and SUPER five Super Stars, M "Super Wario

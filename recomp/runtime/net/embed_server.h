@@ -18,9 +18,10 @@ bool embed_server_start(const char *data_dir, const char *upstream, const char *
                         char *token_out, size_t token_len);
 
 // At boot (runtime/main.c: the game loaded, the mods not set up yet). RECOMP_EMBED_SERVER=tgrcode | local | off
-// (default: tgrcode on iOS / iPadOS when the library is linked, off elsewhere). When it is on and no server is
-// chosen (RECOMP_MOD_SERVER, or server= in smm2mods.ini), the server starts in <data>/server and the mods are pointed
-// at it through their own settings (RECOMP_MOD_SERVER, RECOMP_MOD_TOKEN; RECOMP_MOD_100MARIO=1 unless set).
+// (default: off everywhere - until 2026-12-08 tgrcode on iOS / iPadOS; the SMM2 mod starts the server itself with the
+// course source the player chose, courses= in smm2mods.ini). When it is on and no server is chosen
+// (RECOMP_MOD_SERVER, or server= in smm2mods.ini), the server starts in <data>/server and the mods are pointed at it
+// through their own settings (RECOMP_MOD_SERVER, RECOMP_MOD_TOKEN; RECOMP_MOD_100MARIO=1 unless set).
 void embed_server_boot(void);
 
 #ifdef __cplusplus

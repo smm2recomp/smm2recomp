@@ -47,29 +47,35 @@ void menu_close(void);  // (menu.mm)
 // (no menu_keyboard_run here: it blocks re-presenting frames from the game thread, and these rows are drawn during
 // a present - opt_text has its own field, with the on-screen keyboard for a controller)
 #define MAX_SHOWN_ROWS 16
-static bool g_row_shown[MAX_SHOWN_ROWS];  // a secret row was activated: its field is drawn until the menu closes
+#define ROW_SETS 2  // (0: the Online tab's rows; 1: the Online service page's, runtime/ui/online_setup.mm)
+static bool g_row_shown[ROW_SETS][MAX_SHOWN_ROWS];  // a secret row was activated: its field is drawn until the menu closes
 // What each text row held when the game last stored it. opt_text reports a change only when Enter confirmed one
 // (ImGuiInputTextFlags_EnterReturnsTrue), while ImGui edits the buffer as it is typed: so a field left by clicking
 // away, tabbing on, or closing the keyboard showed the new text and kept it in memory, but the game was never told
 // to store it - and it was gone at the next start (owner's report on 0.5.5: "credentials would not save"). The
 // comparison below notices that the moment the row stops being edited, whichever way it was left.
-static char g_row_was[MAX_SHOWN_ROWS][256];
-static bool g_row_known[MAX_SHOWN_ROWS];
+static char g_row_was[ROW_SETS][MAX_SHOWN_ROWS][256];
+static bool g_row_known[ROW_SETS][MAX_SHOWN_ROWS];
 extern "C" void game_mod_rows_hide(void) {  // (menu.mm, when the menu closes)
-    for (int i = 0; i < MAX_SHOWN_ROWS; i++) g_row_shown[i] = false;
+    for (int k = 0; k < ROW_SETS; k++)
+        for (int i = 0; i < MAX_SHOWN_ROWS; i++) g_row_shown[k][i] = false;
+}
+void game_rows_forget(int set) {  // (another page's rows will be drawn in this set: what they held is not known)
+    for (int i = 0; i < MAX_SHOWN_ROWS; i++) g_row_known[set][i] = false, g_row_shown[set][i] = false;
 }
 
-static void game_rows(void) {
-    const GameModRow *r;
-    int n = game_mod_rows(&r);
+// A game's rows, drawn (set: which page's, each with its own state); true when one of them was changed
+bool game_rows_draw(const GameModRow *r, int n, int set) {
+    bool *shown = g_row_shown[set], *known = g_row_known[set];
+    char (*was)[256] = g_row_was[set];
     bool changed = false;
     for (int i = 0; i < n; i++) {
         if (!r[i].value && !r[i].text) { opt_section(r[i].label); continue; }
         if (r[i].value) { changed |= opt_toggle(r[i].label, r[i].value, r[i].def, r[i].desc); continue; }
         // a secret: "set" / "not set" until the row is activated, then the field itself (never masked in place -
         // that would mean swapping the buffer under a live ImGui field)
-        if (r[i].secret && i < MAX_SHOWN_ROWS && !g_row_shown[i]) {
-            if (opt_action(r[i].label, r[i].text[0] ? "set" : "not set", r[i].desc)) g_row_shown[i] = true;
+        if (r[i].secret && i < MAX_SHOWN_ROWS && !shown[i]) {
+            if (opt_action(r[i].label, r[i].text[0] ? "set" : "not set", r[i].desc)) shown[i] = true;
             continue;
         }
         // max_len is in characters, as the game's own keyboard limit is: cut at the boundary after the last one,
@@ -81,21 +87,27 @@ static void game_rows(void) {
                 if (chars++ == r[i].max_len) { *q = 0; break; }
             }
         }
-        if (i < MAX_SHOWN_ROWS && !g_row_known[i]) {  // (first sight: what it already held is not a change)
-            snprintf(g_row_was[i], sizeof g_row_was[0], "%s", r[i].text);
-            g_row_known[i] = true;
+        if (i < MAX_SHOWN_ROWS && !known[i]) {  // (first sight: what it already held is not a change)
+            snprintf(was[i], sizeof was[0], "%s", r[i].text);
+            known[i] = true;
         }
         bool entered = opt_text(r[i].label, r[i].text, (size_t)r[i].cap, r[i].hint, r[i].desc);
         changed |= entered;
         if (entered && i < MAX_SHOWN_ROWS)  // (stored now: not again on the next frame)
-            snprintf(g_row_was[i], sizeof g_row_was[0], "%s", r[i].text);
+            snprintf(was[i], sizeof was[0], "%s", r[i].text);
         // the row is no longer being edited and holds something else than when it was last stored
-        else if (i < MAX_SHOWN_ROWS && !opt_text_editing(r[i].label) && strcmp(r[i].text, g_row_was[i])) {
-            snprintf(g_row_was[i], sizeof g_row_was[0], "%s", r[i].text);
+        else if (i < MAX_SHOWN_ROWS && !opt_text_editing(r[i].label) && strcmp(r[i].text, was[i])) {
+            snprintf(was[i], sizeof was[0], "%s", r[i].text);
             changed = true;
         }
     }
-    if (changed) game_mod_rows_changed();
+    return changed;
+}
+
+static void game_rows(void) {
+    const GameModRow *r;
+    int n = game_mod_rows(&r);
+    if (game_rows_draw(r, n, 0)) game_mod_rows_changed();
 }
 
 static bool g_back_used;  // B / Esc went to a page here this frame (the menu doesn't close on it)
@@ -420,7 +432,21 @@ void mods_page(void) {
 
 // The Online tab (owner, 2026-10-30: the Mods tab's Online page was hard to find): the backend and its accounts, the
 // game's own rows for it (OpenCourse World's domain, address and token), then the app's (updates, game files).
+// The game's first-start Online service page (runtime/ui/online_setup.mm) opens from its first row.
+extern "C" void menu_online_setup_open(bool at_start);  // (menu.mm)
 void online_page(void) {
+    GameOnlineSetup s;
+    if (game_online_setup(&s)) {
+        opt_section("Online service");
+        const char *now = s.current >= 0 && s.current < s.n ? s.c[s.current].label : "not chosen";
+        char shown[96];
+        snprintf(shown, sizeof shown, "%s", now);
+        if (char *p = strstr(shown, " (")) *p = 0;  // ("Nextendo Network (recommended)": the name alone)
+        if (opt_action("Choose a service", shown, "Where Course World, the Endless Challenge and Network Play come "
+                       "from: Nextendo Network, OpenCourse World, TGRCode's archive or your own course server, each "
+                       "with what it needs. The same page as at the first start."))
+            menu_online_setup_open(false);
+    }
     if (online_rows_available()) online_rows();
     game_rows();
     launcher_settings_rows();

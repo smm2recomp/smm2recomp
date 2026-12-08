@@ -34,18 +34,29 @@ static void change_state(Cpu *c, uint64_t sm, uint32_t st) {
     guest_call(c, STATE_CHANGE);
 }
 
-// Hybrid: whether the backend's login has succeeded this session. An error the game shows before it did means the
-// login failed: the session then falls back to ours (runtime/net/netcfg.h net_backend_fall_back), so opening Course
-// World again works - the mod answers the login and everything else, Network Play is off until the next start (owner,
-// 2026-10-23: Course World never depends on Nextendo). An error after a login (a match not found...) changes nothing.
+// Hybrid, and Nextendo's own Course World: whether the backend's login has succeeded this session. An error the game
+// shows before it did means the login failed: the session then falls back to ours (runtime/net/netcfg.h
+// net_backend_fall_back), so opening Course World again works - the mod answers the login and everything else from
+// the course source, Network Play is off until the next start (owner, 2026-10-23: after a restart with Nextendo
+// signed in Course World stopped working until they signed out). An error after a login (a match not found...)
+// changes nothing. With Course World Nextendo's (course_world=backend, 2026-12-08) the same holds: before, a failed
+// login there left Course World down for the session.
 static volatile bool g_backend_logged_in;
 bool game_online_error(char *msg, size_t cap) {  // (runtime/game_hooks.c: the game shows an error)
-    if (!mod_hybrid() || g_backend_logged_in) return false;
+    bool hybrid = mod_hybrid();
+    if (!(hybrid || net_backend() == NET_BACKEND_NEXTENDO) || g_backend_logged_in) return false;
     NetBackend b = net_backend();
     if (!net_backend_fall_back("its login failed")) return false;
-    snprintf(msg, cap, "Couldn't log in to %s, so Network Play is off until the next start. Course World, the Endless "
-             "Challenge and 100 Mario don't need it: open Course World again.",
-             b == NET_BACKEND_NEXTENDO ? "Nextendo Network" : "the online test server");
+    const char *who = b == NET_BACKEND_NEXTENDO ? "Nextendo Network" : "the online test server";
+    if (hybrid)
+        snprintf(msg, cap, "Couldn't log in to %s, so Network Play is off until the next start. Course World, the "
+                 "Endless Challenge and 100 Mario don't need it: open Course World again.", who);
+    else
+        snprintf(msg, cap, "Couldn't log in to %s, so this session goes on without it (Network Play is off until the "
+                 "next start). Open Course World again for %s; check your connection and your Nextendo account (menu, "
+                 "Online).",
+                 who, !strcmp(g_mod.courses, "tgrcode") ? "TGRCode's courses" : !strcmp(g_mod.courses, "server") ?
+                 "your course server's courses" : "this device's own courses");
     return true;
 }
 

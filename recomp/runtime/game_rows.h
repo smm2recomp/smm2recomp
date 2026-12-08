@@ -37,6 +37,33 @@ void game_mod_rows_changed(void);           // one of them was changed in the me
 // The secret rows go back to "set" / "not set" (runtime/ui/menu.mm calls this when the menu closes; drawn and
 // defined by runtime/ui/mods_page.mm, the Mods tab's Online page)
 void game_mod_rows_hide(void);
+
+// ---- The first-start "Online service" page (runtime/ui/online_setup.mm draws it in the overlay menu; a game's own
+// code fills it in: games/smm2/mods/online_setup.c; runtime/game_hooks.c: none, no page). Shown once at a start
+// while the game says it is due; the Online tab opens it again.
+typedef struct {
+    const char *label;   // "Nextendo Network (recommended)"
+    const char *line;    // one short plain sentence, shown under it
+    const char *desc;    // more, in the description pane: what it needs, what choosing it changes
+    const char *status;  // a live state, shown under the line ("" none): "Not responding right now."
+    bool warn;           // ... and it is bad news (drawn as a warning)
+    bool account;        // the Nextendo Network account's sign-in goes under it while it is picked
+} GameOnlineChoice;
+typedef struct {
+    int n;                      // the choices
+    const GameOnlineChoice *c;
+    int current;                // the one the settings amount to now (-1: none)
+    bool keep;                  // a player from before the page: "Keep what I have" is offered (choice -1)
+    const char *kept;           // ... what that keeps, in a sentence
+    bool answered;              // a choice is made already (the page opened again from the Online tab)
+} GameOnlineSetup;
+bool game_online_setup_due(void);              // show the page at this start
+bool game_online_setup(GameOnlineSetup *out);  // the page's contents now (false: the game has none)
+// Choose (0..n-1, or -1 "Keep what I have"): saved at once; note gets what happens next, for the page to show
+void game_online_setup_choose(int choice, char *note, unsigned long cap);
+void game_online_setup_later(bool never);      // closed without a choice ("Later"; never: "Don't ask again")
+int game_online_setup_rows(int choice, const GameModRow **out);  // a choice's own fields while it is picked
+void game_online_setup_rows_changed(int choice);
 #ifdef __cplusplus
 }
 #endif

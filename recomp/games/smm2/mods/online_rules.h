@@ -1,0 +1,51 @@
+// The online service a player picks on the first-start "Online service" page (runtime/ui/online_setup.mm draws it,
+// games/smm2/mods/online_setup.c fills it in), and the rules around it. Plain C11, no guest headers
+// (tools/test_online_setup.c tests them on their own).
+//
+// The page's choice is kept in smm2mods.ini as online_setup=<what> (DECISIONS.md 2026-12-08):
+//   (absent)   the page was never answered: it shows. With an smm2mods.ini already there, the player is from before
+//              the page and "Keep what I have" is theirs to choose (their old defaults: TGRCode).
+//   later      a new player closed it with "Later": it shows again at the next start
+//   never      "Don't ask again": it never shows again (the Online tab still opens it)
+//   nextendo | ocw | tgrcode | server | kept   what was chosen: it never shows again
+#pragma once
+#include <stdbool.h>
+
+typedef enum { OS_NEXTENDO, OS_OCW, OS_TGRCODE, OS_SERVER, OS_COUNT } OsChoice;
+
+// courses= as it is resolved: "tgrcode", "local" (the course server built into the app with only its own courses,
+// nothing fetched from anywhere) or "server" (server= / token=). Unset: "local" - TGRCode is no default any more
+// (#131: its archive answered 502 for days and every new player's Course World was empty). Any other value: "server",
+// as before.
+const char *os_courses(const char *value, bool set);
+
+// The page shows at this start: online_setup= is absent or "later"; never in a scripted run (a test's input or a
+// replay: scripted), nor when the environment chose the service (RECOMP_NET_BACKEND / RECOMP_MOD_COURSES: env_chose).
+// force (RECOMP_ONLINE_SETUP): "1" always, "0" never, "ask" the ini's answer alone (a test of the page itself), NULL or
+// anything else: the rule above.
+bool os_page_due(const char *setup, bool scripted, bool env_chose, const char *force);
+
+// A player from before the page: an smm2mods.ini without online_setup=. "Keep what I have" is offered to them only.
+bool os_existing_player(bool ini_found, const char *setup);
+
+// The smm2mods.ini lines a choice writes, key = value; returns how many (at most OS_MAX_WRITES). online_setup= is
+// always the last one.
+#define OS_MAX_WRITES 6
+typedef struct { const char *key, *val; } OsWrite;
+int os_choice_writes(OsChoice c, OsWrite out[OS_MAX_WRITES]);
+
+// "Keep what I have" (a player from before the page): the lines that keep what their settings meant before
+// 2026-12-08 - courses=tgrcode where courses= was unset (the old default), and with backend=nextendo and neither
+// course_world= nor courses= set course_world=mod (that was hybrid: Network Play on Nextendo, Course World from
+// TGRCode) - then online_setup=kept. backend_setting: the NetBackend set (0 ours, 1 local-nex, 2 nextendo, 3 ocw).
+int os_keep_writes(int backend_setting, bool courses_set, const char *course_world, OsWrite out[OS_MAX_WRITES]);
+
+// "Later" (and closing the page): nothing for a player from before the page (so they keep "Keep what I have" until
+// they choose), online_setup=later for a new one (so a later start doesn't take them for one from before), nothing
+// once a choice is made (the page opened again from the Online tab and left). "Don't ask again": online_setup=never,
+// unless a choice is made already. setup: online_setup= as read; ini_found: smm2mods.ini was there.
+int os_later_writes(const char *setup, bool ini_found, bool never, OsWrite out[OS_MAX_WRITES]);
+
+// Which of the choices the settings amount to now (-1: none of them - a player before any choice, with this device's
+// own courses; hybrid; local-nex). courses: as set (NULL / "" unset).
+int os_current(int backend_setting, const char *courses, bool courses_set, const char *course_world);

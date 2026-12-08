@@ -29,14 +29,50 @@ Environment variables, or `smm2mods.ini` (`key=value` lines) in the data folder 
 | `RECOMP_MOD_SERVER=<url>` | `server=` | the course server, plain `http://` (default `http://127.0.0.1:8080`) |
 | `RECOMP_MOD_TOKEN=<token>` | `token=` | your account's token on that server (see below); keep it private |
 | `RECOMP_MOD_RULESET=hundred\|smm2` | `ruleset=` | `hundred` (default): 100 Mario is offered: Course World's Endless Challenge button opens SMM1's 100 Mario Challenge, and B on its difficulty select leads on to SMM2's own Endless Challenge (both in one build; SMM2's rules there until the player leaves that menu); `smm2`: the button opens SMM2's own Endless Challenge only |
-| `RECOMP_MOD_COURSES=server\|tgrcode` | `courses=` | `server` (default): the server above; `tgrcode` (iOS default, with the mod on; hybrid's default, below): a course server built into the app on a loopback port, with a local account, fed from TGRCode's archive of SMM2 courses (needs the course key table: the mod writes it once from your game into `mods-generated/course_table.bin`, private); falls back to `server=` when the build has no built-in server. Also in the Mods tab ("Courses: TGRCode"), from the next start |
-| `RECOMP_MOD_COURSE_WORLD=mod\|backend` | `course_world=` | only with another online backend than `ours` (below): `mod` (nextendo's default): **hybrid**, the mod answers Course World, the Endless Challenge and 100 Mario while the game's own NEX client logs in to the backend; `backend`: all of Course World from the backend, the mod's online overrides off. With `local-nex` only `mod` turns hybrid on |
+| `RECOMP_MOD_COURSES=server\|tgrcode\|local` | `courses=` | `server`: the server above; `tgrcode`: a course server built into the app on a loopback port, with a local account, fed from TGRCode's archive of SMM2 courses (needs the course key table: the mod writes it once from your game into `mods-generated/course_table.bin`, private); `local`: that built-in server with only the courses it holds (nothing is fetched). Both built-in ones fall back to `server=` when the build has no built-in server. **Unset: `local`** (until 2026-12-08 TGRCode was the default, on every platform; it answered HTTP 502 for days and every new player's Course World was empty: #131, DECISIONS.md 2026-12-08); the first-start Online service page (below) sets it. Any other value: `server`. Also in the Mods tab ("Courses: TGRCode (off: my server)"; off is `server` when `server=` is set, else `local`) |
+| `RECOMP_MOD_COURSE_WORLD=mod\|backend` | `course_world=` | only with another online backend than `ours` (below): `mod`: **hybrid**, the mod answers Course World, the Endless Challenge and 100 Mario while the game's own NEX client logs in to the backend; `backend`: all of Course World from the backend, the mod's online overrides off. Unset with `nextendo`: `backend`, unless `courses=` is set (then hybrid, as a player who set a course source had it before 2026-12-08). With `local-nex` only `mod` turns hybrid on |
 | `RECOMP_MOD_TIMEOUT_MS=<n>` | `timeout_ms=` | per request (default 8000) |
 | `RECOMP_MOD_LOG=1` | `log=1` | log every request and answer |
 
     RECOMP_MOD_100MARIO=1 RECOMP_MOD_SERVER=http://127.0.0.1:8640 RECOMP_MOD_TOKEN=... make -C recomp run-smm2
 
 Then: Play -> Course World -> Endless Challenge.
+
+### The Online service page (first start; #131, #124)
+
+`runtime/ui/online_setup.mm` draws it in the overlay menu, in place of the tabs; `games/smm2/mods/online_setup.c`
+fills it in and saves the choice; the rules are plain C in `games/smm2/mods/online_rules.c` (tests:
+`tools/test_online_setup.c`, `make test-online-setup`). Option rows, so the mouse, the keyboard, a controller and touch
+all work it. It opens by itself about two seconds into a start while `online_setup=` in `smm2mods.ini` is absent or
+`later`, and from the Online tab's first row ("Online service", "Choose a service") at any time.
+
+| Choice | Writes to smm2mods.ini |
+|---|---|
+| Nextendo Network (recommended), with the sign-in on the page | `backend=nextendo`, `course_world=backend`, `online_setup=nextendo` (chosen before signing in: saved, and the backend is set once the account is there) |
+| OpenCourse World, its domain and token on the page (the OCW rows of the Online tab) | `backend=ocw`, `online_setup=ocw` |
+| TGRCode archive, with whether it answers right now (below) | `backend=ours`, `hundred=1`, `courses=tgrcode`, `online_setup=tgrcode` |
+| My own course server, its address and token on the page | `backend=ours`, `hundred=1`, `courses=server`, `server=`, `token=` (only fields that aren't empty), `online_setup=server` |
+| Keep what I have (only a player from before the page: an smm2mods.ini without `online_setup=`) | what the old defaults meant: `courses=tgrcode` where `courses=` was unset; with `backend=nextendo` and neither `course_world=` nor `courses=` set also `course_world=mod` (that was hybrid); then `online_setup=kept` |
+| Later (also closing the menu with the page up) | a new player: `online_setup=later` (it shows at the next start); a player from before the page: nothing (Keep stays offered) |
+| Don't ask again | `online_setup=never` |
+
+A changed backend wants the game restarted: the page shows "Restart the game now" (the Online tab's). A course source
+changed after the built-in server has started (one per process) takes effect when the app starts again; the page
+says so. The page never opens in a scripted run (`LARECOMP_INPUT`, `LARECOMP_HOST_INPUT`, `RECOMP_PAD_SCRIPT`,
+`RECOMP_BOOT_COURSE`, the mod's test variables) or when the environment chose the service (`RECOMP_NET_BACKEND`,
+`RECOMP_MOD_COURSES`). `RECOMP_ONLINE_SETUP=1` always opens it, `0` never, `ask` by the ini's answer alone (a test of
+the page itself with `LARECOMP_HOST_INPUT`).
+
+**TGRCode's state.** While the page is up a host thread asks TGRCode for one Endless course
+(`GET https://tgrcode.com/mm2/search_endless_mode?count=1&difficulty=e`, 6 s timeout; `RECOMP_TGRCODE_PROBE_URL`
+for another address), again once the answer is two minutes old: 2xx or 429 (busy) is "Answering right now", anything
+else "Not responding right now (HTTP 502)" in red. Logged as `[mod] TGRCode's archive: answering / not answering`.
+
+**When the course source fails** (`course_source_note`, from every request of the mod, `server.c`): a notice in the
+menu's notice line for 12 s, at most once every 5 minutes (`[mod] notice: ...` in the log): TGRCode, when a request
+fails and the probe then finds it down; your own server, on no answer or HTTP 5xx; no service chosen yet (`local`),
+once, saying Course World has only this device's courses and where to choose. A notice posted while the menu is open
+is not posted at all (the menu has no notice line); the next failure after the menu closes says it.
 
 ### Server
 
@@ -102,7 +138,7 @@ The game plays its Endless list (10 courses a search) in order. Once the search 
 courses come next. While one course is played, the files of the next two are fetched on a host thread, so a skip or a
 clear starts the next course without waiting for its download. It applies to every backend:
 
-- **Ours, TGRCode (the built-in server), Nextendo's default (hybrid)**: the fetch starts as soon as the game's own
+- **Ours, TGRCode or local (the built-in server), Nextendo with a course source of the mod's (hybrid)**: the fetch starts as soon as the game's own
   download of the current course is done. If the game asks for a course whose fetch is still running (a skip right
   after the start), it waits on that fetch with its core given up. It never starts a second download of the same
   course. At the end of the list, the server's queue names the next course.
@@ -121,7 +157,7 @@ clear starts the next course without waiting for its download. It applies to eve
   writes the list, and dropped on another difficulty, a Course World list, quit, game over, a backend restart or a
   list that changed; written over twice in a row, it is off for the session (logged). `RECOMP_MOD_TEST_RESERVE=1`
   runs the same on our own server, its searches answering one random course each.
-- **Nextendo with `course_world=backend`, local-nex**: no preload (the game's own downloads); the timing lines below
+- **Nextendo with `course_world=backend` (its default from 2026-12-08), local-nex**: no preload (the game's own downloads); the timing lines below
   still show where the time goes.
 - 100 Mario on each of these takes the same path.
 
@@ -1242,24 +1278,27 @@ Nintendo's servers: only the redirect table's names resolve, every other name is
 | `ours` (default) | the mod path above; the game's sockets stay off (only the virtual LAN), every name lookup fails |
 | `local-nex` | the mod's online overrides switch **off** (`mod_hundred()` is false), so the game's own enl / NEX code runs on real host sockets against a local NEX test server; with `course_world=mod`: hybrid (below), the offline test of the nextendo setup |
 | `ocw` | the mod's online overrides switch **off**, and the game's own online code talks to **OpenCourse World** with the player's own account ([below](#opencourse-world-backendocw)). The only backend that reaches a public host, and it reaches that one host only |
-| `nextendo` | with a signed-in Nextendo account (`runtime/net/nextendo.h`): **hybrid** (below): the game's own NEX client logs in to Nextendo's SMM2 server, Network Play is theirs, and the mod keeps answering Course World, the Endless Challenge and 100 Mario (courses from TGRCode unless `courses=` says otherwise; `hundred=` doesn't matter). `course_world=backend`: all of Course World from Nextendo, the mod's online overrides off. Not signed in: logged ("not signed in; using our server") and the backend is `ours` |
+| `nextendo` | with a signed-in Nextendo account (`runtime/net/nextendo.h`): the game's own NEX client logs in to Nextendo's SMM2 server; Course World, the Endless Challenge and Network Play are all Nextendo's, the mod's online overrides off (`course_world=backend`, the default unless `courses=` is set: `[mod] Course World, the Endless Challenge and Network Play from Nextendo Network`). **Hybrid** (below) with `course_world=mod`, or `courses=` set without `course_world=`: Network Play is Nextendo's and the mod answers Course World, the Endless Challenge and 100 Mario from its course source (`hundred=` doesn't matter). Until 2026-12-08 hybrid was the default, with courses from TGRCode. Not signed in: logged ("not signed in; using our server") and the backend is `ours` |
 
-In the Online tab: the "Online backend" choice (the next start, or Restart the game now) and the Nextendo account (Sign in / Sign out). For the app-level settings page,
+In the Online tab: "Online service" first (the page above), then the "Online backend" choice (the next start, or Restart the game now) and the Nextendo account (Sign in / Sign out). For the app-level settings page,
 `net_backend_options()` / `net_backend_select()` (`runtime/net/netcfg.h`) list them all; Nextendo can be chosen
 while an account is signed in. OpenCourse World's own domain and token are the rows just under that section
 (`games/smm2/mods/ocw.c`, through `runtime/game_rows.h`).
 
 ### Hybrid: Network Play from the backend, Course World from the mod (`games/smm2/mods/hybrid.h`)
 
-The owner's choice for Nextendo (DECISIONS.md 2026-10-20 "Nextendo for multiplayer only"). With `backend=nextendo`
-(or `local-nex` with `course_world=mod`, for offline tests) the mod answers Course World but not the login:
+The owner's choice for Nextendo (DECISIONS.md 2026-10-20 "Nextendo for multiplayer only"), the default until
+2026-12-08; now it is `course_world=mod`, or `courses=` set without `course_world=` (DECISIONS.md 2026-12-08: with
+TGRCode down, hybrid's default course source left a Nextendo player's Course World empty, #124). With
+`backend=nextendo` that way (or `local-nex` with `course_world=mod`, for offline tests) the mod answers Course World
+but not the login:
 
 | What | Answered by |
 |---|---|
 | nifm / acc / mii, the enl session's login, Course World's login sequence (GetUserNameNgType, SyncUserProfile (a blank name filled, below), GetMiiClothes, LoginCheck, UpdateLastLoginInfo, PostActivityQuest, GetNewNotification, GetEventCourseStatus) | the game's own NEX client, against the backend (`mod_answers_login()` is false) |
 | GetApplicationConfig | the backend's (Utility.GetIntegerSettings(0): Network Play's switches), then the mod switches the Endless Challenge's four keys (+0x737b0, 0..3) on: `GetApplicationConfig: the backend's, Endless on` |
 | GetUsers (own) | the backend's record of the player (name, Mii, maker code, registration, player id), then the mod writes our server's Endless bests into it (entry +0x114) and sets the 100 Mario unlocks; its player id (entry +0x58) becomes the player's own id in the mod's answers (`mod_set_backend_pid`: "my course", "me", the player's courses on our server; never logged). No Maker avatar name is written; a blank record name becomes the Nextendo user name (below): `GetUsers (own): the backend's record, our Endless bests` |
-| Course World's lists, makers, downloads, uploads, comments, likes; the Endless Challenge; 100 Mario | the mod (`mod_hundred()` is true whatever `hundred=` says): TGRCode by default (`courses=` unset: `hybrid: courses from TGRCode (courses= not set)`; the built-in server's local account is named after the Nextendo user), or `courses=server` |
+| Course World's lists, makers, downloads, uploads, comments, likes; the Endless Challenge; 100 Mario | the mod (`mod_hundred()` is true whatever `hundred=` says), from `courses=`: `tgrcode` or `local` (the built-in server; its local account is named after the Nextendo user), or `server` |
 | Network Play (matchmaking, rooms, PIA) | the game's own NEX client (Task 7 of the Nextendo plan routes its course search and download) |
 
 [obs, 2026-10-20] Offline (`local-nex`, `course_world=mod`, the test server's Endless keys 0..3 off): the login
@@ -1292,7 +1331,10 @@ switches the session to `ours` (`net_backend_fall_back`, `[net] backend nextendo
 our server`): the mod answers the next login and all of Course World, Network Play is off until the next start, and a
 notice says so. At start, an account Nextendo refuses online (online-status) runs the session as `ours` straight away
 (`RECOMP_NET_NO_PROBE=1` skips that check). [obs] offline (local-nex, `course_world=mod`, no server): error 2306-0502
-on the first try, then Courses opened with TGRCode's list.
+on the first try, then Courses opened with TGRCode's list. From 2026-12-08 the same fallback covers Nextendo's own
+Course World (`course_world=backend`): before its login has succeeded an error switches the session to `ours`, and
+opening Course World again gets the mod's course source (the notice names it). Not yet seen in game (it needs a
+Nextendo account whose login fails).
 
 **The player's name.** SyncUserProfile (main+0x14cef40) sends the name in the NetObj string at +0x738e0 (buffer
 +0x738e8, capacity +0x738f0; 10 characters), the save's Maker name; a save whose avatar was made without the

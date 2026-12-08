@@ -180,8 +180,8 @@ static void *explain_thread(void *arg) {
     else if (net_backend_setting() == NET_BACKEND_NEXTENDO)
         snprintf(full, sizeof full, "%s If it's an online error: check that you're online and that your Nextendo account "
                  "can play (a verified e-mail on nextendo.network).", t);
-    else snprintf(full, sizeof full, "%s If it's an online error: check that you're online (Course World's courses come "
-                  "from TGRCode or your own server; TGRCode sometimes asks to wait a few seconds).", t);
+    else snprintf(full, sizeof full, "%s If it's an online error: check that you're online, and that your online "
+                  "service answers (menu, Online, Online service: TGRCode's archive has had outages).", t);
     menu_notice(full, 12);
     free(t);
     return NULL;

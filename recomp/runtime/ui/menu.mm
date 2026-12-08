@@ -76,6 +76,20 @@ static void push(const QEvent &e) {
 
 bool menu_is_open(void) { return g_open.load(); }
 static void set_open(bool open);
+// The Online service page (runtime/ui/online_setup.mm) in place of the tabs: at a start while the game says the choice
+// is still to make (menu_render, a couple of seconds in), and from the Online tab's first row
+static std::atomic<bool> g_setup{false};
+static bool g_setup_at_start;
+static int g_setup_frames;  // (its first frames: the controller's cursor goes to its first row)
+void online_setup_begin(bool at_start);
+void online_setup_closed(void);
+bool online_setup_page(float scale);
+extern "C" void menu_online_setup_open(bool at_start) {
+    online_setup_begin(at_start);
+    g_setup_at_start = at_start, g_setup_frames = 0;
+    g_setup = true;
+    set_open(true);
+}
 extern "C" void menu_test_open(void) {
     set_open(true);
     if (getenv("LARECOMP_MENU_TAB")) { extern int g_tab_request_ext; g_tab_request_ext = atoi(getenv("LARECOMP_MENU_TAB")); }
@@ -93,7 +107,11 @@ static void set_open(bool open) {
         opened = true;
     }
     // (game_mod_rows_hide: a game's secret settings rows go back to "set" / "not set")
-    else { settings_save(), osk_cancel(), game_mod_rows_hide(); g_text_busy = false; }
+    else {
+        settings_save(), osk_cancel(), game_mod_rows_hide();
+        g_text_busy = false;
+        if (g_setup.exchange(false)) online_setup_closed();  // (closed with the Online service page up: "Later")
+    }
 }
 
 static ImGuiKey key_from_scancode(SDL_Scancode sc) {
@@ -1426,6 +1444,12 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     uint64_t ov_seq = 0;
     const uint8_t *ov_img = game_overlay_image(&ov_w, &ov_h, &ov_full, &ov_seq);
     g_drew = false;
+    {   // the Online service page, once, about two seconds into the first start of the session: while the game says
+        // the choice is still to make (games/smm2/mods/online_setup.c - never in a scripted run)
+        static long frames;
+        extern bool game_online_setup_due(void);  // runtime/game_hooks.c (the game's own, or none)
+        if (++frames == 120 && game_online_setup_due()) menu_online_setup_open(true);
+    }
     if (!open && !kbd && !g_settings.show_fps && !g_settings.show_memory && !ov_img && !touchpad_visible() && !notice_active()) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
@@ -1553,7 +1577,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         // header as on the start screen's Settings: the title, and a close X in the corner (B / Esc too). ("Title
         // screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user 2026-10-11.)
         ImGui::PushFont(g_font_big);
-        ImGui::TextColored(accent_vec(), "Settings");
+        ImGui::TextColored(accent_vec(), g_setup ? "Online service" : "Settings");
         ImGui::PopFont();
         {
             float bx = (g_touch_ui ? 64 : 44) * scale;
@@ -1581,13 +1605,27 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         }
 
         bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before the
-        tabs_body(scale, true, NULL);                                                                          //  pages run)
+        bool setup_close = false;                                                                              //  pages run)
+        if (g_setup) {  // (the Online service page instead of the tabs; its first row takes the controller's cursor)
+            opt_focus_first(g_setup_frames++ < 3);
+            setup_close = online_setup_page(scale);
+            opt_focus_first(false);
+        } else {
+            tabs_body(scale, true, NULL);
+        }
         // B with nothing focused-deeper closes the menu (not the Esc / B that ends typing: typing is from the frame
-        // before, so it's still true the frame a field lets go)
-        if (!any_popup && !typing && !ui_text_busy() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-            (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) &&
-            !mods_page_used_back())
+        // before, so it's still true the frame a field lets go). The Online service page opened from the Online tab
+        // goes back to the tabs instead.
+        bool back = !any_popup && !typing && !ui_text_busy() &&
+                    ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+                    (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) &&
+                    !mods_page_used_back();
+        if ((setup_close || back) && g_setup && !g_setup_at_start) {
+            online_setup_closed();
+            g_setup = false;
+        } else if (setup_close || back) {
             set_open(false);
+        }
         (void)mods_page_used_back();  // (a B the Mods tab used, and the menu didn't look at: not kept for later)
         ImGui::PopFont();
         g_font_big = keep_big;

@@ -5,9 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__APPLE__)
-#include <TargetConditionals.h>
-#endif
 
 #include "../rt.h"
 
@@ -55,10 +52,10 @@ static bool ini_names_server(void) {
 
 void embed_server_boot(void) {
 #ifdef RECOMP_EMBED_SERVER
+    // (off unless asked for, iOS included: until 2026-12-08 iOS started it with TGRCode's feed here by default; the
+    // SMM2 mod starts it itself now, with the course source the player chose - games/smm2/mods/settings.c - and a
+    // TGRCode server started here first would have been the one every later start returned)
     const char *mode = getenv("RECOMP_EMBED_SERVER");
-#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
-    if (!mode || !*mode) mode = "tgrcode";
-#endif
     if (!mode || !*mode || !strcmp(mode, "off") || !strcmp(mode, "0")) return;
     if (getenv("RECOMP_MOD_SERVER") || ini_names_server()) {
         LOG("[embed-server] not started: the mods have a server of their own\n");

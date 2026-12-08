@@ -67,6 +67,7 @@ extern "C" void online_sign_in_at_start(void) {
     if (e && *e == '1' && !nextendo_signed_in()) sign_in();
 }
 
+extern "C" void online_account_rows(void);
 extern "C" void online_rows(void) {
     opt_section("Online");
 
@@ -98,6 +99,12 @@ extern "C" void online_rows(void) {
             rt_request_reboot(1 /* RT_REBOOT_GAME */), menu_toggle();
     }
 
+    online_account_rows();
+}
+
+// The Nextendo Network account: sign in / its name, and sign out (here, and on the first-start Online service page:
+// runtime/ui/online_setup.mm)
+extern "C" void online_account_rows(void) {
     NxStatus st;
     nextendo_status(&st);
     const char *val = "Sign in";

@@ -418,8 +418,20 @@ static void config_save(void) {
 // net_backend_options), not a switch of ours - two ways to choose a backend could disagree.
 static bool rows_read;  // the config has been read into the buffers for the menu
 
+static int rows_from(GameModRow *out, int room, bool title);
 int ocw_rows(GameModRow *out, int room) {
     if (net_backend_setting() != NET_BACKEND_OCW) return 0;  // (only with OpenCourse World chosen: owner, 2026-10-30)
+    return rows_from(out, room, true);
+}
+// ... the same fields on the first-start Online service page (online_setup.c), whatever is chosen yet, under its
+// OpenCourse World choice (no section title)
+int ocw_setup_rows(GameModRow *out, int room) { return rows_from(out, room, false); }
+bool ocw_configured(void) {  // (the domain and the token are both set)
+    if (!rows_read) rows_read = true, config_load();
+    return g_ocw.domain[0] && g_ocw.token[0];
+}
+
+static int rows_from(GameModRow *out, int room, bool title) {
     if (!rows_read) rows_read = true, config_load();  // (ignores its own complaints: empty fields are fine here)
     // (named fields, not positions: the row struct is shared and has grown once already)
     static const GameModRow rows[] = {
@@ -440,9 +452,9 @@ int ocw_rows(GameModRow *out, int room) {
          .text = g_ocw.token, .cap = sizeof g_ocw.token, .hint = "not set", .secret = true,
          .max_len = OCW_TOKEN_LEN},
     };
-    int n = (int)(sizeof rows / sizeof *rows);
+    int first = title ? 0 : 1, n = (int)(sizeof rows / sizeof *rows) - first;
     if (room < n) return 0;
-    for (int i = 0; i < n; i++) out[i] = rows[i];
+    for (int i = 0; i < n; i++) out[i] = rows[first + i];
     return n;
 }
 

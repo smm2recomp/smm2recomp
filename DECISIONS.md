@@ -2332,3 +2332,36 @@ f_7000243530); with it the game starts. Setup only checked for the Standard font
 other fonts but not this one passed as set up.
 **Would change:** a firmware without title 0100000000000810 that players need to use (none known), or a way to draw
 the icon characters without the console's font.
+
+## 2026-12-08 — A new player picks the online service on a first-start page; TGRCode is no default any more (#131, #124)
+
+**Decision:** a first-start "Online service" page (overlay menu, `runtime/ui/online_setup.mm`,
+`games/smm2/mods/online_setup.c`, rules in `online_rules.c`) asks where Course World, the Endless Challenge and Network
+Play come from: Nextendo Network (recommended; `backend=nextendo`, `course_world=backend`, sign-in on the page),
+OpenCourse World (`backend=ocw`, domain and token), TGRCode's archive (`courses=tgrcode`, with a live "answering / not
+responding" check) or a course server of the player's own (`courses=server`, address and token). The answer is kept as
+`online_setup=` in `smm2mods.ini`; "Later" brings it back at the next start, "Don't ask again" never, and the Online
+tab opens it at any time. A player from before the page (an smm2mods.ini without `online_setup=`) also gets "Keep what
+I have", which writes down what their old defaults meant (`courses=tgrcode`; with Nextendo and no course setting,
+`course_world=mod`). Until a choice is made the mod stays on (no SMM2 sign-in or Mii prompt) with `courses=local`: the
+built-in server with only this device's courses, and a notice saying no service is chosen yet.
+- **Nothing defaults to TGRCode:** `courses=` unset is `local`, not `tgrcode`; Nextendo with neither `course_world=` nor
+  `courses=` set is Nextendo's own Course World (`course_world=backend`), not hybrid with TGRCode; iOS no longer starts
+  the built-in server with TGRCode's feed at boot (`embed_server_boot`: off everywhere unless `RECOMP_EMBED_SERVER`).
+  The TGRCode code (the upstream, the toggle, the built-in server's feed) is all kept: it is one choice of four.
+- **When the course source fails** the player is told: a notice at most once every 5 minutes (TGRCode down, your
+  server not answering or 5xx, no service chosen).
+- **Is `course_world=backend` safe as Nextendo's default?** For: #124's reporter, with exactly that setting, had
+  Search, Super Worlds and Challenge Modes working; the owner's first live Nextendo login reached Course World with the
+  mod off; the start's online-status check already runs a refused account as `ours`. Against: on 2026-10-23 a failed
+  Nextendo login left Course World down for the session, which is why hybrid was the default. So the fallback of that
+  day (an error before the backend's login has succeeded switches the session to `ours`) now covers Nextendo's own
+  Course World too, and the notice names the course source the session goes on with (until a choice: this device's
+  own courses). Not seen in game: it needs a Nextendo account whose login fails.
+**Why:** TGRCode, the default course source everywhere since 2026-10-22, answered HTTP 502 for days (#131): every new
+player's Course World, Endless Challenge and 100 Mario were empty, and Nextendo players' Course World with them (#124:
+hybrid took courses from TGRCode). A default that depends on one third-party service the project doesn't run can't be
+the only path; making the player choose, with the state of each option in view, can.
+**Would change:** TGRCode back and reliable for months (it could be the recommended choice again), Nextendo's Course
+World failing in ways the fallback doesn't catch (then hybrid with a working course source), or the owner wanting no
+page (then the default would be `local` and a notice alone).

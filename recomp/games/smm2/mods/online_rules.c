@@ -1,0 +1,84 @@
+// The first-start online service page's rules (online_rules.h).
+#include <string.h>
+
+#include "hybrid.h"
+#include "online_rules.h"
+
+const char *os_courses(const char *value, bool set) {
+    if (!set || !value || !*value) return "local";
+    if (!strcmp(value, "tgrcode")) return "tgrcode";
+    if (!strcmp(value, "local")) return "local";
+    return "server";
+}
+
+bool os_page_due(const char *setup, bool scripted, bool env_chose, const char *force) {
+    if (force && !strcmp(force, "1")) return true;
+    if (force && !strcmp(force, "0")) return false;
+    bool ask = force && !strcmp(force, "ask");
+    if (!ask && (scripted || env_chose)) return false;
+    return !setup || !*setup || !strcmp(setup, "later");
+}
+
+bool os_existing_player(bool ini_found, const char *setup) { return ini_found && (!setup || !*setup); }
+
+static int put(OsWrite *out, int n, const char *key, const char *val) {
+    if (n < OS_MAX_WRITES) out[n] = (OsWrite){key, val};
+    return n < OS_MAX_WRITES ? n + 1 : n;
+}
+
+int os_choice_writes(OsChoice c, OsWrite out[OS_MAX_WRITES]) {
+    int n = 0;
+    switch (c) {
+    case OS_NEXTENDO:  // (Course World from Nextendo: nothing of the mod's would feed it, hybrid.h)
+        n = put(out, n, "backend", "nextendo");
+        n = put(out, n, "course_world", "backend");
+        n = put(out, n, "online_setup", "nextendo");
+        break;
+    case OS_OCW:
+        n = put(out, n, "backend", "ocw");
+        n = put(out, n, "online_setup", "ocw");
+        break;
+    case OS_TGRCODE:  // (hundred=1: with our backend the mod must answer the login, or SMM2 asks for its own sign-in)
+        n = put(out, n, "backend", "ours");
+        n = put(out, n, "hundred", "1");
+        n = put(out, n, "courses", "tgrcode");
+        n = put(out, n, "online_setup", "tgrcode");
+        break;
+    case OS_SERVER:  // (server= and token= are its own rows')
+        n = put(out, n, "backend", "ours");
+        n = put(out, n, "hundred", "1");
+        n = put(out, n, "courses", "server");
+        n = put(out, n, "online_setup", "server");
+        break;
+    default: break;
+    }
+    return n;
+}
+
+int os_keep_writes(int backend_setting, bool courses_set, const char *course_world, OsWrite out[OS_MAX_WRITES]) {
+    const char *cw = course_world ? course_world : "";
+    int n = 0;
+    if (backend_setting == 2 && !courses_set && strcmp(cw, "mod") && strcmp(cw, "backend"))
+        n = put(out, n, "course_world", "mod");
+    if (!courses_set) n = put(out, n, "courses", "tgrcode");
+    return put(out, n, "online_setup", "kept");
+}
+
+int os_later_writes(const char *setup, bool ini_found, bool never, OsWrite out[OS_MAX_WRITES]) {
+    bool unanswered = !setup || !*setup || !strcmp(setup, "later");
+    if (!unanswered) return 0;
+    if (never) return put(out, 0, "online_setup", "never");
+    return os_existing_player(ini_found, setup) ? 0 : put(out, 0, "online_setup", "later");
+}
+
+int os_current(int backend_setting, const char *courses, bool courses_set, const char *course_world) {
+    switch (backend_setting) {
+    case 0: {
+        const char *c = os_courses(courses, courses_set);
+        return !strcmp(c, "tgrcode") ? OS_TGRCODE : !strcmp(c, "server") ? OS_SERVER : -1;
+    }
+    case 2: return hy_mode(2, false, course_world, courses_set).hybrid ? -1 : OS_NEXTENDO;
+    case 3: return OS_OCW;
+    default: return -1;
+    }
+}

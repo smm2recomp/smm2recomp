@@ -579,6 +579,22 @@ build/test_course_preload: tools/test_course_preload.c games/smm2/mods/course_pr
 test-course-preload: build/test_course_preload
 	./build/test_course_preload
 
+# Which parts of Course World the SMM2 mod answers per online backend (games/smm2/mods/hybrid.c), and the first-start
+# "Online service" page's rules (games/smm2/mods/online_rules.c): no game files
+build/test_hybrid: tools/test_hybrid.c games/smm2/mods/hybrid.c games/smm2/mods/hybrid.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -std=c11 -O1 -Wall -o $@ tools/test_hybrid.c games/smm2/mods/hybrid.c
+test-hybrid: build/test_hybrid
+	./build/test_hybrid
+build/test_online_setup: tools/test_online_setup.c games/smm2/mods/online_rules.c games/smm2/mods/online_rules.h \
+                         games/smm2/mods/hybrid.c games/smm2/mods/hybrid.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -std=c11 -O1 -Wall -o $@ tools/test_online_setup.c games/smm2/mods/online_rules.c \
+	    games/smm2/mods/hybrid.c
+test-online-setup: build/test_online_setup
+	./build/test_online_setup
+.PHONY: test-hybrid test-online-setup
+
 # Audio > Mute in background: the target gain and its fade (runtime/services/bg_mute.h), no game files
 build/test_bg_mute: tools/test_bg_mute.c runtime/services/bg_mute.h
 	@mkdir -p build
