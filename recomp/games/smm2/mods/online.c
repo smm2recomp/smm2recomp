@@ -14,9 +14,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include "mod.h"
 #include "ocw.h"
+#include "online_rules.h"
 #include "../../../runtime/net/netcfg.h"
 #include "../../../runtime/net/nextendo.h"
 #include "../../../runtime/net/json.h"
@@ -42,6 +46,12 @@ static void change_state(Cpu *c, uint64_t sm, uint32_t st) {
 // changes nothing. With Course World Nextendo's (course_world=backend, 2026-12-08) the same holds: before, a failed
 // login there left Course World down for the session.
 static volatile bool g_backend_logged_in;
+// (as online_setup.c says it: the iPhone / iPad open the menu with the on-screen button)
+#if defined(__APPLE__) && TARGET_OS_IOS
+#define MENU_HINT "open the menu (the button at the top right), Online"
+#else
+#define MENU_HINT "open the menu (F1), Online"
+#endif
 bool game_online_error(char *msg, size_t cap) {  // (runtime/game_hooks.c: the game shows an error)
     bool hybrid = mod_hybrid();
     if (!(hybrid || net_backend() == NET_BACKEND_NEXTENDO) || g_backend_logged_in) return false;
@@ -63,15 +73,17 @@ bool game_online_error(char *msg, size_t cap) {  // (runtime/game_hooks.c: the g
 static void enl_login_ready(Cpu *c) {
     if (!mod_answers_login()) { guest_call_orig(c, ENL_LOGIN_READY); return; }
     uint64_t self = c->x[0];
-    static bool told;  // (a backend set but not used this session: said once, as the game logs in)
-    const char *why = net_backend_fallback_why();
-    if (why[0] && !told) {
+    static bool told;  // (a backend set but not used this session: said once, as the game logs in - with what
+                       // Course World has then: with Nextendo chosen on the page that is this device's courses alone)
+    if (!told) {
         told = true;
-        extern void menu_notice(const char *text, double seconds);
-        char t[400];
-        snprintf(t, sizeof t, "%s, so Network Play is off until the next start. Course World, the Endless Challenge and "
-                 "100 Mario work as usual.", why);
-        menu_notice(t, 15);
+        char t[500];
+        bool unsigned_nx = net_backend_setting() == NET_BACKEND_NEXTENDO && !nextendo_signed_in();
+        if (os_fallback_notice(net_backend_fallback_why(), unsigned_nx, g_mod.courses, MENU_HINT, t, sizeof t)) {
+            extern void menu_notice(const char *text, double seconds);
+            LOG("[mod] notice: %s\n", t);
+            menu_notice(t, 15);
+        }
     }
     MLOG("enl session %llx: logged in (no NEX connection)\n", (unsigned long long)self);
     if (g_mod.log) {

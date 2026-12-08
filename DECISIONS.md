@@ -2359,7 +2359,9 @@ built-in server with only this device's courses, and a notice saying no service 
   Nextendo login left Course World down for the session, which is why hybrid was the default. So the fallback of that
   day (an error before the backend's login has succeeded switches the session to `ours`) now covers Nextendo's own
   Course World too, and the notice names the course source the session goes on with (until a choice: this device's
-  own courses). Not seen in game: it needs a Nextendo account whose login fails.
+  own courses). The notice as the game logs in without the backend (Nextendo refuses the account at the start, or no
+  Nextendo account is signed in) says what Course World has then: TGRCode's or your server's courses as usual, or -
+  with Nextendo chosen on the page, `courses=` unset - only this device's own courses, and where to sign in. Not seen in game: it needs a Nextendo account whose login fails.
 **Why:** TGRCode, the default course source everywhere since 2026-10-22, answered HTTP 502 for days (#131): every new
 player's Course World, Endless Challenge and 100 Mario were empty, and Nextendo players' Course World with them (#124:
 hybrid took courses from TGRCode). A default that depends on one third-party service the project doesn't run can't be

@@ -1,6 +1,7 @@
 // Tests for games/smm2/mods/online_rules.c (with hybrid.c): the first-start "Online service" page's rules - what
 // courses= resolves to, when the page shows, who is offered "Keep what I have", what each choice writes into
-// smm2mods.ini, and which choice the settings amount to. `make test-online-setup`.
+// smm2mods.ini, which choice the settings amount to, and the notice when the backend set isn't used this session.
+// `make test-online-setup`.
 // Usage: test_online_setup [case...]   (no case: all of them)
 #include <stdbool.h>
 #include <stdio.h>
@@ -213,10 +214,36 @@ static void current(void) {
     }
 }
 
+// The notice when the backend set isn't used this session: it says what Course World has then - never "as usual"
+// when that is this device's own courses (Nextendo chosen on the page leaves courses= unset)
+static void fallback_notice(void) {
+    char t[500];
+    strcpy(t, "untouched");
+    CHECK(!os_fallback_notice("", false, "local", "HINT", t, sizeof t) && !strcmp(t, "untouched"),
+          "nothing to say: no notice");
+    CHECK(!os_fallback_notice(NULL, false, "tgrcode", "HINT", t, sizeof t), "no reason: no notice");
+    static const struct { const char *why; bool unsigned_nx; const char *courses; const char *has, *hasnt; } rows[] = {
+        {"Nextendo Network refuses this account online (e-mail not verified)", false, "local",
+         "only this device's own courses", "as usual"},
+        {"", true, "local", "You aren't signed in to Nextendo Network", "as usual"},
+        {"", true, NULL, "only this device's own courses", "as usual"},
+        {"its login failed", false, "local", "HINT", "as usual"},
+        {"its login failed", false, "tgrcode", "TGRCode's courses as usual", "only this device"},
+        {"", true, "server", "your course server's courses as usual", "only this device"},
+        {"its login failed", true, "tgrcode", "its login failed", "signed in"},  // (a reason given wins)
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        bool got = os_fallback_notice(rows[i].why, rows[i].unsigned_nx, rows[i].courses, "HINT", t, sizeof t);
+        CHECK(got && strstr(t, rows[i].has) && !strstr(t, rows[i].hasnt), "notice(\"%s\", %d, %s) = \"%s\": want "
+              "\"%s\", not \"%s\"", rows[i].why, rows[i].unsigned_nx, rows[i].courses ? rows[i].courses : "(null)",
+              got ? t : "(none)", rows[i].has, rows[i].hasnt);
+    }
+}
+
 static const struct { const char *name; void (*fn)(void); } cases[] = {
     {"courses_default", courses_default}, {"page_due", page_due},         {"existing_player", existing_player},
     {"choice_writes", choice_writes},     {"keep_writes", keep_writes},   {"later_writes", later_writes},
-    {"current", current},
+    {"current", current},                 {"fallback_notice", fallback_notice},
 };
 
 int main(int argc, char **argv) {

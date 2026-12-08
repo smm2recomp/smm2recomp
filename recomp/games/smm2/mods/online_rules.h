@@ -10,6 +10,7 @@
 //   nextendo | ocw | tgrcode | server | kept   what was chosen: it never shows again
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef enum { OS_NEXTENDO, OS_OCW, OS_TGRCODE, OS_SERVER, OS_COUNT } OsChoice;
 
@@ -53,3 +54,12 @@ int os_later_writes(const char *setup, bool ini_found, bool never, int backend_s
 // Which of the choices the settings amount to now (-1: none of them - a player before any choice, with this device's
 // own courses; hybrid; local-nex). courses: as set (NULL / "" unset).
 int os_current(int backend_setting, const char *courses, bool courses_set, const char *course_world);
+
+// The notice as the game logs in to Course World while the backend set isn't used this session (games/smm2/mods/
+// online.c): why (net_backend_fallback_why(): Nextendo refuses the account, its login failed...) or, with none,
+// unsigned (backend=nextendo set but no Nextendo account signed in: netcfg.c runs the session as ours and says
+// nothing). What Course World has then is the mod's course source (courses: as resolved): TGRCode's or the player's
+// server's courses as usual, or with "local" - Nextendo chosen on the page, so courses= unset - only this device's
+// own courses, which it says, with where to sign in (before 2026-12-08 it said "work as usual" there too).
+// Returns false (out untouched) when there is nothing to say. hint: where the menu's Online tab is.
+bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, const char *hint, char *out, size_t cap);

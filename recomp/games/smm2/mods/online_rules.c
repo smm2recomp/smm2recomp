@@ -1,4 +1,5 @@
 // The first-start online service page's rules (online_rules.h).
+#include <stdio.h>
 #include <string.h>
 
 #include "hybrid.h"
@@ -88,4 +89,20 @@ int os_current(int backend_setting, const char *courses, bool courses_set, const
     case 3: return OS_OCW;
     default: return -1;
     }
+}
+
+bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, const char *hint, char *out, size_t cap) {
+    char who[200];
+    if (why && *why) snprintf(who, sizeof who, "%s", why);
+    else if (unsigned_nx) snprintf(who, sizeof who, "You aren't signed in to Nextendo Network");
+    else return false;
+    const char *c = courses ? courses : "local";
+    if (!strcmp(c, "tgrcode") || !strcmp(c, "server"))
+        snprintf(out, cap, "%s, so Network Play is off until the next start. Course World, the Endless Challenge and "
+                 "100 Mario play %s as usual.", who, !strcmp(c, "tgrcode") ? "TGRCode's courses" : "your course "
+                 "server's courses");
+    else
+        snprintf(out, cap, "%s, so Network Play is off and Course World and the Endless Challenge have only this "
+                 "device's own courses until the next start. To sign in or choose another service, %s.", who, hint);
+    return true;
 }
