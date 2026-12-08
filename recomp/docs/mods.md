@@ -76,6 +76,30 @@ the choices, the section OFFLINE COURSES (OPTIONAL): the course pack's size (bel
 `RECOMP_MOD_COURSES`). `RECOMP_ONLINE_SETUP=1` always opens it, `0` never, `ask` by the ini's answer alone (a test of
 the page itself with `LARECOMP_HOST_INPUT`).
 
+**The setup screen asks first** (owner, 2026-12-08; DECISIONS.md "the launcher's setup page asks the online service
+and the main settings"). The setup screen's card "4 Online and settings" (`runtime/ui/launcher.mm`, filled in and
+written by `games/smm2/mods/setup_card.c` through `runtime/game_rows.h` `GameSetupCard`) offers the same choices with
+the same names and sentences, plus "Decide when the game starts" (and "Keep what I have" for a player whose settings
+are none of them), next to 100 Mario Challenge (SMM1), All difficulties open, Mystery Mushroom costumes, the course
+pack's size, Full screen and (Windows, Linux) Frame pacing. It opens with what smm2mods.ini says (`os_card_pick`: a new
+player gets OpenCourse World) and writes only what was changed, when Set up and play / Play is pressed
+(`os_card_writes`):
+
+| On the card | Writes |
+|---|---|
+| OpenCourse World, domain and token filled in | `backend=ocw`, `online_setup=ocw`; the domain and token into `ocw-config.json` (as the Online tab's rows) |
+| OpenCourse World without both | as "Decide when the game starts" (the domain or token typed is still saved to `ocw-config.json`) |
+| Nextendo Network | `backend=nextendo`, `course_world=backend`, `online_setup=later` - the page shows at the start, Nextendo picked, for the sign-in (`online_setup=nextendo` if an account is signed in already) |
+| My own course server | `backend=ours`, `hundred=1`, `courses=server`, `server=` / `token=` (not empty), `online_setup=server` |
+| Decide when the game starts | a player who had answered: `online_setup=later`; a new player: `online_setup=later` only if other settings create smm2mods.ini; a player from before the page: nothing |
+| Keep what I have, or anything unchanged with smm2mods.ini there | nothing |
+| the switches, the pack | `ruleset=hundred\|smm2`, `unlock_all=0\|1`, `costumes=0\|1`, `course_pack=<size>` (after the free-space check) |
+
+Full screen and frame pacing go to `smm2.ini` as they change. The log says `[mod] setup screen: <choice>; saved
+<key=value ...>` (a token as `token=(set)`) or `; nothing to save`. Tests: `RECOMP_LAUNCHER_AUTO` takes `online=`,
+`row=<label>:<text>`, `switch=<label>:<0|1>`, `pack=<index>`; `RECOMP_LAUNCHER_SHOW=card` / `card_end` scrolls it into
+view for `RECOMP_LAUNCHER_SHOTS`.
+
 **TGRCode, hidden** (owner, 2026-12-08: its archive answered HTTP 502 for days). The page offered "TGRCode archive"
 for a few hours that day; it no longer does, and nothing asks tgrcode.com anything unless TGRCode is the course
 source in use (`courses=tgrcode` in the ini, or `RECOMP_MOD_COURSES=tgrcode`; `os_probe_tgrcode`). Then, while the

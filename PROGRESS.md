@@ -1,6 +1,15 @@
 # Progress
 
 ## PAUSED 2026-10-25 after v0.5.5 (owner's call); resume from here
+- **Setup screen: Online and settings (2026-12-08, branch feat/setup-card, owner's request):** the launcher's fourth
+  card asks the online service (the first-start page's choices; OpenCourse World's domain and token on the card) and
+  100 Mario, All difficulties open, the costumes, the course pack's size, full screen and (Windows / Linux) frame
+  pacing; written at Set up and play / Play, only what changed (`games/smm2/mods/setup_card.c`, rules in
+  `online_rules.c` `os_card_pick` / `os_card_writes`, `make test-online-setup`). Mac game runs from test data folders:
+  OCW filled in on the card wrote `backend=ocw`, `online_setup=ocw` and ocw-config.json, and the page was not shown
+  (`[mod] online setup: not shown`); Nextendo wrote `online_setup=later` and the page showed; a returning player's
+  Play left smm2mods.ini, ocw-config.json and smm2.ini byte for byte as they were. Windows and Linux: the touched files
+  cross-compile. DECISIONS.md 2026-12-08 "the launcher's setup page asks the online service and the main settings".
 - **Course supply for 0.7.20 (2026-12-08, branch feat/courses, WP0 only):** the contract is
   `recomp/docs/course-supply.md` (split routing, the hub's routes, the on-device course pack from Hugging Face, ids,
   states, the leak list, the work packages WP1-WP4, WP6a, WP7). Skeleton only: the new headers, modules and routes

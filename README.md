@@ -64,17 +64,22 @@ checks it, recompiles the game code on your computer, and then runs it.
      game's fonts come from there. If an emulator already has them, they're filled in. They're
      read where they are, never copied, and key values are never shown or logged.
    - Optionally **Super Mario Maker (Wii U)**, for the SMM1 mods.
+   - **Online and settings:** the online service (below) and the main settings - SMM1's 100 Mario Challenge, all its
+     difficulties open, Mystery Mushroom costumes, the optional course pack, full screen (and frame pacing on Windows
+     and Linux). They're saved when you press Set up and play / Play; the game's menu (F1) has them all later.
 4. **Set up and play.** The first time it extracts and lays out your files, copies the fonts and
    recompiles the game code with the bundled compiler: a few minutes to half an hour. Then the
    game starts, and later starts go straight to it.
-5. **Choose an online service.** At the first start a page asks where Course World, the Endless Challenge and Network
-   Play come from: OpenCourse World (recommended; its domain and your token), Nextendo Network (sign in on the page)
-   or your own course server. With OpenCourse World or Nextendo, Challenge Modes has both SMM2's Endless Challenge and
-   SMM1's 100 Mario Challenge; 100 Mario's runs stay on your device. Below the services you can pick an optional
-   **course pack** (None by default; 10,000 courses, about 51 MB, suggested): archived courses for 100 Mario when your
-   service isn't answering or has few hard ones. "Later" asks again at the next start; until you choose, Course World
-   has only the courses already on your device. You can change both any time in the menu: **Online** (**Choose a
-   service**, and **Offline courses** for the pack).
+5. **Choose an online service**, on the setup screen's Online and settings card or on a page at the first start:
+   where Course World, the Endless Challenge and Network Play come from - OpenCourse World (recommended; its domain
+   and your token from opencourse.world), Nextendo Network (you sign in on the page when the game starts) or your own
+   course server. Chosen on the card, the page doesn't come up (except for Nextendo's sign-in). With OpenCourse World
+   or Nextendo, Challenge Modes has both SMM2's Endless Challenge and SMM1's 100 Mario Challenge; 100 Mario's runs
+   stay on your device. Below the services you can pick an optional **course pack** (None by default; 10,000 courses,
+   about 51 MB, suggested): archived courses for 100 Mario when your service isn't answering or has few hard ones;
+   its download starts once the game runs. "Later" (on the card: "Decide when the game starts") asks again at the
+   next start; until you choose, Course World has only the courses already on your device. You can change both any
+   time in the menu: **Online** (**Choose a service**, and **Offline courses** for the pack).
 
 **If something goes wrong,** please open an [issue](https://github.com/smm2recomp/smm2recomp/issues)
 and attach the log files from the program's data folder: `smm2recomp.log` (the program) and

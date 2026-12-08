@@ -2613,3 +2613,34 @@ stayed "ready" at 313, its band pages marked done. The stand-in: real OCW is HTT
 local OCW needs a way in that real players can't reach by accident.
 **Would change:** a second hub per process (the pack is found by store), or OCW's public API on plain HTTP for
 self-hosted servers (then a setting instead of the test variable).
+
+## 2026-12-08 — the launcher's setup page asks the online service and the main settings (owner)
+
+**Decision:** the setup screen (runtime/ui/launcher.mm) has a fourth card, "Online and settings", before the iOS one.
+Left: the online service, with the first-start page's choices and their sentences (`os_page_label` / `os_page_line`,
+shared): OpenCourse World (recommended, picked for a new player) with its Domain and Token fields (the token masked,
+"Your domain and token come from opencourse.world." and an Open button), Nextendo Network ("You sign in with your free
+account on a page when the game starts."), My own course server (Address, Token) and "Decide when the game starts" -
+plus "Keep what I have" for a player whose settings are none of them. Right: 100 Mario Challenge (SMM1), All
+difficulties open, Mystery Mushroom costumes, the offline course pack's size (None by default, 10,000 suggested, with
+the MB; its download starts once the game runs) and, under Video, Full screen and on Windows / Linux Frame pacing. The
+game fills the card in and writes it (`runtime/game_rows.h` `GameSetupCard`, `games/smm2/mods/setup_card.c`); the rules
+are `online_rules.c`'s `os_card_pick` / `os_card_writes` (tests: `make test-online-setup`). What it writes, at Set up
+and play / Play and only what was changed: a choice writes what the page would (`os_choice_writes`; the server's
+`server=` / `token=` when not empty; OCW's domain and token into ocw-config.json), so the page doesn't show - except
+Nextendo before its account is signed in (`online_setup=later`: the page shows with Nextendo picked, for the sign-in)
+and OpenCourse World without both its domain and token (treated as "Decide when the game starts"). "Decide when the
+game starts" writes `online_setup=later` for a player who had answered, and for a new player only when other settings
+create smm2mods.ini (without `online_setup=` they would be taken for one from before the page); a player from before
+the page keeps "Keep what I have" on the page. Unchanged, a returning player's Play writes nothing. The settings write
+`ruleset=`, `unlock_all=`, `course_pack=` (after the pack's free-space check; refused, the card says why) and
+`costumes=`; full screen and frame pacing are saved to smm2.ini as they change (the menu's Video tab does the same). The
+card reads only the files, never the running game (it may not have started; reading its settings would fix them before
+the card's choice); once the game has run (Quit to Start Screen), what it writes also goes into the settings in memory
+(`mod_settings_note`).
+**Why:** the owner, 2026-12-08: "the initial setup screen when you first make/setup the game have the most useful
+settings show up so the user can choose including setting up OCW from the start". The token rule (later for OCW without
+it) keeps a new player from starting with an OCW backend that can't log in; Nextendo's sign-in needs the game's own
+page (the account store and the browser flow live there).
+**Would change:** Nextendo's sign-in moving onto the setup screen (then Nextendo writes `online_setup=nextendo` too), or
+more settings asked for on the card (the menu stays the place for the rest).
