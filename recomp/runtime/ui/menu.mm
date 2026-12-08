@@ -852,11 +852,11 @@ static void tab_display(void) {
                "nothing on a 60 Hz display.");
 #ifndef __APPLE__  // (Vulkan's present mode, runtime/nvn/vulkan/device.c: Metal has no such choice)
     static const char *pacing[] = {"Low latency", "V-Sync"};
-    opt_choice("Frame pacing", &g_settings.present, pacing, 2, PRESENT_LOW_LATENCY,
+    opt_choice("Frame pacing", &g_settings.present, pacing, 2, PRESENT_DEFAULT,
                "How finished frames reach the display. V-Sync: each frame waits for the display's next refresh, in "
-               "order - the smoothest motion; try it if scrolling stutters while the frame rate shows 60. Low latency: "
-               "the newest frame is shown at each refresh, also without tearing; on some systems V-Sync lets a busy "
-               "desktop slow the whole game down, so this is the default.");
+               "order - the smoothest motion, and the default on Windows, where scrolling stuttered without it. Low "
+               "latency: the newest frame is shown at each refresh, also without tearing, about a frame sooner; on "
+               "some systems V-Sync lets a busy desktop slow the whole game down, so try this if it does.");
 #endif
 
     opt_section("Game");

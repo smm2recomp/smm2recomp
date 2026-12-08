@@ -18,6 +18,7 @@ static const char *settings_file(void) {
 
 Settings g_settings = {
     .aspect = ASPECT_UNLOCKED,
+    .present = PRESENT_DEFAULT,
     .fullscreen = false,
     .volume = 1.0f,
     .reverb = true,

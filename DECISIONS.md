@@ -2315,6 +2315,9 @@ is no way for players to keep that. Mailbox stays the default because FIFO made 
 the whole game in the cases that chose mailbox (4-21 fps with the GPU idle).
 **Would change:** more Windows reports that FIFO fixes (and none that it slows): then V-Sync could be the Windows
 default.
+**Owner (same day):** V-Sync is the default on Windows (`PRESENT_DEFAULT`, settings.h); Low latency stays the default
+on Linux and Android. The slowdowns that chose mailbox were Linux / AMD; every Windows log shows the hitch. A Windows
+player who sees the game slowed can pick Low latency.
 
 ## 2026-12-08 — The button-glyph font is required: setup stops without it, the launcher sets the fonts up again (#130)
 
