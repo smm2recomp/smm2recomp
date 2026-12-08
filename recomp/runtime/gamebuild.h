@@ -9,10 +9,13 @@
 extern "C" {
 #endif
 
+// The progress text begins with this once fewer compilers run because one died for want of memory (#117).
+#define GAMEBUILD_FEWER "Memory ran low"
+
 typedef struct {
     // now and then, from the calling thread: how far the whole build is (0..1) and what it's doing
     void (*progress)(double fraction, const char *step);
-    int jobs;  // compiler processes at once (>= 1; gamebuild_default_jobs)
+    int jobs;  // compiler processes at once (>= 1; gamebuild_default_jobs). Halved when one dies for want of memory.
 } GameBuildOpts;
 
 // Compiler processes at once for this machine: one per core, as the memory free now allows; RECOMP_BUILD_JOBS=<n> sets
@@ -24,7 +27,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *opts, char *why, s
 // Its first half: generates the C from <game_dir>/exefs/{main,sdk} into work/ (an existing folder) and compiles each
 // file as it is written, plus gamelib_entry.c. cc / cflags (NULL-terminated argument lists): another compiler and all
 // its flags (-I and -DGAMELIB_ID included; the iPhone build, runtime/iosbuild.c), NULL: the game code library's. The C
-// is deleted as it compiles; the objects stay in work/, listed in *objs (gamebuild_free_objs).
+// is deleted as it compiles; the objects stay in work/, listed in *objs (gamebuild_free_objs). A compiler that dies
+// (most likely out of memory: build_jobs.h) has its file compiled again, with half as many compilers from then on,
+// down to one; what was compiled stays, and the progress text says so (#117).
 bool gamebuild_compile(const char *game_dir, const char *work, const char *const *cc, const char *const *cflags,
                        const GameBuildOpts *opts, char ***objs, char *why, size_t why_size);
 void gamebuild_free_objs(char **objs);

@@ -240,8 +240,9 @@ static void step(const char *s, float f) {
 }
 
 static void compile_progress(double frac, const char *what) {  // gamebuild's share: 5% to 80%
-    (void)what;
-    if (g_opts->progress) g_opts->progress("Building the game code", 0.05f + 0.75f * (float)frac);
+    // (its own words only once it runs fewer compilers for want of memory: #117)
+    bool fewer = what && !strncmp(what, GAMEBUILD_FEWER, strlen(GAMEBUILD_FEWER));
+    if (g_opts->progress) g_opts->progress(fewer ? what : "Building the game code", 0.05f + 0.75f * (float)frac);
 }
 
 static void at_quit(void) {  // (quitting mid-build: the compilers end through gamebuild's own atexit)

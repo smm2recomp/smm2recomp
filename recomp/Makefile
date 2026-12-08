@@ -626,13 +626,21 @@ test-hundred-unlocks: build/test_hundred_unlocks
 	./build/test_hundred_unlocks
 .PHONY: test-hundred-unlocks
 
-# The game code build's compiler count (runtime/build_jobs.h), no game files
+# The game code build's compiler count and its crash rule (runtime/build_jobs.h), no game files
 build/test_build_jobs: tools/test_build_jobs.c runtime/build_jobs.h
 	@mkdir -p build
 	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_build_jobs.c
 test-build-jobs: build/test_build_jobs
 	./build/test_build_jobs
 .PHONY: test-build-jobs
+# ... and gamebuild_compile going on with fewer compilers when one dies (stand-in generator and compiler, no game files)
+build/test_gamebuild_retry: tools/test_gamebuild_retry.c runtime/gamebuild.c runtime/gamebuild.h runtime/build_jobs.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -pthread -Iruntime $(DEPINC) -DGAMELIB_ID='"test"' -o $@ tools/test_gamebuild_retry.c \
+	    runtime/gamebuild.c
+test-gamebuild-retry: build/test_gamebuild_retry
+	./build/test_gamebuild_retry
+.PHONY: test-gamebuild-retry
 
 # Shader compile-ahead alone: scan a RomFS folder, translate, compile (tools/test_shader_ahead.m)
 build/test_shader_ahead: tools/test_shader_ahead.m runtime/nvn/shader_ahead.c runtime/nvn/shader_ahead.h runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/program.c runtime/nvn/maxwell/shader.h runtime/zstd_lib.c

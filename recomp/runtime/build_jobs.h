@@ -1,4 +1,4 @@
-// How many compilers the game code build (runtime/gamebuild.c) runs at once.
+// How many compilers the game code build (runtime/gamebuild.c) runs at once, and what it does when one of them dies.
 // Header-only and pure (no system calls): gamebuild.c asks the system and calls these; tools/test_build_jobs.c tests
 // them.
 //
@@ -13,7 +13,9 @@
 // the machine has: #117 ran 12 compilers on a machine with at least 18 GB and zig's clang died (exit code 0x20474343,
 // a C++ exception: std::bad_alloc) at 98 %, twice.
 #pragma once
+#include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define BUILD_JOB_MB 1024      // a compiler's share
 #define BUILD_RESERVE_MB 6144  // the generators, or the one big chunk past its share
@@ -32,4 +34,29 @@ static inline int build_jobs_for(int cores, long long total_mb, long long avail_
         if (avail_mb > 0 && by_avail < jobs) jobs = (int)(by_avail > 0 ? by_avail : 1);
     }
     return jobs < 1 ? 1 : jobs > BUILD_JOBS_MAX ? BUILD_JOBS_MAX : jobs;
+}
+
+// After a compiler died for want of memory: half as many (at least 1).
+static inline int build_jobs_fewer(int jobs) { return jobs > 1 ? jobs / 2 : 1; }
+
+// Did the compiler die (most likely out of memory) rather than find an error in the code? exit_code: as
+// plat_proc_wait gives it (255: killed by a signal, or a Windows exception code); log_tail: the end of its output.
+// zig's clang runs the compiler in-process and reports a crash itself, so zig exits 1 and only its output says so
+// ("clang frontend command failed with exit code 541541187" in #117: the driver says that only for codes other than
+// 1, the code for errors in the code; then "PLEASE submit a bug report", or the "PLEASE ATTACH THE FOLLOWING FILES"
+// block that ends in a row of *).
+static inline bool build_compile_crashed(int exit_code, const char *log_tail) {
+    if (exit_code == 255) return true;
+    static const char *const signs[] = {
+        "command failed with exit code", "command failed due to signal",           // clang's driver: cc1 crashed
+        "PLEASE submit a bug report", "PLEASE ATTACH THE FOLLOWING FILES", "Stack dump:", "********************",
+        "clang terminated unexpectedly", "clang terminated with signal", "clang stopped with signal",  // zig: its child
+        "out of memory", "Out of memory", "OutOfMemory", "bad_alloc", "Cannot allocate memory",
+        "Not enough memory", "not enough memory", "paging file is too small",  // (Windows: ERROR_COMMITMENT_LIMIT)
+        "Killed",                                                              // (a shell's word for SIGKILL: Linux OOM)
+    };
+    if (!log_tail) return false;
+    for (size_t i = 0; i < sizeof signs / sizeof *signs; i++)
+        if (strstr(log_tail, signs[i])) return true;
+    return false;
 }

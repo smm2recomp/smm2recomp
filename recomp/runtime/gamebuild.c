@@ -252,26 +252,35 @@ static void read_gen_log(Gen *g) {
     }
 }
 
-static void log_tail(const char *path, char *out, size_t n) {  // the last line of a log (an error message)
-    out[0] = 0;
+static void log_end(const char *path, char *buf, size_t n) {  // the last n - 1 bytes of a log, without its last newlines
+    buf[0] = 0;
     FILE *f = fopen(path, "rb");
     if (!f) return;
-    char buf[4096];
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
-    fseek(f, size > (long)sizeof buf - 1 ? size - (long)sizeof buf + 1 : 0, SEEK_SET);
-    size_t k = fread(buf, 1, sizeof buf - 1, f);
+    fseek(f, size > (long)n - 1 ? size - (long)n + 1 : 0, SEEK_SET);
+    size_t k = fread(buf, 1, n - 1, f);
     fclose(f);
     buf[k] = 0;
     while (k && (buf[k - 1] == '\n' || buf[k - 1] == '\r')) buf[--k] = 0;
-    char *nl = strrchr(buf, '\n');
-    snprintf(out, n, "%s", nl ? nl + 1 : buf);
+}
+
+static void last_line(const char *text, char *out, size_t n) {
+    const char *nl = strrchr(text, '\n');
+    snprintf(out, n, "%s", nl ? nl + 1 : text);
+}
+
+static void log_tail(const char *path, char *out, size_t n) {  // the last line of a log (an error message)
+    char buf[4096];
+    log_end(path, buf, sizeof buf);
+    last_line(buf, out, n);
 }
 
 // ------------------------------------------------------------------ compiling
 typedef struct {
     char src[1100], obj[1100], log[1100];
     unsigned long long bytes;
+    int crashes;  // its compiler died this often (each time it is compiled again)
 } Unit;
 
 typedef struct {
@@ -288,6 +297,7 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
     snprintf(u->src, sizeof u->src, "%s", src);
     snprintf(u->obj, sizeof u->obj, "%s" SEP "%s.o", work, stem);
     snprintf(u->log, sizeof u->log, "%s" SEP "%s.log", work, stem);
+    u->crashes = 0;
     struct stat st;
     u->bytes = stat(src, &st) == 0 ? (unsigned long long)st.st_size : 0;
 }
@@ -420,9 +430,13 @@ bool gamebuild_compile(const char *game_dir, const char *work, const char *const
     Units units = {0};
     int queued[2] = {0, 0};  // chunk files of each module put in units so far
     bool tables[2] = {false, false};
-    int next = 0, jobs = o->jobs < 1 ? 1 : o->jobs > 64 ? 64 : o->jobs;
-    struct { PlatProc p; int unit; } run[64];
+    int next = 0, jobs = o->jobs < 1 ? 1 : o->jobs > BUILD_JOBS_MAX ? BUILD_JOBS_MAX : o->jobs;
+    struct { PlatProc p; int unit, jobs; } run[BUILD_JOBS_MAX];  // (jobs: how many were allowed when it started)
     int nrun = 0;
+    // files whose compiler died, to compile again before new ones (#117). At most as many as ran at once: they come
+    // out of run[], and new files start only once this is empty.
+    int again[BUILD_JOBS_MAX], nagain = 0;
+    char fewer[160] = "";  // the progress text once fewer compilers run
     unsigned long long done_bytes = 0;
     double shown = 0;
     {
@@ -476,10 +490,11 @@ bool gamebuild_compile(const char *game_dir, const char *work, const char *const
         for (int k = 0; k < units.n; k++) written += units.u[k].bytes;
 
         // compiles
-        while (nrun < jobs && next < units.n) {
-            PlatProc p = start_compile(&t, &units.u[next], cc, cflags);
+        while (nrun < jobs && (nagain > 0 || next < units.n)) {
+            int unit = nagain > 0 ? again[--nagain] : next++;
+            PlatProc p = start_compile(&t, &units.u[unit], cc, cflags);
             if (!p) { snprintf(why, why_size, "the compiler didn't start"); ok = false; break; }
-            run[nrun].p = p, run[nrun].unit = next++;
+            run[nrun].p = p, run[nrun].unit = unit, run[nrun].jobs = jobs;
             nrun++;
         }
         for (int k = 0; k < nrun; k++) {
@@ -487,18 +502,42 @@ bool gamebuild_compile(const char *game_dir, const char *work, const char *const
             if (r < 0) continue;
             Unit *u = &units.u[run[k].unit];
             if (r != 0) {
-                char last[300];
-                log_tail(u->log, last, sizeof last);
+                char end[4096], last[300];
+                log_end(u->log, end, sizeof end);
+                last_line(end, last, sizeof last);
+                bool crashed = build_compile_crashed(r, end);
+                // A compiler that died (most likely out of memory: #117, zig's clang at 12 jobs) is not the code's
+                // fault: its file again, with half as many compilers from now on, down to one. One that died while
+                // more ran than now already led to fewer: its file again, the count as it is. Dying at one: an error.
+                if (crashed && !g_cancel && (run[k].jobs > jobs || jobs > 1) && u->crashes < 8 &&
+                    nagain < BUILD_JOBS_MAX) {
+                    if (run[k].jobs <= jobs) {
+                        jobs = build_jobs_fewer(jobs);
+                        snprintf(fewer, sizeof fewer, GAMEBUILD_FEWER ": recompiling %d file%s at a time...", jobs,
+                                 jobs == 1 ? "" : "s");
+                    }
+                    LOG("[gamebuild] compiling %s crashed (exit %d: %s), most likely out of memory: again, with %d "
+                        "job%s from now on\n", u->src, r, last, jobs, jobs == 1 ? "" : "s");
+                    u->crashes++;
+                    remove(u->obj);  // (whatever it left; its C is still there)
+                    again[nagain++] = run[k].unit;
+                    run[k--] = run[--nrun];
+                    continue;
+                }
                 LOG("[gamebuild] compiling %s failed: %s\n", u->src, last);
-                snprintf(why, why_size, "the game code didn't compile");
+                if (crashed)
+                    snprintf(why, why_size, "the compiler crashed, even with one file at a time (most likely the "
+                                            "computer ran out of memory: close other programs and try again)");
+                else snprintf(why, why_size, "the game code didn't compile");
                 ok = false;
+            } else {
+                done_bytes += u->bytes;
+                if (run[k].unit > 0) remove(u->src);  // (generated C, done with: not kept. Unit 0 is the shipped entry file)
             }
-            done_bytes += u->bytes;
-            if (run[k].unit > 0) remove(u->src);  // (generated C, done with: not kept. Unit 0 is the shipped entry file)
             run[k--] = run[--nrun];
         }
         if (!ok) break;
-        if (gens_done && next == units.n && nrun == 0) break;
+        if (gens_done && next == units.n && nagain == 0 && nrun == 0) break;
 
         // progress: the generator's share (its functions written), the compiler's (bytes of C compiled, of an
         // estimate of all of it while the generator still writes)
@@ -509,7 +548,8 @@ bool gamebuild_compile(const char *game_dir, const char *work, const char *const
         double secs = (double)(plat_now_ns() - t0) / 1e9;
         if (gen_frac == 0) f = 0.05 * (secs / (secs + 20));  // (the generator's first pass: no count yet)
         if (f > shown) shown = f;
-        if (o->progress) o->progress(shown, gen_frac < 1 && !gens_done ? "Reading the game code..." : "Recompiling...");
+        if (o->progress)
+            o->progress(shown, fewer[0] ? fewer : gen_frac < 1 && !gens_done ? "Reading the game code..." : "Recompiling...");
         sleep_ms(50);
     }
     for (int k = 0; k < nrun; k++) stop(run[k].p);  // (a failure: the rest is of no use - the failure shows at once)

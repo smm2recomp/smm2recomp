@@ -532,8 +532,8 @@ static bool run_script(int step, const std::vector<std::string> &args, const std
 
 static void build_progress(double f, const char *what) {
     g_progress = 0.25f + 0.75f * (float)f;
-    static const char *last;
-    if (what != last) last = what, set_step(2, RUNNING, what);
+    static std::string last;  // (by its text: "Memory ran low: ... N files at a time" changes in one buffer, #117)
+    if (what && last != what) last = what, set_step(2, RUNNING, what);
 }
 
 static std::string setup_stamp(void) {  // what the game files were set up from (setup.json's sources)
@@ -613,7 +613,7 @@ static void *job_thread(void *) {
             fail(2, "The recompiler isn't there", "Download " GAME_TITLE " again and unpack all of it (zig, tools, python).");
             return NULL;
         }
-        // (one per core as the memory free now allows, RECOMP_BUILD_JOBS=<n> wins: #117)
+        // (one per core as the memory free now allows, RECOMP_BUILD_JOBS=<n> wins; fewer if a compiler dies: #117)
         GameBuildOpts o = {build_progress, gamebuild_default_jobs()};
         char w[512] = "";
         LOG("[launcher] recompiling the game code (%d jobs)\n", o.jobs);

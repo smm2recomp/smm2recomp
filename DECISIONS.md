@@ -2258,3 +2258,29 @@ to show a lock with (no greyed state, no message on screen), so a tab that does 
 own select never showed a locked tier. Both reporters ran without the SMM1 screens.
 **Would change:** the owner wanting SMM1's unlock game on SMM2's menu too (then: a greyed or "Invalid" look for the
 locked tabs and an on-screen message), or SMM2's menu getting a way to show a lock.
+
+## 2026-12-08 — The game code build counts the memory free now, and goes on with fewer compilers when one dies (#117)
+
+**Decision:** the number of compilers the game code build runs at once (setup screen, first-launch build, iPhone
+build: `gamebuild_default_jobs`, rule in `runtime/build_jobs.h`) is one per core, at most (memory - 6 GB) / 1 GB for
+both the machine's total and the memory free when the build starts (`plat_memory_available`: macOS the kernel's
+memory level, Linux MemAvailable, Windows the smaller of the available physical memory and the commit left), at least
+one; `RECOMP_BUILD_JOBS=<n>` still sets it. When a compiler fails with the signs of dying rather than of an error in
+the code (killed / an exception code, or its output says "clang frontend command failed with exit code", "due to
+signal", "PLEASE submit a bug report", "out of memory", ...), `gamebuild_compile` compiles that file again and runs
+half as many compilers from then on (12, 6, 3, 1); a compiler that started while more were allowed only has its file
+queued again. The C of a failed file is kept for that, the objects already made stay, and the generator goes on.
+Dying with one compiler is an error that says memory. The progress text then reads "Memory ran low: recompiling N
+files at a time...".
+**Why:** #117: 12 compilers on a machine with at least 18 GB (the old rule, min(cores, total - 6 GB), from the total)
+and zig's clang died with exit code 0x20474343 (a C++ exception: std::bad_alloc) at 98 %, twice; the player's other
+programs had the memory the rule counted on. Measured on an M4 Pro with the bundled zig 0.17 at `-O1`: an ordinary
+chunk takes 30-310 MB, the biggest 1.5-2.7 MB chunks up to ~630 MB, and one chunk, a single ~47,000-line function
+already marked optnone (main_573 / main_583 depending on the generation), ~6 GB for about a minute. The generators
+(~4 GB together) write all their chunk files in their last ~15 s (file times of a generation), so they peak before
+the compiles and not with that chunk. 1 GB per compiler leaves room for the x86-64 backend (not measured: the
+generated C here is arm64's); 6 GB aside covers the generators, or that one chunk past its share. A retry costs one
+file's compile, where a failure cost the whole half-hour build.
+**Would change:** the generator splitting that function (then the reserve can shrink), measurements on Windows /
+x86-64 showing a different per-compiler size, or retries showing up in logs for crashes that aren't memory (a clang
+bug on one file would cost log2(jobs) retries before the error).

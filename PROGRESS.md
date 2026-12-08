@@ -788,6 +788,16 @@ framework ideas; Ryujinx as the reference). Nothing counts as done without the e
     went). Cross-compiled for Windows and Linux; not run on a Vulkan machine.
 
 ### GitHub issues (triaged 2026-10-22; owner: no replies needed, fix what they reveal)
+- ✅ (on main, not released) **Recompiling stopped at 98 %: "clang frontend command failed with exit code 541541187"**
+  (#117, Windows, 12 jobs, twice): exit code 0x20474343 is a C++ exception inside zig's clang (std::bad_alloc: out of
+  memory). The build ran min(cores, RAM - 6 GB) compilers from the machine's total memory. Now: 1 GB per compiler and
+  6 GB aside, counted against the memory free at the start too (`runtime/build_jobs.h`, `plat_memory_available`); a
+  compiler that dies (a crash or out-of-memory sign in its output, or killed) has its file compiled again with half as
+  many compilers from then on, down to one, keeping what was compiled, and the setup screen says "Memory ran low:
+  recompiling N files at a time...". Measured (M4 Pro, bundled zig, `-O1`): ordinary chunks 30-630 MB, one chunk (a
+  single ~47,000-line function, main_573 / main_583) ~6 GB for a minute. Tests: `make test-build-jobs`,
+  `make test-gamebuild-retry` (stand-in generator and compiler that "run out of memory" past 3 at once). Not run on
+  Windows itself; the reporter's build needs a release with it.
 - 🔄 **Windows: Vulkan "device lost" at the same moment in story mode's level 87** (#30, 2026-10-23; a screenshot:
   `vkWaitSemaphores: -4 (device lost)`, guest frames 70002abc00 / 700061f700 ...): a GPU fault on the player's GPU, at a
   fixed point. Version unknown (v0.4.7 and earlier had the 128 MB storage-buffer range on some GPUs: the SM35 memory
