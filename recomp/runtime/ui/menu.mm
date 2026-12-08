@@ -758,10 +758,12 @@ static void tab_display(void) {
     opt_choice("Theme", &g_settings.theme, g_theme_names, N_THEMES, THEME_DEFAULT,
                "The colours of this menu. Default: forest green and gold. NES: the 8-bit look of NES.css - dark panels, thick white borders, square edges and stepped corners.\n\n"
                "Styled after https://nostalgic-css.github.io/NES.css/");
+#ifdef GAME_LA_SETTINGS  // (Link's Awakening's widened camera; nothing reads it in SMM2, which stays 16:9 with bars: #123)
     const char *aspects[] = {"Unlocked", "Original 16:9"};
     opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
                "Unlocked: the view fills the window, so wider (or taller) windows show more of the island - up to "
                "ultrawide; houses and dungeons keep their framing. Original 16:9: the game's own framing, with bars.");
+#endif
     bool fs = g_settings.fullscreen;
     if (opt_toggle("Fullscreen", &fs, false, "Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.")) {
         g_settings.fullscreen = fs;
