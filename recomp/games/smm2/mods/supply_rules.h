@@ -59,6 +59,9 @@ bool sr_pack_space_ok(unsigned want, unsigned have, unsigned bytes_per_course, u
                       uint64_t *need_out);
 // ... and the sentence when it isn't: "Not enough free space (needs 79 MB, 50 MB free)."
 void sr_space_text(uint64_t need, uint64_t free_bytes, char *out, size_t cap);
+// The pack's status with a bigger size refused for space while a pack is there (downloading, paused, ready: the row
+// keeps saying what it does, and that the size didn't change): "Ready, 10,000 courses, 29 MB. No room for 25,000".
+void sr_refused_status(const char *status, unsigned refused, char *out, size_t cap);
 
 // A feed's name as the player knows it (hy_feed's answer): "OpenCourse World", "Nextendo", "TGRCode", "This device"
 // (no feed)

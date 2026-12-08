@@ -37,6 +37,7 @@ static bool hub_startable = true;                // ... these settings have one
 static EmbedPackStatus pack;
 static EmbedHubStatus hubst;
 static int n_configure, n_delete, n_dl_on, n_dl_off, n_ready_calls, challenge = 1;
+static bool menu_up, restart_wait;               // the menu is up; a chosen service waits for a restart
 static unsigned last_want;
 static char last_use[16], ini[16][2][32], notices[8][300], excluded[8][64], removed[64];
 static int n_ini, n_notices, n_excluded;
@@ -73,6 +74,8 @@ bool course_notice(const char *text) {
     if (n_notices < 8) snprintf(notices[n_notices++], sizeof notices[0], "%s", text);
     return true;
 }
+bool menu_input_captured(void) { return menu_up; }
+bool net_backend_restart_needed(void) { return restart_wait; }
 NetBackend net_backend(void) { return NET_BACKEND_OURS; }
 NetBackend net_backend_setting(void) { return NET_BACKEND_OURS; }
 bool embed_pack_status(EmbedPackStatus *out) { if (hub_up) *out = pack; return hub_up; }
@@ -104,7 +107,7 @@ static void fresh(void) {
     snprintf(g_mod.courses, sizeof g_mod.courses, "local");
     g_mod.hundred = true;
     memset(&pack, 0, sizeof pack), memset(&hubst, 0, sizeof hubst);
-    hub_up = false, hub_startable = true, challenge = 1;
+    hub_up = false, hub_startable = true, challenge = 1, menu_up = restart_wait = false;
     n_configure = n_delete = n_dl_on = n_dl_off = n_ready_calls = n_ini = n_notices = n_excluded = 0;
     last_want = 0, removed[0] = 0, t_free = 10000000000ull;
     t_ms += 3600000;
@@ -146,11 +149,15 @@ static void debounce(void) {
     t_ms += 500, rows();
     CHECK(n_configure == 0, "still stepping: nothing applied (%d)", n_configure);
     t_ms += 1000, p = rows();
-    CHECK(n_configure == 1 && last_want == 10000 && !strcmp(last_use, "fallback"), "one configure of 10,000 (%d, %u, "
-          "%s)", n_configure, last_want, last_use);
     CHECK(ini_get("course_pack") && !strcmp(ini_get("course_pack"), "10000"), "course_pack=%s",
           ini_get("course_pack") ? ini_get("course_pack") : "(unset)");
-    CHECK(n_ready_calls >= 1 && hub_up, "the hub started for it");
+    CHECK(n_ready_calls == 0 && !hub_up, "the hub not started from the rows (UI thread) (%d)", n_ready_calls);
+    CHECK(p.state == GCP_PLANNED && p.size == 3, "planned (state %d size %d)", p.state, p.size);
+    course_pack_tick(t_ms);  // (the watch starts it and tells it the size)
+    p = rows();
+    CHECK(n_ready_calls == 1 && hub_up, "the watch started the hub (%d)", n_ready_calls);
+    CHECK(n_configure == 1 && last_want == 10000 && !strcmp(last_use, "fallback"), "one configure of 10,000 (%d, %u, "
+          "%s)", n_configure, last_want, last_use);
     CHECK(p.state == GCP_DOWNLOADING, "downloading (state %d)", p.state);
     // (the watch applies one too, without the rows drawn)
     game_course_pack_set(4, -1);
@@ -158,23 +165,87 @@ static void debounce(void) {
     CHECK(n_configure == 2 && last_want == 25000, "the watch applied 25,000 (%d, %u)", n_configure, last_want);
 }
 
-// not enough room: nothing started, the row and a notice say why; DOWNLOAD checks again
+// not enough room: nothing started or saved (the ring back to the size there is), the row and a notice say why;
+// after room is made the same size is chosen again
 static void no_space(void) {
     fresh();
     t_free = 50000000;  // (50 MB: 10,000 courses need 29 MB + 50 MB)
     game_course_pack_set(3, -1);
     t_ms += 1300;
     GameCoursePack p = rows();
-    CHECK(n_configure == 0, "not started (%d)", n_configure);
+    course_pack_tick(t_ms);
+    CHECK(n_configure == 0 && n_ready_calls == 0, "not started (%d, %d)", n_configure, n_ready_calls);
     CHECK(p.state == GCP_ERROR && !strcmp(p.status, "Stopped: Not enough free space (needs 79 MB, 50 MB free)."),
           "state %d \"%s\"", p.state, p.status);
+    CHECK(p.size == 0 && !ini_get("course_pack") && g_mod.course_pack == 0, "not saved: the ring back to None (%d)",
+          p.size);
+    CHECK(p.note && strstr(p.note, "10,000 courses (about 29 MB): Not enough free space"), "note \"%s\"",
+          p.note ? p.note : "");
     CHECK(n_notices == 1 && strstr(notices[0], "Not enough free space"), "a notice (%d)", n_notices);
-    CHECK(ini_get("course_pack") && !strcmp(ini_get("course_pack"), "10000"), "the choice is kept");
     t_free = 10000000000ull;
-    game_course_pack_download(true);
+    game_course_pack_set(3, -1);
+    t_ms += 1300, rows(), course_pack_tick(t_ms);
     p = rows();
     CHECK(n_configure == 1 && last_want == 10000 && p.state == GCP_DOWNLOADING, "after room was made: started (%d, %d)",
           n_configure, p.state);
+    CHECK(ini_get("course_pack") && !strcmp(ini_get("course_pack"), "10000"), "saved once it fits");
+}
+
+// a bigger size refused while a pack is there: the row keeps its state and says the size didn't fit; the ring stays
+// at the size there is; USE IT then tells the hub the size it has, never the refused one
+static void refused_bigger(void) {
+    fresh();
+    hub_up = true, g_mod.course_pack = 3;
+    pack = (EmbedPackStatus){EMBED_PACK_READY, 10000, 10000, 40, 29000000, 29000000, 0, ""};
+    t_free = 40000000;  // (40 MB: 15,000 more need 44 MB + 50 MB)
+    game_course_pack_set(4, -1);
+    t_ms += 1300;
+    GameCoursePack p = rows();
+    CHECK(n_configure == 0, "not told (%d)", n_configure);
+    CHECK(!strcmp(p.status, "Ready, 10,000 courses, 29 MB. No room for 25,000"), "status \"%s\"", p.status);
+    CHECK(p.state == GCP_READY && p.size == 3, "still ready, ring at 10,000 (%d, %d)", p.state, p.size);
+    CHECK(!ini_get("course_pack") && g_mod.course_pack == 3, "course_pack not changed (%s)",
+          ini_get("course_pack") ? ini_get("course_pack") : "unset");
+    CHECK(p.desc && strstr(p.desc, "25,000 courses") && strstr(p.desc, "Not enough free space"), "desc says why");
+    game_course_pack_set(-1, 1);
+    CHECK(n_configure == 1 && last_want == 10000 && !strcmp(last_use, "never"), "USE IT: told 10,000 never (%d, %u, "
+          "%s)", n_configure, last_want, last_use);
+}
+
+// the first-start page: a size chosen there doesn't start the hub while the menu is up or a chosen service waits for a
+// restart (its feed would be fixed to the settings before "Use ..."); it starts once both are over
+static void first_start(void) {
+    fresh();
+    menu_up = true;
+    game_course_pack_set(3, -1);
+    t_ms += 1300, rows();
+    course_pack_tick(t_ms);
+    CHECK(n_ready_calls == 0 && !hub_up, "menu up: not started (%d)", n_ready_calls);
+    CHECK(ini_get("course_pack") && !strcmp(ini_get("course_pack"), "10000"), "the size saved");
+    GameCoursePack p = rows();
+    CHECK(p.desc && strstr(p.desc, "when the menu is closed"), "desc says when");
+    restart_wait = true;  // ("Use OpenCourse World": the backend waits for a restart)
+    menu_up = false;
+    course_pack_tick(t_ms += 2000);
+    CHECK(n_ready_calls == 0 && !hub_up, "restart waiting: not started (%d)", n_ready_calls);
+    p = rows();
+    CHECK(p.desc && strstr(p.desc, "when the game starts again"), "desc says when");
+    restart_wait = false;  // (restarted: the new service in effect)
+    course_pack_tick(t_ms += 2000);
+    CHECK(n_ready_calls == 1 && hub_up && n_configure == 1 && last_want == 10000, "then started and told (%d, %d, %u)",
+          n_ready_calls, n_configure, last_want);
+}
+
+// DOWNLOAD with no hub running and a pack paused in an earlier session: the watch starts the hub, then it goes on
+static void download_before_hub(void) {
+    fresh();
+    g_mod.course_pack = 3;
+    pack = (EmbedPackStatus){EMBED_PACK_PAUSED, 4200, 10000, 0, 12000000, 29000000, 0, ""};
+    game_course_pack_download(true);
+    CHECK(n_ready_calls == 0, "not started from the rows (%d)", n_ready_calls);
+    course_pack_tick(t_ms);
+    CHECK(hub_up && n_dl_on == 1 && pack.state == EMBED_PACK_DOWNLOADING, "started and going on (%d, %d)", n_dl_on,
+          pack.state);
 }
 
 // DELETE: the first press arms, the second deletes; an armed press runs out
@@ -284,6 +355,7 @@ static void notices_case(void) {
 static void use_it(void) {
     fresh();
     hub_up = true, g_mod.course_pack = 3;
+    pack = (EmbedPackStatus){EMBED_PACK_READY, 10000, 10000, 40, 29000000, 29000000, 0, ""};
     game_course_pack_set(-1, 1);
     CHECK(ini_get("course_pack_use") && !strcmp(ini_get("course_pack_use"), "never"), "course_pack_use=never");
     CHECK(n_configure == 1 && !strcmp(last_use, "never") && last_want == 10000, "told (%d, %s, %u)", n_configure,
@@ -313,7 +385,8 @@ static void supply_row(void) {
 static const struct { const char *name; void (*fn)(void); } cases[] = {
     {"none_yet", none_yet},   {"debounce", debounce},         {"no_space", no_space},   {"delete", delete_confirm},
     {"background", background}, {"reconcile", reconcile},     {"notices", notices_case}, {"use_it", use_it},
-    {"supply_row", supply_row},
+    {"supply_row", supply_row}, {"refused_bigger", refused_bigger}, {"first_start", first_start},
+    {"download_before_hub", download_before_hub},
 };
 
 int main(int argc, char **argv) {

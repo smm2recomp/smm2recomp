@@ -89,6 +89,12 @@ void sr_space_text(uint64_t need, uint64_t free_bytes, char *out, size_t cap) {
              (unsigned long long)(free_bytes / 1000000));
 }
 
+void sr_refused_status(const char *status, unsigned refused, char *out, size_t cap) {
+    char n[24];
+    commas(refused, n, sizeof n);
+    snprintf(out, cap, "%s. No room for %s", status ? status : "", n);
+}
+
 const char *sr_feed_name(const char *feed) {
     if (!feed || !*feed) return "This device";
     if (!strncmp(feed, "ocw:", 4) || !strcmp(feed, "ocw")) return "OpenCourse World";

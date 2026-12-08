@@ -119,8 +119,17 @@ and, once a pack is chosen, its state.
 
 **Free space.** Before a download starts or grows: the rest of the pack plus 50 MB must be free where `coursepack/`
 is (`plat_free_bytes`: statvfs; Windows `GetDiskFreeSpaceExA`; iOS / iPadOS the volume's capacity for important
-usage, what iOS would free for the app - statvfs reads far too low there). Not enough: nothing starts, the row says
-"Stopped: Not enough free space (needs 79 MB, 50 MB free)." with a notice; the choice is kept, DOWNLOAD checks again.
+usage, what iOS would free for the app - statvfs reads far too low there). Not enough: nothing starts and the size
+is not saved (the ring goes back to the size there is; after making room, step to it again). With no pack yet the row
+says "Stopped: Not enough free space (needs 79 MB, 50 MB free)."; with a pack downloading, paused or ready it keeps its
+state and adds "No room for 25,000"; its description has the sentence; a notice too, once the menu is closed. USE IT
+tells the built-in server the size it has, never one refused.
+
+**When the download starts.** The built-in server is started for the pack by the watch (every 2 s), never from the
+rows: not while the menu is up (the first-start page, where the service may still change) and not while a chosen
+service waits for the game to restart (the server keeps one feed per process). A size chosen on the first-start page
+is saved at once and starts downloading when the menu is closed, or after "Restart the game now" when the service
+changed; the row's description says which.
 
 **Backups (iOS / iPadOS).** `coursepack/` and `server/cache/` (other services' and the pack's courses, which can be
 fetched again) are excluded from iCloud and computer backups (`plat_exclude_from_backup`: `NSURLIsExcludedFromBackupKey`)

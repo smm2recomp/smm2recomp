@@ -101,6 +101,9 @@ static void space(void) {
     CHECK(sr_pack_space_ok(10000, 0, 0, 0, &need), "free not known: ok");
     CHECK(sr_pack_space_ok(10000, 10000, 0, 1, &need) && need == 0, "nothing to fetch: ok, need 0");
     CHECK(sr_pack_space_ok(5000, 10000, 0, 1, &need) && need == 0, "a shrink: ok, need 0");
+    char out[160];
+    sr_refused_status("Ready, 10,000 courses, 29 MB", 25000, out, sizeof out);
+    CHECK(!strcmp(out, "Ready, 10,000 courses, 29 MB. No room for 25,000"), "refused: \"%s\"", out);
 }
 
 // the CHALLENGE COURSES row

@@ -17,6 +17,12 @@
 // Threads: game_course_pack* on the UI thread (each frame while a page with the rows is up: answers from what this file
 // keeps, the hub's status at most every 250 ms - an in-process call, never the network); the watch (a host thread,
 // started with the mod's settings) every 2 s; the SDL event watch on whichever thread sends the event.
+//
+// The hub is started for the pack by the watch only, never from the rows (a size chosen on the UI thread would start
+// it there, with the settings of that moment: on a new player's first-start page that is this device's courses before
+// "Use OpenCourse World" is pressed, and the hub's feed is fixed for the process - CRITIQUE 13; the start also reads
+// the game's image, a hitch on the UI thread). The watch starts it once the menu is closed and no change of service
+// waits for a restart (start_allowed), outside g_lock; the size is then told to it (the reconcile below).
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -53,6 +59,15 @@ static bool g_have_ps, g_have_hs;
 static bool g_bg_paused, g_user_paused;  // paused by the background watch / by CANCEL DOWNLOAD
 static bool g_reconciled;             // the hub was told the size chosen (once per process)
 static int g_hub_backend = -1;        // the backend in effect when the hub was first seen (its feed is fixed then)
+static unsigned g_refused;            // a size refused for space (courses; 0 none): the row says so until the next try
+static bool g_start_wanted;           // the hub to be started by the watch for the pack (start_allowed)
+static bool g_resume_wanted;          // ... and DOWNLOAD pressed before it ran: a paused pack goes on once it does
+
+#ifndef COURSE_PACK_TEST
+extern bool menu_input_captured(void);  // runtime/ui/menu.mm: the menu is up
+#else
+bool menu_input_captured(void);
+#endif
 
 static uint64_t now_ms(void) { return plat_now_ns() / 1000000ull; }
 
@@ -100,35 +115,52 @@ static void exclude_downloads(bool pack) {
     if (pack && (mkdir(PACK_DIR, 0755) == 0 || errno == EEXIST)) plat_exclude_from_backup(PACK_DIR);
 }
 
-// The player's size, applied: saved, and the hub told (it starts, grows or shrinks the download; 0 deletes the pack).
-// The space check first: a pack that wouldn't fit is not started, and says why. g_lock held.
-static void apply_size(int size) {
-    unsigned want = sr_pack_sizes[size > 0 && size < SR_PACK_SIZES ? size : 0];
-    g_error[0] = 0, g_note[0] = 0;
+// Whether the watch may start the hub for the pack now: not while the menu is up (the first-start page or the Online
+// tab, where a service may still be chosen), nor while a chosen service waits for the game to restart (the hub would
+// keep the old one's feed for the whole process)
+static bool start_allowed(void) { return !menu_input_captured() && !net_backend_restart_needed(); }
+
+// The player's size, applied: the space check first (a pack that wouldn't fit is not started, says why, and is not
+// saved: the ring goes back to the size there is, so trying again after making room is a step on it), then saved and
+// the hub told (it starts, grows or shrinks the download; 0 deletes the pack) - or, with no hub running, the watch
+// asked to start one (start_allowed) and tell it. False: refused. g_lock held.
+static bool apply_size(int size) {
+    if (size < 0 || size >= SR_PACK_SIZES) size = 0;
+    unsigned want = sr_pack_sizes[size];
+    g_error[0] = 0, g_note[0] = 0, g_refused = 0;
+    if (want) {
+        uint64_t need, fr = free_here();
+        if (!sr_pack_space_ok(want, g_have_ps ? g_ps.have : 0, measured_bpc(), fr, &need)) {
+            char label[64];
+            sr_space_text(need, fr, g_error, sizeof g_error);
+            sr_pack_size_label(size, measured_bpc(), label, sizeof label);
+            g_refused = want;
+            snprintf(g_note, sizeof g_note, "%s: %s The pack stays as it was.", label, g_error);
+            LOG("[mod] course pack: %s courses refused: %s\n", sr_pack_size_value(size), g_error);
+            // (the notice isn't drawn over the menu, where this is chosen: the rows say it there)
+            pthread_mutex_unlock(&g_lock);
+            course_notice(g_note);
+            pthread_mutex_lock(&g_lock);
+            return false;
+        }
+        exclude_downloads(true);
+    }
     if (size != g_mod.course_pack) {
         g_mod.course_pack = size;
         mod_ini_set("course_pack", sr_pack_size_value(size));
         LOG("[mod] course pack: %s courses chosen\n", sr_pack_size_value(size));
     }
-    if (want) {
-        uint64_t need, fr = free_here();
-        if (!sr_pack_space_ok(want, g_have_ps ? g_ps.have : 0, measured_bpc(), fr, &need)) {
-            sr_space_text(need, fr, g_error, sizeof g_error);
-            LOG("[mod] course pack: %s\n", g_error);
-            pthread_mutex_unlock(&g_lock);
-            course_notice(g_error);
-            pthread_mutex_lock(&g_lock);
-            return;
-        }
-        mod_server_ready();  // (the hub, if these settings have one and it isn't running yet: it keeps the pack)
-        exclude_downloads(true);
-    }
     g_user_paused = false;
-    if (!embed_pack_configure(want, sr_pack_use_value(g_mod.course_pack_use)))
+    if (embed_pack_configure(want, sr_pack_use_value(g_mod.course_pack_use))) g_reconciled = true;
+    else if (want && !mod_builtin_feed()[0]) {
+        g_start_wanted = true, g_reconciled = false;  // (told once the watch has started it)
+        LOG("[mod] course pack: the built-in server starts for it %s\n", start_allowed() ? "now" : "once the menu is "
+            "closed and no change of service waits for a restart");
+    } else
         LOG("[mod] course pack: the built-in server didn't take it (%s); kept in smm2mods.ini for when it does\n",
             mod_builtin_feed()[0] ? "no pack support in it" : "not running");
-    else g_reconciled = true;
     refresh(true);
+    return true;
 }
 
 // A size chosen on the ring and standing still long enough: applied (g_lock held)
@@ -159,8 +191,9 @@ bool game_course_pack(GameCoursePack *out) {
         ps.state = ps.want ? EMBED_PACK_PLANNED : EMBED_PACK_NONE;
         ps.use = g_mod.course_pack_use;
     }
-    if (g_error[0] && ps.state != EMBED_PACK_DOWNLOADING && ps.state != EMBED_PACK_READY)
-        ps.state = EMBED_PACK_ERROR, snprintf(ps.error, sizeof ps.error, "%s", g_error);
+    // (a stop of this side's - no space - shown in place of the state; with a pack there and going, next to it)
+    bool going = ps.state == EMBED_PACK_DOWNLOADING || ps.state == EMBED_PACK_PAUSED || ps.state == EMBED_PACK_READY;
+    if (g_error[0] && !going) ps.state = EMBED_PACK_ERROR, snprintf(ps.error, sizeof ps.error, "%s", g_error);
     unsigned bpc = measured_bpc();
     for (int i = 0; i < SR_PACK_SIZES; i++) sr_pack_size_label(i, bpc, labels[i], sizeof labels[i]), names[i] = labels[i];
     out->state = ps.state;
@@ -173,6 +206,11 @@ bool game_course_pack(GameCoursePack *out) {
     out->suggested = SR_PACK_SUGGESTED;
     out->use = g_mod.course_pack_use;
     sr_pack_status_text(ps.state, ps.have, ps.want, ps.bytes, ps.error, status, sizeof status);
+    if (g_refused && g_error[0] && going) {
+        char was[160];
+        snprintf(was, sizeof was, "%s", status);
+        sr_refused_status(was, g_refused, status, sizeof status);
+    }
     out->status = status;
     out->free_bytes = free_here();
     out->delete_armed = g_armed;
@@ -184,10 +222,14 @@ bool game_course_pack(GameCoursePack *out) {
             snprintf(played + strlen(played), sizeof played - strlen(played), " That's most of it: a bigger size "
                      "brings more.");
     }
+    // (the hub not started yet for a size chosen: when it will be)
+    const char *waits = !g_start_wanted || g_have_ps ? "" : net_backend_restart_needed() ? " It starts downloading "
+                        "when the game starts again with the service you chose." : " It starts downloading when the "
+                        "menu is closed.";
     snprintf(desc, sizeof desc, "Archived courses kept on this device for SMM1's 100 Mario Challenge: for when your "
              "service isn't chosen, isn't answering or has none ready, and for Expert and Super Expert, where services "
              "have few. From TheGreatRambler's archive of Course World up to February 2022 (CC BY-NC-SA 4.0). "
-             "Downloads in the background; you can play meanwhile.%s%s%s", played,
+             "Downloads in the background; you can play meanwhile.%s%s%s%s", played, waits,
              ps.state == EMBED_PACK_MISSING ? " Its files were deleted outside the game: DOWNLOAD fetches them again, "
              "DELETE forgets it." : "", g_note[0] ? "\n\n" : "");
     if (g_note[0]) snprintf(desc + strlen(desc), sizeof desc - strlen(desc), "%s", g_note);
@@ -241,7 +283,11 @@ void game_course_pack_set(int size, int use) {
             g_mod.course_pack_use = use;
             mod_ini_set("course_pack_use", sr_pack_use_value(use));
             LOG("[mod] course pack: use %s\n", sr_pack_use_value(use));
-            if (g_mod.course_pack) embed_pack_configure(sr_pack_sizes[g_mod.course_pack], sr_pack_use_value(use));
+            // (the hub told with the size it has: a change of USE IT never grows the pack, so no space to check -
+            // the size chosen reaches it only through apply_size and its check. No hub: it starts with the ini's.)
+            refresh(true);
+            if (g_have_ps && g_ps.want && g_ps.state != EMBED_PACK_MISSING)
+                embed_pack_configure(g_ps.want, sr_pack_use_value(use));
         }
     }
     if (size >= 0 && size < SR_PACK_SIZES && size != (g_pending >= 0 ? g_pending : g_mod.course_pack))
@@ -261,7 +307,11 @@ void game_course_pack_download(bool start) {
         if (g_mod.course_pack && (!g_have_ps || g_ps.want != sr_pack_sizes[g_mod.course_pack] ||
                                   g_ps.state == EMBED_PACK_MISSING || g_error[0]))
             apply_size(g_mod.course_pack);  // (the space check again, and the hub started and told)
-        if (!g_error[0] && embed_pack_download(true)) LOG("[mod] course pack: download on\n");
+        if (!g_error[0]) {
+            if (embed_pack_download(true)) LOG("[mod] course pack: download on\n");
+            else if (g_mod.course_pack && !mod_builtin_feed()[0])
+                g_start_wanted = g_resume_wanted = true;  // (the watch starts the hub, then it goes on)
+        }
     } else {
         g_user_paused = true;
         if (embed_pack_download(false)) LOG("[mod] course pack: download paused\n");
@@ -281,7 +331,13 @@ void game_course_pack_delete(void) {
     }
     g_armed = false, g_pending = -1, g_error[0] = 0, g_user_paused = false;
     unsigned had = g_have_ps ? g_ps.have : 0;
-    mod_server_ready();  // (the hub deletes it, keeping the courses a run has queued: CRITIQUE B11)
+    // (the hub deletes it, keeping the courses a run has queued: CRITIQUE B11. Started here if it isn't yet - a pack
+    // on the device with no hub running is rare: the watch starts one at each start when a pack is chosen - outside
+    // g_lock, so the rows' other calls don't wait on it)
+    pthread_mutex_unlock(&g_lock);
+    mod_server_ready();
+    pthread_mutex_lock(&g_lock);
+    g_start_wanted = g_resume_wanted = false;
     bool hub = embed_pack_delete();
     // (no hub for these settings - the player's own server, challenge=service: the folder is the pack's alone, and the
     // copies a run dealt are in server/cache, not there. Never under a hub that runs: its files are its own.)
@@ -309,6 +365,18 @@ void course_pack_tick(uint64_t t) {
     apply_pending();
     if (g_armed && t - g_armed_at > ARMED_MS) g_armed = false;
     refresh(true);
+    // the hub started for the pack (a size chosen while none ran, a pack chosen at an earlier start), once allowed;
+    // outside g_lock (the start reads the game's image)
+    if (g_start_wanted && mod_builtin_feed()[0]) g_start_wanted = false;  // (running already)
+    if (g_start_wanted && start_allowed()) {
+        g_start_wanted = false;
+        pthread_mutex_unlock(&g_lock);
+        mod_server_ready();
+        pthread_mutex_lock(&g_lock);
+        LOG("[mod] course pack: %s courses chosen; the built-in server %s\n", sr_pack_size_value(g_mod.course_pack),
+            mod_builtin_feed()[0] ? "started for it" : "not started (these settings have none)");
+        refresh(true);
+    }
     char text[300] = "";
     if (g_have_hs && g_hub_backend < 0) {  // (the hub is up: its feed is this backend's until the app starts again)
         g_hub_backend = (int)net_backend();
@@ -322,6 +390,12 @@ void course_pack_tick(uint64_t t) {
             LOG("[mod] course pack: the server has %u courses planned, %u chosen\n", g_ps.want, want);
             apply_size(g_mod.course_pack);
         }
+    }
+    // DOWNLOAD pressed before the hub ran: a pack it found paused goes on (unless CANCEL DOWNLOAD since)
+    if (g_resume_wanted && g_have_ps) {
+        g_resume_wanted = false;
+        if (g_ps.state == EMBED_PACK_PAUSED && !g_user_paused && embed_pack_download(true))
+            LOG("[mod] course pack: download on\n");
     }
     // notices: the download done or stopped; the feed down with the pack (or the device's courses) dealing instead
     int pack = g_have_ps ? g_ps.state : -1, feed = g_have_hs ? g_hs.feed_state : -1;
@@ -381,12 +455,11 @@ static void *watch_thread(void *arg) {
     while (!g_romfs_dir || !SDL_WasInit(SDL_INIT_VIDEO)) SDL_Delay(500);
     SDL_AddEventWatch(away_watch, NULL);
     SDL_Delay(3000);
-    // a pack chosen and not complete: the hub starts now, so its download goes on from where it was
-    if (g_mod.course_pack) {
-        mod_server_ready();
-        LOG("[mod] course pack: %s courses chosen; the built-in server %s\n", sr_pack_size_value(g_mod.course_pack),
-            mod_builtin_feed()[0] ? "started for it" : "not started (these settings have none)");
-    }
+    // a pack chosen: the hub starts (the next tick, once the first-start page is answered and the menu closed), so its
+    // download goes on from where it was
+    pthread_mutex_lock(&g_lock);
+    if (g_mod.course_pack) g_start_wanted = true;
+    pthread_mutex_unlock(&g_lock);
     for (;;) {
         course_pack_tick(now_ms());
         SDL_Delay(2000);
@@ -400,6 +473,7 @@ void course_pack_reset(void) {  // (tools/test_course_pack.c: each case from a n
     g_pending = -1, g_pending_at = g_armed_at = g_status_at = 0, g_armed = false, g_error[0] = g_note[0] = 0;
     memset(&g_ps, 0, sizeof g_ps), memset(&g_hs, 0, sizeof g_hs), g_have_ps = g_have_hs = false;
     g_bg_paused = g_user_paused = g_reconciled = false, g_hub_backend = -1;
+    g_refused = 0, g_start_wanted = g_resume_wanted = false;
     g_last_pack = g_last_feed = -1, g_started_ms = 0;
 }
 #endif

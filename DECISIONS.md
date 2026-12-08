@@ -2574,7 +2574,12 @@ come from now, and how many are ready), COURSE PACK, SIZE, DOWNLOAD / CANCEL DOW
 DELETE THE COURSE PACK (a second press within 6 s confirms) and ABOUT THESE COURSES (the CC BY-NC-SA 4.0 attribution).
 A size is applied once the ring has stood still for 1.2 s; with a pack on the device None is not on the ring (only
 DELETE removes it). Before a download starts or grows, the rest of the pack plus 50 MB must be free (iOS: the volume's
-capacity for important usage); if not, nothing starts and the row and a notice say how much is needed. The download
+capacity for important usage); if not, nothing starts, the size is not saved (the ring goes back), and the row (next to
+the state of a pack already there: "No room for 25,000") and a notice say how much is needed. The built-in server is
+started for the pack only by the watch thread, once the menu is closed and no change of service waits for a restart -
+never from the rows on the UI thread (a size chosen on the first-start page would otherwise start it with the settings
+before "Use OpenCourse World", fixing 100 Mario's feed to this device's courses for the process, and the start reads
+the game's image, a hitch). USE IT tells the server the size it has. The download
 pauses while the app is in the background and goes on after, unless the player cancelled it; after a restart the
 built-in server is started when a pack is chosen, so the download goes on. On iOS / iPadOS `coursepack/` and
 `server/cache/` are excluded from backups, never `server/`. The course notices (the course source failing, the pack
