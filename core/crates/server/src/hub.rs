@@ -578,13 +578,10 @@ fn hub_json(store: &Store) -> Value {
             "pack": pack_json })
 }
 
-/// `/api/pack` and its actions (WP3's; [`route`] has checked the path and the account).
-pub(crate) fn pack_route(_store: &Store, _method: &str, _parts: &[&str], _body: &[u8]) -> Response {
-    (
-        501,
-        "application/json",
-        serde_json::to_vec(&json!({ "error": "not implemented yet" })).unwrap(),
-    ) // (TODO WP3)
+/// `/api/pack` and its actions (WP3's; [`route`] has checked the path and the account): the pack
+/// [`crate::pack::start`] attached to this store answers ([`crate::pack::route`]).
+pub(crate) fn pack_route(store: &Store, method: &str, parts: &[&str], body: &[u8]) -> Response {
+    crate::pack::route(store, method, parts, body)
 }
 
 #[cfg(test)]

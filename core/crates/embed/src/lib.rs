@@ -172,35 +172,93 @@ pub struct MmkHubStatus {
     pub pack: [u32; 4],
 }
 
-/// The pack's status now; false: no hub, or no pack yet. WP0 skeleton: false (TODO WP3).
+/// The pack's status now; false: no hub with a pack folder in this process (the hub opens it:
+/// [`mmk_server::pack::start`]).
 ///
 /// # Safety
 /// `out` points at a writable `MmkPackStatus` (or is null).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mmk_pack_status(_out: *mut MmkPackStatus) -> bool {
-    false
+pub unsafe extern "C" fn mmk_pack_status(out: *mut MmkPackStatus) -> bool {
+    let Some((_, pack)) = mmk_server::pack::current() else {
+        return false;
+    };
+    if out.is_null() {
+        return true;
+    }
+    let s = pack.status();
+    let mut error = [0 as c_char; 128];
+    // (cut on a character's boundary, NUL-terminated)
+    let mut n = s.error.len().min(error.len() - 1);
+    while !s.error.is_char_boundary(n) {
+        n -= 1;
+    }
+    for (d, b) in error.iter_mut().zip(&s.error.as_bytes()[..n]) {
+        *d = *b as c_char;
+    }
+    unsafe {
+        *out = MmkPackStatus {
+            state: s.state as i32,
+            have: s.have,
+            want: s.want,
+            played: s.played,
+            bytes: s.bytes,
+            total_est: s.total_est,
+            use_: match s.pack_use {
+                mmk_server::hub::PackUse::Fallback => 0,
+                mmk_server::hub::PackUse::Never => 1,
+            },
+            error,
+        };
+    }
+    true
 }
 
-/// The pack's size (courses; 0: none) and use (`"fallback"`, `"never"`). WP0 skeleton: false
-/// (TODO WP3).
+/// The pack's size (courses; 0: none, the pack deleted as [`mmk_pack_delete`]) and use
+/// (`"fallback"`, `"never"`; null: unchanged). A larger size starts the download (as
+/// `POST /api/pack`). False: no pack folder, or it can't be written.
 ///
 /// # Safety
 /// `pack_use` is NUL-terminated (or null).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mmk_pack_configure(_courses: u32, _pack_use: *const c_char) -> bool {
-    false
+pub unsafe extern "C" fn mmk_pack_configure(courses: u32, pack_use: *const c_char) -> bool {
+    let Some((store, pack)) = mmk_server::pack::current() else {
+        return false;
+    };
+    let pack_use = if pack_use.is_null() {
+        None
+    } else {
+        let s = unsafe { CStr::from_ptr(pack_use) }.to_string_lossy();
+        match mmk_server::pack::use_from_name(&s) {
+            Some(u) => Some(u),
+            None => return false,
+        }
+    };
+    match mmk_server::pack::resize(&store, &pack, courses, pack_use) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("[course-pack] {e}");
+            false
+        }
+    }
 }
 
-/// Start / go on with the pack's download (`start`) or pause it. WP0 skeleton: false (TODO WP3).
+/// Start / go on with the pack's download (`start`) or pause it (the app going to the
+/// background, the player's Cancel). False: no pack, or no size chosen.
 #[unsafe(no_mangle)]
-pub extern "C" fn mmk_pack_download(_start: bool) -> bool {
-    false
+pub extern "C" fn mmk_pack_download(start: bool) -> bool {
+    let Some((_, pack)) = mmk_server::pack::current() else {
+        return false;
+    };
+    if start { pack.resume() } else { pack.pause() }.is_ok()
 }
 
-/// Delete the pack (courses in a run's queue stay). WP0 skeleton: false (TODO WP3).
+/// Delete the pack (courses in a run's queue stay: their copies in the hub's store).
 #[unsafe(no_mangle)]
 pub extern "C" fn mmk_pack_delete() -> bool {
-    false
+    let Some((store, pack)) = mmk_server::pack::current() else {
+        return false;
+    };
+    mmk_server::pack::delete_with_store(&store, &pack).is_ok()
 }
 
 /// The hub's feed state and stock (Easy, Normal, Expert, Super Expert: the service's held,
@@ -371,6 +429,38 @@ mod tests {
         c.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 200"), "{out}");
         assert!(out.contains("\"feed\":\"nextendo\""), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_pack_api_answers_for_the_hubs_pack() {
+        let dir = std::env::temp_dir().join(format!("mmk-embed-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(dir.join("server")).unwrap());
+        let _ = mmk_server::pack::start(
+            &store,
+            &dir.join("coursepack"),
+            mmk_server::hub::PackUse::Fallback,
+        );
+        let mut st: MmkPackStatus = unsafe { std::mem::zeroed() };
+        assert!(unsafe { mmk_pack_status(&mut st) });
+        assert_eq!((st.state, st.want), (0, 0), "none");
+        // (a size without a download: the download itself is the server crate's tests')
+        mmk_server::pack::of(&store)
+            .unwrap()
+            .configure(1000, mmk_server::hub::PackUse::Never)
+            .unwrap();
+        assert!(unsafe { mmk_pack_status(&mut st) });
+        assert_eq!((st.state, st.want, st.use_), (1, 1000, 1), "planned");
+        assert_eq!(st.total_est, 1000 * mmk_server::pack::BYTES_PER_COURSE_EST);
+        assert!(!unsafe { mmk_pack_configure(5, c"always".as_ptr()) });
+        assert!(mmk_pack_download(false));
+        assert!(unsafe { mmk_pack_status(&mut st) });
+        assert_eq!(st.state, 1);
+        assert!(mmk_pack_delete());
+        assert!(unsafe { mmk_pack_status(&mut st) });
+        assert_eq!(st.state, 0);
+        assert!(!dir.join("coursepack").join("pack.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
