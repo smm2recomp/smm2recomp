@@ -306,9 +306,7 @@ pub fn start_feed(store: Arc<Store>, config: HubConfig, image: Option<&[u8]>) ->
             // (tests: MMK_OCW_TEST_BASE=http://127.0.0.1:<port> - a local stand-in for OCW's public
             // API and files, on this machine only; real OCW is HTTPS, B14)
             let ocw = match std::env::var("MMK_OCW_TEST_BASE") {
-                Ok(t)
-                    if t.starts_with("http://127.0.0.1:") || t.starts_with("http://localhost:") =>
-                {
+                Ok(t) if is_loopback_base(&t) => {
                     eprintln!("[hub] OpenCourse World's feed from the test stand-in at {t}");
                     crate::ocw::Ocw::with_bases(&t, &t, None)
                 }
@@ -361,6 +359,21 @@ pub fn game_id(
     }
 }
 
+/// `http://127.0.0.1:<port>` or `http://localhost:<port>` (an optional path after it), nothing
+/// else: no user part, no other host (`MMK_OCW_TEST_BASE`).
+fn is_loopback_base(t: &str) -> bool {
+    let Some(rest) = t.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    matches!(host, "127.0.0.1" | "localhost")
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// A course record from a source with only its IDs (the rest from its file on import).
 fn bare(source: Source, src_id: u32) -> Meta {
     Meta {
@@ -392,6 +405,7 @@ fn bare(source: Source, src_id: u32) -> Meta {
         maker_pid: String::new(),
         hint: -1,
         used: 0,
+        in_main: false,
     }
 }
 
@@ -1363,5 +1377,21 @@ mod tests {
             3_500_000
         );
         assert_eq!(alias, ALIAS_BASE + 2);
+    }
+
+    #[test]
+    fn the_ocw_test_base_is_loopback_only() {
+        assert!(super::is_loopback_base("http://127.0.0.1:8123"));
+        assert!(super::is_loopback_base("http://localhost:9/x"));
+        for bad in [
+            "http://127.0.0.1:@example.org",
+            "http://127.0.0.1:80@example.org/",
+            "http://127.0.0.1.example.org:80",
+            "https://127.0.0.1:80",
+            "http://localhost:",
+            "http://example.org:80",
+        ] {
+            assert!(!super::is_loopback_base(bad), "{bad}");
+        }
     }
 }

@@ -88,11 +88,11 @@ typedef struct {
     unsigned have, want, played;  // courses held, chosen, dealt so far
     unsigned long long bytes, total;  // on disk now; estimated on disk at want
     int percent;                  // of the download (0-100)
-    const char *const *sizes;     // the SIZE ring's names: "None", "10,000 courses (about 29 MB)", ...
+    const char *const *sizes;     // the SIZE ring's names: "None", "10,000 courses (about 51 MB)", ...
     int nsizes, size;             // ... how many, and the one chosen (0: None)
     int suggested;                // ... the one to pre-select when the player picks one (10,000)
     int use;                      // USE IT: 0 "When needed", 1 "Never"
-    const char *status;           // COURSE PACK's value: "None", "Downloading 42%", "Ready, 10,000 courses, 29 MB"...
+    const char *status;           // COURSE PACK's value: "None", "Downloading 42%", "Ready, 10,000 courses, 51 MB"...
     const char *desc;             // ... its description ("... N played so far.")
     const char *supply;           // CHALLENGE COURSES' value: "OpenCourse World: 37 ready", "Not answering: course pack"
     const char *supply_desc;      // ... its description (the courses ready per difficulty, from where)

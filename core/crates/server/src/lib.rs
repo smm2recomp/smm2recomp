@@ -90,6 +90,11 @@ pub const MAX_UPLOAD: usize = 0x60000;
 /// `upload_limit`): SMM2's own last limit [inf]. Shown only; uploads are not refused at it.
 pub const UPLOAD_LIMIT: usize = 100;
 
+/// The cache's own index: every course held from a service or the pack (not the device's own).
+pub const HUB_INDEX: &str = "cache/hub-index.json";
+/// The cache's index is written at most this often while courses come in.
+const HUB_INDEX_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Meta {
     pub code: String,
@@ -138,6 +143,10 @@ pub struct Meta {
     pub hint: i8,
     /// When the course was last dealt or read (seconds): the cache's least recently used go first.
     pub used: u64,
+    /// Held in `index.json`: the device's own, and TGRCode's copies from before 0.7.20 (kept as
+    /// `courses/<code>.bin`, which an older build reads). Every other course is listed in the
+    /// cache's own index ([`HUB_INDEX`]), which an older build never opens or rewrites.
+    pub in_main: bool,
 }
 
 impl Meta {
@@ -217,6 +226,7 @@ impl Meta {
             maker_pid: s("maker_pid"),
             hint: v["hint"].as_i64().unwrap_or(-1).clamp(-1, 3) as i8,
             used: n("used"),
+            in_main: false,
         })
         .map(|mut m| {
             m.upstream = m.source != hub::Source::Local;
@@ -257,6 +267,10 @@ pub struct Store {
     superworlds: Mutex<superworlds::SuperWorlds>,
     sw_pool_wanted: std::sync::OnceLock<superworlds::PoolWanted>,
     sw_world_wanted: std::sync::OnceLock<superworlds::WorldWanted>,
+    /// When the cache's index ([`HUB_INDEX`]) was last written, and whether it has changes not
+    /// written yet ([`Store::flush_index`]).
+    hub_index_at: Mutex<Option<std::time::Instant>>,
+    hub_index_dirty: std::sync::atomic::AtomicBool,
     /// The hub's state (feed, its health, the course pack; [`hub::Hub`]): set by [`hub::start`];
     /// until then (or with none) `no_hub`, with no feed and no pack.
     hub: std::sync::OnceLock<hub::Hub>,
@@ -428,6 +442,12 @@ pub enum StoreError {
     Bad(String),
 }
 
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.flush_index();
+    }
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -443,10 +463,49 @@ impl Store {
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .unwrap_or(Value::Null);
-        let courses: Vec<Meta> = index["courses"]
+        let mut courses: Vec<Meta> = index["courses"]
             .as_array()
             .map(|a| a.iter().filter_map(Meta::from_json).collect())
             .unwrap_or_default();
+        for m in &mut courses {
+            m.in_main = true;
+        }
+        // (the cache's courses: in their own index, which an older build doesn't rewrite; one
+        // whose file is gone - a write lost when the app was stopped - is dropped, and a file no
+        // entry lists is deleted)
+        let hub_index = fs::read(dir.join(HUB_INDEX))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .unwrap_or(Value::Null);
+        {
+            let mut held: std::collections::HashSet<String> =
+                courses.iter().map(|m| m.code.clone()).collect();
+            let cache = dir.join(hub::CACHE_DIR);
+            for m in hub_index["courses"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Meta::from_json).collect::<Vec<_>>())
+                .unwrap_or_default()
+            {
+                if m.cached()
+                    && cache.join(format!("{}.z", m.code)).exists()
+                    && held.insert(m.code.clone())
+                {
+                    courses.push(m);
+                }
+            }
+            if let Ok(rd) = fs::read_dir(&cache) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let stray = match name.strip_suffix(".z") {
+                        Some(code) => !held.contains(code),
+                        None => name.ends_with(".z.part"),
+                    };
+                    if stray {
+                        let _ = fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
         // (only the device's own courses move the upload counter, and never into the IDs of the
         // services' courses: CRITIQUE B8)
         let next_id = courses
@@ -465,6 +524,7 @@ impl Store {
             .max(
                 index["next_alias"]
                     .as_u64()
+                    .max(hub_index["next_alias"].as_u64())
                     .map_or(hub::ALIAS_BASE, |n| n.min(u32::MAX as u64) as u32),
             );
         let read = |name: &str| {
@@ -598,6 +658,8 @@ impl Store {
             info_wanted: std::sync::OnceLock::new(),
             info_failed: Default::default(),
             superworlds: Mutex::new(superworlds),
+            hub_index_at: Mutex::new(None),
+            hub_index_dirty: std::sync::atomic::AtomicBool::new(false),
             sw_pool_wanted: std::sync::OnceLock::new(),
             sw_world_wanted: std::sync::OnceLock::new(),
             hub: std::sync::OnceLock::new(),
@@ -1396,10 +1458,42 @@ impl Store {
         })
     }
 
+    /// `index.json` (the device's own courses and TGRCode's from before 0.7.20: small, written
+    /// every time) and the cache's index ([`HUB_INDEX`]: up to thousands of courses, written at
+    /// most every [`HUB_INDEX_EVERY`]; [`Store::flush_index`] writes what is left).
     fn save_index(&self, inner: &Inner) -> Result<(), StoreError> {
+        self.write_index(inner, true)?;
+        self.hub_index_dirty
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let due = self
+            .hub_index_at
+            .lock()
+            .unwrap()
+            .is_none_or(|t| t.elapsed() >= HUB_INDEX_EVERY);
+        if due {
+            self.write_index(inner, false)?;
+        }
+        Ok(())
+    }
+
+    /// The cache's index written now if it has changes (after a batch of imports; on drop).
+    pub fn flush_index(&self) {
+        if self
+            .hub_index_dirty
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let g = self.inner.lock().unwrap();
+            if let Err(e) = self.write_index(&g, false) {
+                eprintln!("[server] {HUB_INDEX}: {e:?}");
+            }
+        }
+    }
+
+    fn write_index(&self, inner: &Inner, main: bool) -> Result<(), StoreError> {
         let list: Vec<Value> = inner
             .courses
             .iter()
+            .filter(|m| (m.in_main || !m.cached()) == main)
             .map(|m| {
                 let mut v = m.to_json();
                 v["data_id"] = json!(m.data_id);
@@ -1411,14 +1505,24 @@ impl Store {
                 v
             })
             .collect();
-        let tmp = self.dir.join("index.json.tmp");
+        let path = self.dir.join(if main { "index.json" } else { HUB_INDEX });
+        let tmp = path.with_extension("json.tmp");
+        if !main {
+            let _ = fs::create_dir_all(self.dir.join(hub::CACHE_DIR));
+        }
         fs::write(
             &tmp,
             serde_json::to_vec(&json!({ "courses": list, "next_alias": inner.next_alias }))
                 .unwrap(),
         )
-        .and_then(|_| fs::rename(&tmp, self.dir.join("index.json")))
-        .map_err(|e| StoreError::Io(e.to_string()))
+        .and_then(|_| fs::rename(&tmp, &path))
+        .map_err(|e| StoreError::Io(e.to_string()))?;
+        if !main {
+            *self.hub_index_at.lock().unwrap() = Some(std::time::Instant::now());
+            self.hub_index_dirty
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     /// Validate and store a course; returns its metadata.
@@ -1512,6 +1616,7 @@ impl Store {
             maker_pid: String::new(),
             hint: -1,
             used: now(),
+            in_main: true,
         };
         fs::write(self.dir.join(format!("courses/{code}.bin")), data)
             .map_err(|e| StoreError::Io(e.to_string()))?;
@@ -1528,10 +1633,9 @@ impl Store {
         g.by_code.get(code).map(|&i| g.courses[i].clone())
     }
 
-    /// A held course's body: the device's own from `courses/<code>.bin` (plain: an older build
-    /// still reads them, CRITIQUE B9), another source's from `cache/<code>.z`. Another source's
-    /// course kept as `courses/<code>.bin` (before 0.7.20) moves to the cache, compressed, the
-    /// first time it is read; nothing is changed before.
+    /// A held course's body: the device's own, and TGRCode's from before 0.7.20, from
+    /// `courses/<code>.bin` (plain, left where they are: an older build on the same folder still
+    /// reads them, CRITIQUE B9); every other source's from `cache/<code>.z`.
     pub fn data(&self, code: &str) -> Result<Vec<u8>, StoreError> {
         let m = {
             let mut g = self.inner.lock().unwrap();
@@ -1540,25 +1644,10 @@ impl Store {
             g.courses[i].clone()
         };
         let io = |e: std::io::Error| StoreError::Io(e.to_string());
-        let bin = self.dir.join(format!("courses/{code}.bin"));
-        if !m.cached() {
-            return fs::read(&bin).map_err(io);
+        if !m.cached() || m.in_main {
+            return fs::read(self.dir.join(format!("courses/{code}.bin"))).map_err(io);
         }
-        if let Ok(b) = self.read_cache(code) {
-            return Ok(b);
-        }
-        let body = match fs::read(&bin) {
-            Ok(b) => b,
-            // (another request moved it meanwhile)
-            Err(e) => return self.read_cache(code).map_err(|_| io(e)),
-        };
-        match self.write_cache(code, &body) {
-            Ok(()) => {
-                let _ = fs::remove_file(&bin);
-            }
-            Err(e) => eprintln!("[server] {code}: not moved to the cache: {e:?}"),
-        }
-        Ok(body)
+        self.read_cache(code).map_err(io)
     }
 
     /// An Endless Challenge run on `difficulty` that cleared `cleared` courses; the account's best
@@ -3168,7 +3257,47 @@ mod store_tests {
     }
 
     #[test]
-    fn an_index_from_before_loads_and_its_upstream_files_move_to_the_cache_when_read() {
+    fn an_older_build_rewriting_index_json_leaves_the_cache_alone() {
+        let dir = tmp("downgrade");
+        let store = Store::open(&dir).unwrap();
+        let m = store
+            .import(&body("M1"), meta(Source::Nextendo, 2_000_000))
+            .unwrap();
+        let own = store.upload(&body("WU"), "me").unwrap();
+        drop(store);
+        let main: Value =
+            serde_json::from_slice(&fs::read(dir.join("index.json")).unwrap()).unwrap();
+        let listed: Vec<&str> = main["courses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["code"].as_str())
+            .collect();
+        assert_eq!(
+            listed,
+            vec![own.code.as_str()],
+            "only the own course in index.json"
+        );
+        // an older build rewrites index.json with only the fields it knows
+        let old = json!({"courses": [{"code": own.code, "data_id": own.data_id, "upstream": false, "owner": 0}]});
+        fs::write(dir.join("index.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        let store = Store::open(&dir).unwrap();
+        let back = store.get(&m.code).unwrap();
+        assert_eq!((back.source, back.src_id), (Source::Nextendo, 2_000_000));
+        assert_eq!(store.data(&m.code).unwrap(), body("M1"));
+        assert_eq!(store.data(&own.code).unwrap(), body("WU"));
+        drop(store);
+        // a cache file no index lists (the app stopped before the index was written) goes
+        fs::write(dir.join("cache/STRAY.z"), b"x").unwrap();
+        fs::write(dir.join("cache/X.z.part"), b"x").unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert!(!dir.join("cache/STRAY.z").exists() && !dir.join("cache/X.z.part").exists());
+        assert!(store.get(&m.code).is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_index_from_before_loads_and_its_upstream_files_stay_where_an_older_build_reads_them() {
         let dir = tmp("old");
         fs::create_dir_all(dir.join("courses")).unwrap();
         // index.json of 0.7.19: no source, src_id, display_code or next_alias
@@ -3188,13 +3317,10 @@ mod store_tests {
             (Source::TgrCode, 26_065_833, true)
         );
         assert_eq!(store.get(&own).unwrap().source, Source::Local);
-        // nothing changed until read
-        assert!(dir.join(format!("courses/{up}.bin")).exists());
-        assert!(!dir.join(format!("cache/{up}.z")).exists());
+        // never moved: an older build on the same folder still reads it
         assert_eq!(store.data(up).unwrap(), body("M1"));
-        assert!(!dir.join(format!("courses/{up}.bin")).exists(), "moved");
-        assert!(dir.join(format!("cache/{up}.z")).exists());
-        assert_eq!(store.data(up).unwrap(), body("M1"), "read from the cache");
+        assert!(dir.join(format!("courses/{up}.bin")).exists(), "kept");
+        assert!(!dir.join(format!("cache/{up}.z")).exists());
         assert_eq!(store.data(&own).unwrap(), body("MW"));
         assert!(
             dir.join(format!("courses/{own}.bin")).exists(),

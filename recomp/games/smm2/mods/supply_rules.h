@@ -18,7 +18,7 @@
 #define SR_PACK_SIZES 6
 extern const unsigned sr_pack_sizes[SR_PACK_SIZES];  // 0 (None), 1000, 5000, 10000, 25000, 50000
 #define SR_PACK_SUGGESTED 3                          // 10,000
-#define SR_PACK_BYTES_EST 2900                       // bytes on disk per course, estimated (course-supply.md I3)
+#define SR_PACK_BYTES_EST 5100                       // bytes on disk per course, estimated (course-supply.md I3)
 #define SR_PACK_SPARE 50000000ull                    // free space kept beyond the pack (50 MB): a download never
                                                      // fills the device
 #define SR_NOTICE_EVERY_S 300                        // the course notices' pace: at most one every 5 minutes
@@ -37,7 +37,7 @@ extern const unsigned sr_pack_sizes[SR_PACK_SIZES];  // 0 (None), 1000, 5000, 10
 int sr_pack_size_index(const char *ini);
 // The value course_pack= is written with for an index ("none", "1000", ...); out of range: "none".
 const char *sr_pack_size_value(int index);
-// The ring's name for an index: "None", or "10,000 courses (about 29 MB)" (bytes_per_course: measured, 0 the estimate;
+// The ring's name for an index: "None", or "10,000 courses (about 51 MB)" (bytes_per_course: measured, 0 the estimate;
 // MB rounded to whole MB, at least 1).
 void sr_pack_size_label(int index, unsigned bytes_per_course, char *out, size_t cap);
 
@@ -47,7 +47,7 @@ int sr_pack_use(const char *ini);
 const char *sr_pack_use_value(int use);  // 0 "fallback", 1 "never"
 
 // The COURSE PACK row's value (EMBED_PACK_*): "None", "Not downloaded yet", "Downloading 42%", "Paused at 42%",
-// "Ready, 10,000 courses, 29 MB", "Stopped: <error>", "Not there any more".
+// "Ready, 10,000 courses, 51 MB", "Stopped: <error>", "Not there any more".
 void sr_pack_status_text(int state, unsigned have, unsigned want, uint64_t bytes, const char *error, char *out,
                          size_t cap);
 // The download's percent (0-100) from courses held / chosen.
@@ -60,7 +60,7 @@ bool sr_pack_space_ok(unsigned want, unsigned have, unsigned bytes_per_course, u
 // ... and the sentence when it isn't: "Not enough free space (needs 79 MB, 50 MB free)."
 void sr_space_text(uint64_t need, uint64_t free_bytes, char *out, size_t cap);
 // The pack's status with a bigger size refused for space while a pack is there (downloading, paused, ready: the row
-// keeps saying what it does, and that the size didn't change): "Ready, 10,000 courses, 29 MB. No room for 25,000".
+// keeps saying what it does, and that the size didn't change): "Ready, 10,000 courses, 51 MB. No room for 25,000".
 void sr_refused_status(const char *status, unsigned refused, char *out, size_t cap);
 
 // A feed's name as the player knows it (hy_feed's answer): "OpenCourse World", "Nextendo", "TGRCode", "This device"
@@ -80,7 +80,7 @@ bool sr_notice_due(uint64_t now_s, uint64_t *last_s);
 // Mario plays courses from your course pack." (pack: the pack has courses for it), else "... the courses already on
 // this device."
 void sr_down_notice(const char *feed, bool pack, char *out, size_t cap);
-// The download is done: "Course pack ready: 10,000 courses (29 MB)."
+// The download is done: "Course pack ready: 10,000 courses (51 MB)."
 void sr_ready_notice(unsigned have, uint64_t bytes, char *out, size_t cap);
 // "Challenge Modes now has SMM1's 100 Mario Challenge too." is due (once, split_notice=shown after it): in split
 // mode (challenge: mod_challenge(), 2) for a player who has 100 Mario on (ruleset=hundred; ruleset=smm2 players turned

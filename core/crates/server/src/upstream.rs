@@ -1655,6 +1655,7 @@ impl Fetcher {
                 Err(e) => eprintln!("[upstream] import: {e:?}"),
             }
         }
+        store.flush_index();
         eprintln!(
             "[upstream] {}: {added} new of {} ({} upstream courses held)",
             d.name(),
@@ -1715,6 +1716,9 @@ impl Fetcher {
                     self.feed_state().name()
                 );
             }
+        }
+        if added > 0 {
+            store.flush_index();
         }
         self.note_pack_stock();
         added
@@ -1800,6 +1804,7 @@ fn meta_of(v: &Value) -> Option<Meta> {
         maker_pid: s(&v["uploader"]["pid"]),
         hint: -1,
         used: 0,
+        in_main: false,
     })
 }
 

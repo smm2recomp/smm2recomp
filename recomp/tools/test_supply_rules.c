@@ -46,8 +46,8 @@ static void size_labels(void) {
     char out[64];
     static const struct { int index; unsigned bpc; const char *want; } rows[] = {
         {0, 0, "None"},
-        {1, 0, "1,000 courses (about 3 MB)"},
-        {3, 0, "10,000 courses (about 29 MB)"},     // the estimate, 2,900 bytes a course
+        {1, 0, "1,000 courses (about 5 MB)"},
+        {3, 0, "10,000 courses (about 51 MB)"},     // the estimate, 5,100 bytes a course
         {3, 3100, "10,000 courses (about 31 MB)"},  // measured
         {5, 3100, "50,000 courses (about 155 MB)"},
         {1, 400, "1,000 courses (about 1 MB)"},
@@ -95,8 +95,8 @@ static void status_texts(void) {
 // free space before a download: the rest of the pack plus 50 MB
 static void space(void) {
     uint64_t need = 1;
-    CHECK(sr_pack_space_ok(10000, 0, 0, 100000000, &need), "10,000 with 100 MB free: want ok");
-    CHECK(need == 79000000, "need = %llu, want 79000000 (29 MB + 50 MB)", (unsigned long long)need);
+    CHECK(sr_pack_space_ok(10000, 0, 0, 150000000, &need), "10,000 with 150 MB free: want ok");
+    CHECK(need == 101000000, "need = %llu, want 101000000 (51 MB + 50 MB)", (unsigned long long)need);
     CHECK(!sr_pack_space_ok(10000, 0, 0, 50000000, &need), "10,000 with 50 MB free: want not ok");
     CHECK(sr_pack_space_ok(10000, 0, 0, 0, &need), "free not known: ok");
     CHECK(sr_pack_space_ok(10000, 10000, 0, 1, &need) && need == 0, "nothing to fetch: ok, need 0");
@@ -150,7 +150,7 @@ static void notice_texts(void) {
     CHECK_STR(sr_feed_name("tgrcode"), "TGRCode", "feed tgrcode");
     // (the ring's names keep the commas past 10,000)
     sr_pack_size_label(4, 0, out, sizeof out);
-    CHECK_STR(out, "25,000 courses (about 73 MB)", "label 25,000");
+    CHECK_STR(out, "25,000 courses (about 128 MB)", "label 25,000");
 }
 
 // "Challenge Modes now has SMM1's 100 Mario Challenge too.": once, in split mode, never for ruleset=smm2 (the

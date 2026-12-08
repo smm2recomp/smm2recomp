@@ -459,7 +459,8 @@ void course_pack_rows(bool page) {
     if (page) {
         opt_section("Offline courses (optional)");
         snprintf(d, sizeof d, "Archived courses kept on this device for SMM1's 100 Mario Challenge, for when your "
-                 "service isn't chosen, isn't answering or is slow. From TheGreatRambler's archive of Course World up "
+                 "service isn't chosen, isn't answering or is slow, and for Expert and Super Expert, where services have few. "
+                 "From TheGreatRambler's archive of Course World up "
                  "to February 2022 (CC BY-NC-SA 4.0), downloaded from Hugging Face. %s suggested. Downloads in the "
                  "background; you can play meanwhile. Change or delete it later: Online, Offline courses.\n\nFree on "
                  "this device: %s.\n\n%s", p.suggested > 0 && p.suggested < p.nsizes ? p.sizes[p.suggested] : "",

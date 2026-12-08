@@ -302,8 +302,8 @@ band, before the client-side checks drop some.
    offsets over the whole dataset (all filtering client-side; about 2.5 times the traffic). Parquet range reads
    (needs a parquet reader on the device) are **not** in 0.7.20.
 
-Estimates (to be replaced by measured numbers in the UI as soon as a pack has some): about 2.9 KB on disk per
-course (2.6 KB zlib course + index), so 10,000 courses about 29 MB on disk, about 50 MB downloaded (rows dropped by
+Estimates (to be replaced by measured numbers in the UI as soon as a pack has some): about 5.1 KB on disk per
+course (WP3 measured 5,095 bytes; the first plan's 2.9 KB was low), so 10,000 courses about 51 MB on disk, about 50 MB downloaded (rows dropped by
 `keep`, maker lookups), about 120 requests, 8-15 minutes.
 
 ### The store format (`coursepack/`, in the data folder)

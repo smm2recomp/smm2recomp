@@ -71,7 +71,7 @@ checks it, recompiles the game code on your computer, and then runs it.
    Play come from: OpenCourse World (recommended; its domain and your token), Nextendo Network (sign in on the page)
    or your own course server. With OpenCourse World or Nextendo, Challenge Modes has both SMM2's Endless Challenge and
    SMM1's 100 Mario Challenge; 100 Mario's runs stay on your device. Below the services you can pick an optional
-   **course pack** (None by default; 10,000 courses, about 29 MB, suggested): archived courses for 100 Mario when your
+   **course pack** (None by default; 10,000 courses, about 51 MB, suggested): archived courses for 100 Mario when your
    service isn't answering or has few hard ones. "Later" asks again at the next start; until you choose, Course World
    has only the courses already on your device. You can change both any time in the menu: **Online** (**Choose a
    service**, and **Offline courses** for the pack).

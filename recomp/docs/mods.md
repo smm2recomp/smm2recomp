@@ -107,8 +107,8 @@ The Online tab, section OFFLINE COURSES:
 | Row | Value | What it does |
 |---|---|---|
 | CHALLENGE COURSES | "OpenCourse World: 37 ready", "Nextendo: 12 ready", "This device: 5 ready", "Course pack: 300 ready", "Not answering: course pack", "TGRCode (slow): 3 ready", "No courses yet"; "Your course server" (`courses=server`: no built-in server, no pack); "OpenCourse World from the next app start" | status only; its description has the held courses per difficulty, the service's and the pack's |
-| COURSE PACK | None, Not downloaded yet, Downloading 42%, Paused at 42%, Ready, 10,000 courses, 29 MB, Stopped: (why), Not there any more | its description: what the pack is for, the attribution, "N played so far" (at 80 % played: "a bigger size brings more") |
-| SIZE | None, 1,000 courses (about 3 MB), 5,000 (about 15 MB), 10,000 (about 29 MB), 25,000 (about 73 MB), 50,000 (about 145 MB); the MB from the pack's measured bytes per course once it has 50 | applied 1.2 s after the ring stops (stepping doesn't start and shrink downloads on the way). From None the first step is the suggested 10,000. With a pack on the device None isn't on the ring (DELETE removes it). More downloads only the difference, fewer deletes from the end |
+| COURSE PACK | None, Not downloaded yet, Downloading 42%, Paused at 42%, Ready, 10,000 courses, 51 MB, Stopped: (why), Not there any more | its description: what the pack is for, the attribution, "N played so far" (at 80 % played: "a bigger size brings more") |
+| SIZE | None, 1,000 courses (about 5 MB), 5,000 (about 26 MB), 10,000 (about 51 MB), 25,000 (about 128 MB), 50,000 (about 255 MB); the MB from the pack's measured bytes per course once it has 50 | applied 1.2 s after the ring stops (stepping doesn't start and shrink downloads on the way). From None the first step is the suggested 10,000. With a pack on the device None isn't on the ring (DELETE removes it). More downloads only the difference, fewer deletes from the end |
 | DOWNLOAD / CANCEL DOWNLOAD 42% | | pause / go on; a cancelled download stays paused when the app comes back from the background |
 | USE IT | When needed / Never | `course_pack_use=fallback` / `never`; there is no "Always" (OWNER_DECISIONS 2) |
 | DELETE THE COURSE PACK | its MB; "Press again to delete" | the first press arms it for 6 s, the second deletes (courses a run has queued stay, in `server/cache/`). Without a built-in server for these settings the `coursepack/` folder is removed directly |
@@ -147,7 +147,7 @@ fetches it again, DELETE forgets it.
 
 **Notices** (the menu's notice line, 12 s; at most one every 5 minutes between all the course notices, `course_notice`
 in `online_setup.c` with `sr_notice_due`; never while the menu is up):
-- "Course pack ready: 10,000 courses (29 MB)." as a download completes; "The course pack's download stopped: (why)";
+- "Course pack ready: 10,000 courses (51 MB)." as a download completes; "The course pack's download stopped: (why)";
 - "OpenCourse World isn't answering, so 100 Mario plays courses from your course pack." as the feed goes down (with no
   pack: "... plays the courses already on this device.");
 - "Not enough free space (needs 79 MB, 50 MB free).";

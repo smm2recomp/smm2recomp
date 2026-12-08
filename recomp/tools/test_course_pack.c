@@ -129,7 +129,7 @@ static void none_yet(void) {
     CHECK(p.state == GCP_NONE && p.size == 0 && p.nsizes == SR_PACK_SIZES, "state %d size %d n %d", p.state, p.size,
           p.nsizes);
     CHECK(!strcmp(p.status, "None"), "status \"%s\"", p.status);
-    CHECK(!strcmp(p.sizes[0], "None") && !strcmp(p.sizes[3], "10,000 courses (about 29 MB)"), "sizes \"%s\" \"%s\"",
+    CHECK(!strcmp(p.sizes[0], "None") && !strcmp(p.sizes[3], "10,000 courses (about 51 MB)"), "sizes \"%s\" \"%s\"",
           p.sizes[0], p.sizes[3]);
     CHECK(p.suggested == 3, "suggested %d", p.suggested);
     CHECK(p.credit && strstr(p.credit, "TheGreatRambler") && strstr(p.credit, "CC BY-NC-SA 4.0"), "credit");
@@ -169,17 +169,17 @@ static void debounce(void) {
 // after room is made the same size is chosen again
 static void no_space(void) {
     fresh();
-    t_free = 50000000;  // (50 MB: 10,000 courses need 29 MB + 50 MB)
+    t_free = 50000000;  // (50 MB: 10,000 courses need 51 MB + 50 MB)
     game_course_pack_set(3, -1);
     t_ms += 1300;
     GameCoursePack p = rows();
     course_pack_tick(t_ms);
     CHECK(n_configure == 0 && n_ready_calls == 0, "not started (%d, %d)", n_configure, n_ready_calls);
-    CHECK(p.state == GCP_ERROR && !strcmp(p.status, "Stopped: Not enough free space (needs 79 MB, 50 MB free)."),
+    CHECK(p.state == GCP_ERROR && !strcmp(p.status, "Stopped: Not enough free space (needs 101 MB, 50 MB free)."),
           "state %d \"%s\"", p.state, p.status);
     CHECK(p.size == 0 && !ini_get("course_pack") && g_mod.course_pack == 0, "not saved: the ring back to None (%d)",
           p.size);
-    CHECK(p.note && strstr(p.note, "10,000 courses (about 29 MB): Not enough free space"), "note \"%s\"",
+    CHECK(p.note && strstr(p.note, "10,000 courses (about 51 MB): Not enough free space"), "note \"%s\"",
           p.note ? p.note : "");
     CHECK(n_notices == 1 && strstr(notices[0], "Not enough free space"), "a notice (%d)", n_notices);
     t_free = 10000000000ull;
