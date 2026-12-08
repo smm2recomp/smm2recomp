@@ -16,6 +16,8 @@
 #include "../../../runtime/net/json.h"
 #include "course_preload.h"
 #include "hundred.h"
+#include "hundred_unlocks.h"
+#include "smm1/smm1_data.h"
 #include <unistd.h>
 
 void bridge_event(const char *what, uint32_t d);  // bridge.c
@@ -208,13 +210,14 @@ static void run_lives_set(uint32_t lives) {
 // Name and best per difficulty for the player's own record (online.c GetUsers). Best = the best clears of SMM2's
 // rules, or with SMM1's rules the number of completed 100 Mario runs on that difficulty (the server's hundred_<d>
 // boards): the menu's "High Score" slot shows that.
-// SMM1's unlocks: Expert opens after a completed Normal run, Super Expert after a completed Expert run (from the
-// server's hundred_<d> boards). RECOMP_MOD_UNLOCK_ALL=1 opens everything (tests); SMM2's rules have no locks.
-static volatile bool unlocked[4] = {true, true, false, false};
+// SMM1's unlocks (hundred_unlocks.h): from the completed runs on the server's hundred_<d> boards, only with SMM1's
+// screens (smm1_data_ready: the flow found its files). RECOMP_MOD_UNLOCK_ALL=1 opens everything (tests).
+static volatile uint32_t won[4];
 
 static bool difficulty_open(int d) {
-    if (!hundred_rules() || (getenv("RECOMP_MOD_UNLOCK_ALL") && atoi(getenv("RECOMP_MOD_UNLOCK_ALL")))) return true;
-    return d < 2 || unlocked[d];
+    bool all = getenv("RECOMP_MOD_UNLOCK_ALL") && atoi(getenv("RECOMP_MOD_UNLOCK_ALL"));
+    uint32_t w[4] = {won[0], won[1], won[2], won[3]};
+    return hundred_difficulty_open(d, w, hundred_rules() && !all && smm1_data_ready());
 }
 
 void mod_account_info(char *name, size_t cap, uint32_t best[4]) {
@@ -232,7 +235,7 @@ void mod_account_info(char *name, size_t cap, uint32_t best[4]) {
             best[d] = (uint32_t)json_num(json_get(json_get(r, "me"), "score"), 0);
             json_free(r);
         }
-    unlocked[2] = best[1] > 0, unlocked[3] = best[2] > 0;
+    for (int d = 0; d < 4; d++) won[d] = best[d];
 }
 
 // The menu's Expert / Super Expert tabs: a locked one doesn't open. A tab handler (main+0x1a22260 / +0x1a22320 /
@@ -251,7 +254,7 @@ static void tab_handler(Cpu *c, int d, uint64_t addr) {
     static const uint64_t handlers[4] = {0x1a22260, 0x1a22320, 0x1a223e0, 0x1a224a0};
     int32_t cur = (int32_t)g32(MAIN_ADDR(0x2c3f618));
     if (cur < 0 || cur > 3 || !difficulty_open(cur)) cur = 0;
-    LOG("[mod] %s is locked: complete a %s run first (%s stays)\n", names[d], names[d - 1], names[cur]);
+    LOG("[mod] %s is locked: needs a completed %s run (%s stays)\n", names[d], names[d - 1], names[cur]);
     uint64_t self = c->x[0];
     s32(MAIN_ADDR(0x2c3f618), (uint32_t)(cur + 1) % 4);
     guest_call_orig(c, MAIN_ADDR(handlers[cur]));

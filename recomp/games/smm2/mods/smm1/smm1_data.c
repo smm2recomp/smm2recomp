@@ -496,6 +496,7 @@ bool smm1_data_open(void) {
     pthread_mutex_unlock(&g_lock);
     return ok;
 }
+bool smm1_data_ready(void) { return __atomic_load_n(&g_state, __ATOMIC_RELAXED) == 1; }
 
 // A model the first generation didn't take (the rescue scene's power-ups, mounts and theme backdrops, added later):
 // from Pack/StaticSkin.pack, else the loose Model/<name>.szs, into the cache the first time it is asked for.
