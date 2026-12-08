@@ -277,7 +277,7 @@ static void *driver(void *arg) {
             int want = tab_via >= 0 ? tab_via : tab_target;
             if (tab_via >= 0 && cur == tab_via) {
                 tab_via = -1, page_stale = false, tab_presses = 0, drv_since = now;
-            } else if (cur == tab_target) {
+            } else if (cur == tab_target && tab_via < 0) {  // (on it with the tab next to it still to pass: not yet)
                 MLOG("bridge: difficulty %d on the menu\n", tab_target);
                 tab_target = -1, tab_presses = 0, drv_since = now;
                 mod_shot("tab", 60), mod_shot("tab", 95);
