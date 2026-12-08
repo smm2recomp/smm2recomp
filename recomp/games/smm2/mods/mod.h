@@ -36,6 +36,8 @@ typedef struct {
     bool ini_found;      // smm2mods.ini was there when the settings were read (a player from before the page)
     bool preload;        // RECOMP_MOD_PRELOAD / preload=: the next Endless courses are fetched ahead (default on;
                          // course_preload.h)
+    bool challenge_service;  // RECOMP_MOD_CHALLENGE / challenge=service: Challenge Modes all the backend's, as before
+                             // 0.7.20 (no split, no 100 Mario with Nextendo / OCW; hybrid.h hy_mode_split)
 } ModSettings;
 extern ModSettings g_mod;
 void mod_settings_load(void);   // once (idempotent)
@@ -49,6 +51,9 @@ void mod_ini_set(const char *key, const char *val);  // smm2mods.ini: replace or
 bool mod_hundred(void);         // the mod answers Course World (the 100 Mario mod is on; hybrid too)
 bool mod_hybrid(void);          // ... while the game's own NEX client is logged in to the backend (hybrid.h)
 bool mod_answers_login(void);   // the mod answers the login too (backend ours: no NEX connection)
+bool mod_part(void);            // split (hybrid.h HyMode.part): the mod answers only the 100 Mario part of Challenge
+                                // Modes, from the built-in server; everything else is the backend's
+int mod_hy_backend(void);       // the backend number hybrid.h's rules take (0 ours, 1 local-nex, 2 nextendo, 3 ocw)
 bool mod_hundred_offered(void); // ... and 100 Mario is offered (ruleset "hundred": the Endless button opens it)
 bool mod_hundred_rules(void);   // ... and the player is in the 100 Mario part now: SMM1's rules
 bool mod_smm2_session(void);    // Challenge Modes is on SMM2's own Endless Challenge (SMM2's rules)
@@ -98,8 +103,7 @@ void endless_note_course(uint64_t data_id, const char *code);  // course.c -> en
 // own id everywhere (own courses, "me"). A secret: never logged.
 void mod_set_backend_pid(uint64_t pid);
 
-// ---- the course supply in split mode (0.7.20, recomp/docs/course-supply.md; supply.c, WP1). WP0 skeleton: these do
-// nothing yet.
+// ---- the course supply in split mode (0.7.20, recomp/docs/course-supply.md; supply.c)
 // Challenge Modes for these settings: 0 no 100 Mario (the backend's own, or the mod off), 1 the mod answers all of it
 // (ours, hybrid), 2 split (the 100 Mario part the mod's, SMM2's Endless the backend's: HyMode.part)
 int mod_challenge(void);
@@ -107,9 +111,12 @@ int mod_challenge(void);
 bool mod_endless_ours_now(void);
 // Harvest (supply_rules.h sr_harvest): a native course download the game just made (the 0x5C000 file, the id it
 // asked for) and a native list's CourseInfo entries go to the hub (PUT /api/remote/<source>/<data_id>/data, POST
-// /api/endless/candidates) on a host thread; never a request to the backend.
+// /api/endless/candidates) on a host thread; never a request to the backend. Both copy what they need at once (the
+// game's buffers are written over by its next request). ring: a NetObj course list (entries, +8 capacity, +0xc head,
+// +0x10 count; 0x548-byte CourseInfo records), read from its head, at most count entries; searched_d: the Endless
+// difficulty searched for, -1 another list (a band hint where the service has no ratings).
 void supply_harvest_file(uint64_t data_id, const void *file, size_t len);
-void supply_harvest_list(uint64_t list_addr, int count);
+void supply_harvest_list(uint64_t ring, int count, int searched_d);
 // The backend's player id for the hub's own-course exclusion (PUT /api/hub/me; from online.c with the backend's own
 // record). A secret: never logged.
 void supply_note_service_pid(int backend, uint64_t pid);

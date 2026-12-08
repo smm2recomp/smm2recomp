@@ -287,12 +287,16 @@ static uint32_t pid_list(uint64_t no, uint64_t pids[MAX_USERS]) {
     return n;
 }
 
+bool endless_answers_users(const uint64_t *pids, uint32_t n);  // endless.c (split: makers of the hub's courses)
 static void get_users_list(Cpu *c) {  // main+0x14d02d0 and +0x14d7780 (GetUsers for listed players)
-    if (!mod_hundred()) { guest_call_orig(c, c->pc); return; }
     uint64_t no = c->x[0], pids[MAX_USERS];
-    netobj_lock(c);
-    uint32_t n = pid_list(no, pids);
-    netobj_unlock(c);
+    uint32_t n = 0;
+    if (mod_hundred() || mod_part()) {
+        netobj_lock(c);
+        n = pid_list(no, pids);
+        netobj_unlock(c);
+    }
+    if (!endless_answers_users(pids, n)) { guest_call_orig(c, c->pc); return; }
     users_answer(c, no, pids, n, "GetUsers", NULL);
 }
 
@@ -425,8 +429,9 @@ static void get_user_or_course(Cpu *c) {
 // main+0x2c4b710 +0x860: the maker's profile setting, copied into the course list's entries +0x830, from the maker's
 // user record +0x98: fill_user sets it) [obs: 0 kept the button grey]. Our server takes likes and comments on every
 // course.
+bool endless_answers_course(uint64_t id);  // endless.c (split: a course the hub dealt, in 100 Mario)
 static void can_rate(Cpu *c) {
-    if (!mod_hundred()) { guest_call_orig(c, c->pc); return; }
+    if (!endless_answers_course(g64(c->x[0] + 0xe8578))) { guest_call_orig(c, c->pc); return; }
     uint64_t no = c->x[0], id = g64(no + 0xe8578);
     netobj_lock(c);
     for (int i = 0; i < 2; i++) {
@@ -442,7 +447,7 @@ static void can_rate(Cpu *c) {
 // answer, main+0x151fd00, sets the course's own-relation value to 3 / 4 / 2 and counts a like on the game's copies),
 // u32 +0xe8554. -> POST /api/courses/<code>/like | boo, DELETE /api/courses/<code>/vote.
 static void post_rating(Cpu *c) {
-    if (!mod_hundred()) { guest_call_orig(c, c->pc); return; }
+    if (!endless_answers_course(g64(c->x[0] + 0xe8548))) { guest_call_orig(c, c->pc); return; }
     uint64_t no = c->x[0], id = g64(no + 0xe8548);
     uint32_t a = g32(no + 0xe8550), b = g32(no + 0xe8554);
     char code[12], path[64];
@@ -466,7 +471,7 @@ static void post_rating(Cpu *c) {
 // clear with its time. Endless plays are counted by the Endless reports.
 bool endless_has_course(uint64_t id, bool clear);  // endless.c
 static void post_play_result(Cpu *c) {
-    if (!mod_hundred()) { guest_call_orig(c, c->pc); return; }
+    if (!endless_answers_course(g64(c->x[0] + 0x8e618))) { guest_call_orig(c, c->pc); return; }
     uint64_t no = c->x[0], id = g64(no + 0x8e618);
     // [obs: a clear in 12.851 s posted 1 / 12851 / 1]: +0x8e624 the time in ms (+0x8e620: not the clear, below)
     uint32_t cleared = g32(no + 0x8e620), time_ms = g32(no + 0x8e624), v2 = g8(no + 0x8e628);
@@ -544,7 +549,7 @@ static void comment_fields(uint64_t no, char *out, size_t cap) {
 // SearchComments / InOrder (94 / 95, main+0x14e8ec0): data id +0x8e680; answer: the ring of comment records at
 // +0x8f410, then +0xe8528 the page, +0xe852c, +0xe852d answered.
 static void search_comments(Cpu *c) {
-    if (!mod_hundred()) { guest_call_orig(c, c->pc); return; }
+    if (!endless_answers_course(g64(c->x[0] + 0x8e680))) { guest_call_orig(c, c->pc); return; }
     uint64_t no = c->x[0], id = g64(no + 0x8e680);
     char code[12], path[64];
     course_code_of(id, code);

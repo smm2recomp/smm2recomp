@@ -140,6 +140,8 @@ static void harvest(void) {
     CHECK(!sr_harvest(0, ours), "ours: no");
     CHECK(!sr_harvest(3, none), "ocw with challenge=service: no");
     CHECK(!sr_harvest(1, part), "local-nex split (tests): no");
+    CHECK(!sr_harvest(7, part), "an unknown backend: no");
+    CHECK(!sr_harvest(3, (HyMode){1, 0, 0, 1}), "part with world (never made by hy_mode_split): no");
 }
 
 static const struct { const char *name; void (*fn)(void); bool todo; } cases[] = {
@@ -151,7 +153,7 @@ static const struct { const char *name; void (*fn)(void); bool todo; } cases[] =
     {"space", space, true},
     {"supply_texts", supply_texts, true},
     {"notices", notices, true},
-    {"harvest", harvest, true},  // (todo: WP1)
+    {"harvest", harvest, false},
 };
 
 int main(int argc, char **argv) {

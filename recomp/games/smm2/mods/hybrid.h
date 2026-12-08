@@ -12,6 +12,9 @@
 // - local-nex: the game's own NEX client against a local test server; course_world=mod makes it hybrid (tests).
 // - ocw: OpenCourse World answers all of it (mods/ocw.c), so the mod answers nothing - as course_world=backend does
 //   for nextendo. Course World, the Endless Challenge and 100 Mario are OCW's own.
+// - split (0.7.20, hy_mode_split): with nextendo's or ocw's Course World (and local-nex with course_world=backend, for
+//   the tests) the mod still answers the 100 Mario part of Challenge Modes, from the built-in server ("the hub"), and
+//   nothing else: Course World, Network Play and SMM2's own Endless Challenge stay the backend's.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -30,9 +33,8 @@ typedef struct {
 // (smm2mods.ini or RECOMP_MOD_COURSES)
 HyMode hy_mode(int backend, bool hundred, const char *course_world, bool courses_set);
 
-// ---- Split routing (0.7.20; the contract is recomp/docs/course-supply.md, "I1"). WP0 skeleton: the bodies in
-// hybrid.c still answer as before the split (part is never set, hy_mod_answers is world); WP1 fills them in, and
-// tools/test_hybrid.c's "todo" cases say what they must do.
+// ---- Split routing (0.7.20; the contract is recomp/docs/course-supply.md, "I1", with its leak list: which request
+// goes where during a 100 Mario run). tools/test_hybrid.c's split_table, mod_answers and feeds cases.
 
 // hy_mode plus the split: part is set for nextendo with Course World the backend's (course_world=backend, or unset
 // with courses= unset) and for ocw - unless challenge_service (challenge=service in smm2mods.ini: the escape hatch,

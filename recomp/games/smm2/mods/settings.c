@@ -21,6 +21,10 @@
 //                                                   course_preload.h)
 //                                online_setup=<w>   the first-start "Online service" page's answer (online_rules.h:
 //                                                   absent or later: it shows; never, or the service chosen: not)
+//   RECOMP_MOD_CHALLENGE=service challenge=service  with Nextendo / OCW: Challenge Modes all the service's, as before
+//                                                   0.7.20 (no 100 Mario). Unset: split - SMM1's 100 Mario Challenge
+//                                                   from the built-in server next to the service's own Endless
+//                                                   Challenge (hybrid.h hy_mode_split, docs/course-supply.md)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +55,7 @@ static void set(const char *key, const char *val) {
     else if (!strcmp(key, "challenge_mode")) g_mod.mode_endless = !strcmp(val, "endless");
     else if (!strcmp(key, "preload")) g_mod.preload = atoi(val) != 0;
     else if (!strcmp(key, "online_setup")) snprintf(g_mod.online_setup, sizeof g_mod.online_setup, "%s", val);
+    else if (!strcmp(key, "challenge")) g_mod.challenge_service = !strcmp(val, "service");
 }
 
 void mod_settings_load(void) {
@@ -86,7 +91,7 @@ void mod_settings_load(void) {
         {"RECOMP_MOD_100MARIO", "hundred"}, {"RECOMP_MOD_SERVER", "server"}, {"RECOMP_MOD_TOKEN", "token"},
         {"RECOMP_MOD_RULESET", "ruleset"},  {"RECOMP_MOD_TIMEOUT_MS", "timeout_ms"}, {"RECOMP_MOD_LOG", "log"},
         {"RECOMP_MOD_COURSES", "courses"},  {"RECOMP_MOD_COURSE_WORLD", "course_world"},
-        {"RECOMP_MOD_PRELOAD", "preload"},
+        {"RECOMP_MOD_PRELOAD", "preload"},  {"RECOMP_MOD_CHALLENGE", "challenge"},
     };
     for (size_t i = 0; i < sizeof envs / sizeof *envs; i++)
         if (getenv(envs[i].env)) set(envs[i].key, getenv(envs[i].env));
@@ -98,12 +103,18 @@ void mod_settings_load(void) {
     cp_verbose = g_mod.log;
     snprintf(g_mod.courses, sizeof g_mod.courses, "%s", os_courses(g_mod.courses, g_mod.courses_set));
     smm2_session = g_mod.mode_endless;  // (the mode used last: its rules from the first menu request on)
-    HyMode m = hy_mode(net_backend(), g_mod.hundred, g_mod.course_world, g_mod.courses_set);
+    HyMode m = hy_mode_split(net_backend(), g_mod.hundred, g_mod.course_world, g_mod.courses_set,
+                             g_mod.challenge_service);
     if (m.hybrid)
         LOG("[mod] hybrid: the game logs in to the %s backend (Network Play); Course World, the Endless Challenge and "
             "100 Mario from the mod\n", net_backend_key(net_backend()));
+    else if (m.part)
+        LOG("[mod] split: Course World, Network Play and SMM2's Endless Challenge from the %s backend; SMM1's 100 Mario "
+            "Challenge from this device (built-in server)%s\n", net_backend_key(net_backend()),
+            strcmp(g_mod.ruleset, "hundred") ? ", but 100 Mario is off (ruleset smm2)" : "");
     else if (net_backend() == NET_BACKEND_NEXTENDO)
-        LOG("[mod] Course World, the Endless Challenge and Network Play from Nextendo Network\n");
+        LOG("[mod] Course World, the Endless Challenge and Network Play from Nextendo Network%s\n",
+            g_mod.challenge_service ? " (challenge=service: no 100 Mario)" : "");
     if (m.world && !strcmp(g_mod.courses, "tgrcode"))
         LOG("[mod] 100 Mario Challenge on: courses from TGRCode (built-in server), ruleset %s\n", g_mod.ruleset);
     else if (m.world && !strcmp(g_mod.courses, "local"))
@@ -122,28 +133,52 @@ void mod_settings_load(void) {
 // can't start, the mod falls back to server= / token=.
 #include "../../../runtime/net/embed_server.h"
 
-static char builtin_feed[16];      // the feed the built-in server started with ("" none yet)
+static char builtin_feed[160];     // the feed the built-in server started with ("" none yet; "local" for no feed)
 static char builtin_url[64], builtin_token[160];  // ... where it answers, its local account's token
 static volatile bool courses_used;  // a request has gone to the course source this session
 const char *mod_builtin_feed(void) { return builtin_feed; }
 bool mod_courses_used(void) { return courses_used; }
 bool mod_server_named(void) { mod_settings_load(); return g_mod.server_set; }
 
+static volatile bool hub_failed;  // split: the built-in server didn't start (no 100 Mario this session: mode())
+static HyMode mode(void);
+
+// The hub's feed for these settings (hybrid.h hy_feed; NULL: no built-in server). OCW's public base from
+// ocw-config.json: its domain (and "ip"), never its token.
+static const char *builtin_feed_for(HyMode m, char *out, size_t cap) {
+    char ocw[160] = "";
+    extern bool ocw_public_base(char *out, size_t cap);  // (ocw.c)
+    if (m.part && net_backend() == NET_BACKEND_OCW) ocw_public_base(ocw, sizeof ocw);
+    return hy_feed(net_backend(), m, g_mod.courses, ocw, out, cap);
+}
+
 static void start_builtin_server(void) {
-    char url[256], token[160], nx_name[64];
+    char url[256], token[160], nx_name[64], feed[160];
     const char *name = getenv("RECOMP_USER_NAME") ? getenv("RECOMP_USER_NAME") : "Player";
     // (nextendo: the local account is named after the Nextendo account, the name Course World shows for the player)
     if (!getenv("RECOMP_USER_NAME") && net_backend() == NET_BACKEND_NEXTENDO &&
         nextendo_username(nx_name, sizeof nx_name) && nx_name[0])
         name = nx_name;
-    bool tgr = !strcmp(g_mod.courses, "tgrcode");
-    if (embed_server_start("server", tgr ? "tgrcode" : NULL, name, url, sizeof url, token, sizeof token)) {
+    HyMode m = mode();
+    if (!builtin_feed_for(m, feed, sizeof feed)) return;
+    EmbedServerConfig cfg = {.dir = "server", .name = name, .feed = feed, .pack_dir = "coursepack", .pack_use = NULL};
+    if (embed_server_start2(&cfg, url, sizeof url, token, sizeof token)) {
         snprintf(g_mod.server, sizeof g_mod.server, "%s", url);
         snprintf(g_mod.token, sizeof g_mod.token, "%s", token);
-        snprintf(builtin_feed, sizeof builtin_feed, "%s", g_mod.courses);
+        snprintf(builtin_feed, sizeof builtin_feed, "%s", feed[0] ? feed : "local");
         snprintf(builtin_url, sizeof builtin_url, "%s", url);
         snprintf(builtin_token, sizeof builtin_token, "%s", token);
-        LOG("[mod] built-in course server on %s (%s)\n", url, tgr ? "courses from TGRCode" : "this device's own courses");
+        // (the feed may name OCW's domain and address: not secret, but nothing of the account either)
+        LOG("[mod] built-in course server on %s (%s)%s\n", url,
+            !strcmp(feed, "tgrcode") ? "courses from TGRCode" : !feed[0] ? "this device's own courses" :
+            !strcmp(feed, "nextendo") ? "courses from your own Nextendo play" : "courses from OpenCourse World",
+            m.part ? ": SMM1's 100 Mario Challenge" : "");
+    } else if (m.part) {
+        // (no library in this build, or it couldn't start: the split's 100 Mario part goes away for the session and
+        // Challenge Modes is all the service's, as before 0.7.20; nothing of 100 Mario may go to the service)
+        hub_failed = true;
+        LOG("[mod] the built-in course server didn't start: no 100 Mario Challenge this session (Challenge Modes is "
+            "the %s backend's own)\n", net_backend_key(net_backend()));
     } else {
         LOG("[mod] the built-in course server didn't start; using server=%s\n", g_mod.server);
     }
@@ -176,24 +211,37 @@ void mod_server_ready(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     mod_settings_load();
     courses_used = true;
-    if (!strcmp(g_mod.courses, "tgrcode") || !strcmp(g_mod.courses, "local")) pthread_once(&once, start_builtin_server);
+    char feed[160];
+    if (builtin_feed_for(mode(), feed, sizeof feed)) pthread_once(&once, start_builtin_server);
 }
 
 // Who answers what, per online backend (hybrid.h, backend.c): with ours the mod answers everything (hundred=1) or
 // nothing; with nextendo the game's own NEX client logs in and Course World is Nextendo's unless the mod has a course
 // source set (course_world=mod, or courses= without course_world=: hybrid); with local-nex only course_world=mod makes
-// it hybrid.
+// it hybrid. Split (0.7.20): with Course World the service's (nextendo, ocw; local-nex with course_world=backend) the
+// mod answers the 100 Mario part of Challenge Modes, unless challenge=service - or the built-in server it needs isn't
+// in this build (Android) or didn't start: then nothing of it, rather than 100 Mario's requests going to the service.
 static HyMode mode(void) {
     mod_settings_load();
-    return hy_mode(net_backend(), g_mod.hundred, g_mod.course_world, g_mod.courses_set);
+    HyMode m = hy_mode_split(net_backend(), g_mod.hundred, g_mod.course_world, g_mod.courses_set,
+                             g_mod.challenge_service);
+#ifndef RECOMP_EMBED_SERVER
+    m.part = false;
+#endif
+    if (hub_failed) m.part = false;
+    return m;
 }
 bool mod_hundred(void) { return mode().world; }
 bool mod_hybrid(void) { return mode().hybrid; }
 bool mod_answers_login(void) { return mode().login; }
+bool mod_part(void) { return mode().part; }
+int mod_hy_backend(void) { return (int)net_backend(); }
 // Challenge Modes: with 100 Mario offered (ruleset=hundred) Course World's Endless Challenge button (relabelled,
 // relabel.c) opens the mode used last: SMM1's 100 Mario Challenge or SMM2's own Endless Challenge; ZL / ZR switch
-// (bridge.c). SMM1's rules apply only in the 100 Mario part; the session flag says the player is in SMM2's.
-bool mod_hundred_offered(void) { return mod_hundred() && !strcmp(g_mod.ruleset, "hundred"); }
+// (bridge.c). SMM1's rules apply only in the 100 Mario part; the session flag says the player is in SMM2's. In split
+// mode the same, with SMM2's Endless the service's own (ruleset=smm2 players keep 100 Mario off: nothing of the
+// split's part is then entered).
+bool mod_hundred_offered(void) { return mod_challenge() != 0 && !strcmp(g_mod.ruleset, "hundred"); }
 bool mod_hundred_rules(void) { return mod_hundred_offered() && !mod_smm2_session(); }
 bool mod_smm2_session(void) { mod_settings_load(); return smm2_session; }
 void mod_set_smm2_session(bool on) {

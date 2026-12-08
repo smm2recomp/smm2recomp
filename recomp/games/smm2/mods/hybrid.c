@@ -18,23 +18,42 @@ HyMode hy_mode(int backend, bool hundred, const char *course_world, bool courses
     }
 }
 
-// ---- split routing (hybrid.h; recomp/docs/course-supply.md "I1"). WP0 skeleton: answers as before the split; WP1
-// fills these in.
+// ---- split routing (hybrid.h; recomp/docs/course-supply.md "I1"): the service keeps Course World, Network Play and
+// SMM2's own Endless Challenge, the mod answers only the 100 Mario part of Challenge Modes (its run on the hub).
 HyMode hy_mode_split(int backend, bool hundred, const char *course_world, bool courses_set, bool challenge_service) {
-    (void)challenge_service;
-    return hy_mode(backend, hundred, course_world, courses_set);  // (TODO WP1: part for nextendo-backend and ocw)
+    HyMode m = hy_mode(backend, hundred, course_world, courses_set);
+    const char *cw = course_world ? course_world : "";
+    bool split;
+    switch (backend) {
+    case 1: split = !strcmp(cw, "backend"); break;                         // local-nex: asked for (the leak test)
+    case 2: split = !m.world && (!strcmp(cw, "backend") || !courses_set); break;  // nextendo: Course World theirs
+    case 3: split = true; break;                                           // ocw: always (it has no mod path)
+    default: split = false;                                                // ours: the mod's whole path or nothing
+    }
+    if (split && !challenge_service) m.part = true;  // (challenge=service: all of it the service's, as before 0.7.20)
+    return m;
 }
 
 bool hy_mod_answers(HyMode m, HyKind kind, bool hundred_part, bool mod_course) {
-    (void)kind, (void)hundred_part, (void)mod_course;
-    return m.world;  // (TODO WP1: the part rules)
+    if (m.world) return true;
+    if (!m.part) return false;
+    switch (kind) {
+    case HY_RUN: return hundred_part;
+    case HY_COURSE: return hundred_part && mod_course;  // (a course of the service's own, even in 100 Mario: theirs)
+    default: return false;                              // (Course World, the config, the own record: the service's)
+    }
 }
 
 const char *hy_feed(int backend, HyMode m, const char *courses, const char *ocw_base, char *out, size_t cap) {
-    (void)backend, (void)m, (void)ocw_base;
-    // (what the built-in server is started with today, settings.c start_builtin_server; TODO WP1: ocw, nextendo)
     const char *c = courses ? courses : "";
-    if (strcmp(c, "tgrcode") && strcmp(c, "local")) return NULL;
+    if (m.part) {  // (the hub's feed follows the service, whatever courses= says)
+        if (backend == 2) snprintf(out, cap, "nextendo");  // (push only: the player's own native play)
+        else if (backend == 3 && ocw_base && *ocw_base) snprintf(out, cap, "ocw:%s", ocw_base);
+        else snprintf(out, cap, "%s", "");                // (no domain known, or local-nex: held courses and the pack)
+        return out;
+    }
+    if (!m.world) return NULL;  // (the mod off, or challenge=service: no hub)
+    if (strcmp(c, "tgrcode") && strcmp(c, "local")) return NULL;  // (courses=server: the player's own server)
     snprintf(out, cap, "%s", !strcmp(c, "tgrcode") ? "tgrcode" : "");
     return out;
 }

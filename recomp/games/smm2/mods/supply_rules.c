@@ -41,4 +41,6 @@ void sr_supply_text(const char *feed, int feed_state, unsigned ready, unsigned p
 
 bool sr_notice_due(uint64_t now_s, uint64_t *last_s) { (void)now_s, (void)last_s; return false; }  // (TODO WP7)
 
-bool sr_harvest(int backend, HyMode m) { (void)backend, (void)m; return false; }  // (TODO WP1)
+// (WP1) Only the services' own play: on ours or in hybrid every course came from the hub already, and local-nex is
+// the test server, whose courses are no one's.
+bool sr_harvest(int backend, HyMode m) { return m.part && !m.world && (backend == 2 || backend == 3); }

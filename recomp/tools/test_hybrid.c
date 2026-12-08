@@ -1,7 +1,6 @@
 // Tests for games/smm2/mods/hybrid.c: which parts of Course World the mod answers for each online backend. Run by
 // tools/test_hybrid.sh.
-// Usage: test_hybrid [--todo] [case...]   (no case: all of them but the "todo" ones, which --todo adds: the
-// split's, 0.7.20, until WP1 has done them)
+// Usage: test_hybrid [--todo] [case...]   (no case: all of them but the "todo" ones, which --todo adds; none now)
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -66,8 +65,7 @@ static void mode_edges(void) {
           m.login, m.hybrid);
 }
 
-// ---- split routing (0.7.20, recomp/docs/course-supply.md "I1"). These are WP1's: "todo" until hybrid.c does them
-// (run them with --todo, or by name).
+// ---- split routing (0.7.20, recomp/docs/course-supply.md "I1")
 
 // (backend, hundred, course_world, courses_set, challenge=service) -> {world, login, hybrid, part}
 static void split_table(void) {
@@ -144,12 +142,45 @@ static void feeds(void) {
     }
 }
 
+// every combination: part never comes with world, login or hybrid (the service logs in, the mod answers no Course
+// World), challenge=service never gives part, and without part hy_mode_split is hy_mode
+static void split_exclusive(void) {
+    static const char *const cws[] = {"", "mod", "backend", "bogus", NULL};
+    for (int b = -1; b <= 4; b++)
+        for (int h = 0; h < 2; h++)
+            for (int k = 0; k < 5; k++)
+                for (int set = 0; set < 2; set++)
+                    for (int svc = 0; svc < 2; svc++) {
+                        HyMode m = hy_mode_split(b, h, cws[k], set, svc), o = hy_mode(b, h, cws[k], set);
+                        CHECK(!m.part || (!m.world && !m.login && !m.hybrid), "part with world/login/hybrid: %d %d %s %d %d",
+                              b, h, cws[k] ? cws[k] : "NULL", set, svc);
+                        CHECK(!(svc && m.part), "challenge=service gave part: %d %d %s %d", b, h, cws[k] ? cws[k] : "NULL",
+                              set);
+                        CHECK(m.world == o.world && m.login == o.login && m.hybrid == o.hybrid,
+                              "hy_mode_split differs from hy_mode: %d %d %s %d %d", b, h, cws[k] ? cws[k] : "NULL", set,
+                              svc);
+                    }
+}
+
+// NULL strings count as unset / unknown: courses NULL is "", an OCW base NULL is none known
+static void feed_edges(void) {
+    char out[8];
+    const char *got = hy_feed(3, (HyMode){0, 0, 0, 1}, NULL, NULL, out, sizeof out);
+    CHECK(got && !strcmp(got, ""), "hy_feed(3, part, NULL, NULL) = %s, want \"\"", got ? got : "NULL");
+    got = hy_feed(0, (HyMode){1, 1, 0, 0}, NULL, NULL, out, sizeof out);
+    CHECK(!got, "hy_feed(0, world, NULL courses) = %s, want NULL (no courses= resolved: no hub)", got ? got : "NULL");
+    got = hy_feed(3, (HyMode){0, 0, 0, 1}, NULL, "https://a-very-long-domain.example", out, sizeof out);
+    CHECK(got && strlen(got) < sizeof out, "hy_feed: a feed longer than out must be cut, got %s", got ? got : "NULL");
+}
+
 static const struct { const char *name; void (*fn)(void); bool todo; } cases[] = {
     {"mode_table", mode_table, false},
     {"mode_edges", mode_edges, false},
-    {"split_table", split_table, true},  // (todo: WP1)
-    {"mod_answers", mod_answers, true},
-    {"feeds", feeds, true},
+    {"split_table", split_table, false},
+    {"mod_answers", mod_answers, false},
+    {"feeds", feeds, false},
+    {"split_exclusive", split_exclusive, false},
+    {"feed_edges", feed_edges, false},
 };
 
 int main(int argc, char **argv) {

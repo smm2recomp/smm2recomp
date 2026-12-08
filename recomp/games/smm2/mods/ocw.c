@@ -137,6 +137,15 @@ void game_modules_loaded(void) {
 
 bool ocw_active(void) { return g_ocw.active; }
 
+// The built-in server's OCW feed (settings.c, hybrid.h hy_feed): "https://<domain>", or "https://<domain>@<ip>" with an
+// "ip" here, for OCW's public course list and files (no login). Never the token. False: no usable domain.
+bool ocw_public_base(char *out, size_t cap) {
+    if (cap) out[0] = 0;
+    if (!g_ocw.active || !g_ocw.domain[0]) return false;
+    snprintf(out, cap, "https://%s%s%s", g_ocw.domain, g_ocw.ip[0] ? "@" : "", g_ocw.ip);
+    return true;
+}
+
 // ---- the next Endless courses ahead (course_preload.h, issue #61). The game asks OCW for 10 courses a search and
 // plays them in order; each one's download is the game's own GetObject: DataStore PrepareGetObject over its NEX
 // connection, then an HTTP GET of the file. While a course is played, the files of the next CP_DEPTH in its list are

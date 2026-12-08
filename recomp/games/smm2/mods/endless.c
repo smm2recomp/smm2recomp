@@ -15,6 +15,7 @@
 #include "mod.h"
 #include "../../../runtime/net/json.h"
 #include "course_preload.h"
+#include "hybrid.h"
 #include "endless_history.h"
 #include "hundred.h"
 #include "hundred_unlocks.h"
@@ -99,10 +100,60 @@ static uint64_t pid_of_maker_id(const char *maker_id);
 static volatile uint64_t backend_pid;  // hybrid: the player id in the backend's own record of the player (secret)
 
 void mod_set_backend_pid(uint64_t pid) {
-    // Hybrid (online.c GetUsers (own)): the game's NEX client is logged in, and its own record of the player carries
-    // the backend's player id. Course World compares it with the owners of courses ("my course") and the rows of
-    // lists ("me"), so the player's own maker on our server gets that id too (pid_of_maker_id). Never logged.
-    if (mod_hybrid() && pid) backend_pid = pid;
+    // Hybrid and split (online.c GetUsers (own)): the game's NEX client is logged in, and its own record of the player
+    // carries the backend's player id. Course World compares it with the owners of courses ("my course") and the rows
+    // of lists ("me"), so the player's own maker on our server gets that id too (pid_of_maker_id). Never logged.
+    if ((mod_hybrid() || mod_part()) && pid) backend_pid = pid;
+}
+
+// ---- split routing (hybrid.h, docs/course-supply.md "the leak list"): who answers each wrapper. With the mod's whole
+// path (ours, hybrid) every one is the mod's; in split mode a run request is the mod's only in the 100 Mario part, and
+// a course request only for a course the hub dealt (in the 100 Mario part too): everything else goes to the service,
+// and nothing of a 100 Mario run does. The courses the hub dealt this session (its lists and next courses), so a
+// course request about one is known as the hub's before the run has started it (the game downloads the file first).
+#define DEALT_MAX 512
+static uint32_t dealt[DEALT_MAX];
+static int ndealt;
+static void note_dealt(uint64_t id) {  // (state_lock held)
+    for (int i = 0; i < ndealt && i < DEALT_MAX; i++)
+        if (dealt[i] == (uint32_t)id) return;
+    dealt[ndealt++ % DEALT_MAX] = (uint32_t)id;
+}
+static bool hub_course(uint64_t id) {
+    if (!id) return false;
+    bool v = false;
+    pthread_mutex_lock(&state_lock);
+    for (int i = 0; i < ndealt && i < DEALT_MAX && !v; i++) v = dealt[i] == (uint32_t)id;
+    for (int d = 0; d < 4 && !v; d++) v = runs[d].current == id || runs[d].started == id || runs[d].last_done == id;
+    pthread_mutex_unlock(&state_lock);
+    return v;
+}
+static HyMode mode_now(void) { return (HyMode){mod_hundred(), mod_answers_login(), mod_hybrid(), mod_part()}; }
+static bool answers_run(void) { return hy_mod_answers(mode_now(), HY_RUN, mod_hundred_rules(), false); }
+static bool answers_course(uint64_t id) {
+    HyMode m = mode_now();
+    if (m.world) return true;
+    return hy_mod_answers(m, HY_COURSE, mod_hundred_rules(), hub_course(id));
+}
+// ... the course a run of the mod's is on (a request that names no course: the list info, the id check)
+static uint64_t run_course(void) {
+    uint64_t id = 0;
+    pthread_mutex_lock(&state_lock);
+    for (int d = 0; d < 4 && !id; d++) id = runs[d].started ? runs[d].started : runs[d].current;
+    pthread_mutex_unlock(&state_lock);
+    return id;
+}
+// world.c: a course request (rating, play result, comments) about this course is the mod's
+bool endless_answers_course(uint64_t id) { return answers_course(id); }
+// world.c: a GetUsers for these players is the mod's (split: every one a maker of the hub's courses, in 100 Mario)
+static bool maker_known(uint64_t pid);
+bool endless_answers_users(const uint64_t *pids, uint32_t n) {
+    HyMode m = mode_now();
+    if (m.world) return true;
+    if (!m.part || !mod_hundred_rules() || !n) return false;
+    for (uint32_t i = 0; i < n; i++)
+        if (!maker_known(pids[i])) return false;
+    return true;
 }
 
 uint64_t mod_player_pid(void) {
@@ -162,6 +213,14 @@ static uint64_t maker_pid(const char *maker_id, const char *name) {
     snprintf(makers[i].maker_id, sizeof makers[i].maker_id, "%s", maker_id ? maker_id : "");
     pthread_mutex_unlock(&state_lock);
     return pid;
+}
+
+static bool maker_known(uint64_t pid) {
+    bool v = false;
+    pthread_mutex_lock(&state_lock);
+    for (int i = 0; i < nmakers && !v; i++) v = makers[i].pid == pid;
+    pthread_mutex_unlock(&state_lock);
+    return v;
 }
 
 static void maker_name(uint64_t pid, char *out, size_t cap) {
@@ -381,11 +440,27 @@ static void wrapper_before(Cpu *c, uint64_t off, uint64_t no, bool native) {
     if (off == 0x14dbae0) reserve_park(c, no, true);
 }
 
+// Harvest (supply.c; split on Nextendo / OCW only, supply_rules.h sr_harvest): what the game's own request just brought
+// goes to the hub too - a course file it downloaded, the courses of a list it was given. Nothing is asked of the
+// service for it.
+static void harvest(uint64_t off, uint64_t no) {
+    if (off == 0x14de010) {
+        uint64_t id = g64(no + NO_DL_ID), dest = g64(no + NO_DL_BUFFER);
+        // (only a whole course file: its header says SCDL, as the game's own check reads it)
+        if (dest && !memcmp((const void *)(uintptr_t)(dest + 0xc), "SCDL", 4))
+            supply_harvest_file(id, (const void *)(uintptr_t)dest, 0x5c000);
+    } else if (off == 0x14d8550 || off == 0x14dbae0) {
+        bool endless = off == 0x14d8550 && g32(no + NO_SEARCH_TYPE) == 0xE;
+        supply_harvest_list(no + NO_COURSES, 100, endless ? (int)req_diff(no, NO_SEARCH_DIFF) : -1);
+    }
+}
+
 static void wrapper_after(Cpu *c, const char *name, uint64_t off, uint64_t no, uint64_t t0, bool native) {
     uint32_t status = g32(no + NO_STATUS);
     bool ok = status == 0 && (uint8_t)c->x[0] == wrapper_ok();
     if (off == 0x14dbae0) reserve_park(c, no, false);
     if (native && off == 0x14de010) ocw_preload_after((uint32_t)g64(no + NO_DL_ID), ok);
+    if (native && ok && mod_part()) harvest(off, no);
     if (off == 0x14d8550 && g32(no + NO_SEARCH_TYPE) == 0xE && ok) capture_list(c, no);
     else if (off == 0x14d8550) cp_clear("Course World"), endless_reserve_drop("Course World");  // (Endless was left)
     if (off == 0x14ed360 || off == 0x14ed4a0) {
@@ -401,11 +476,13 @@ static void wrapper_after(Cpu *c, const char *name, uint64_t off, uint64_t no, u
          t_since(t0));
 }
 
-#define WRAPPER(name, off)                                                                       \
+// mine: whether the mod answers this request (no_: NetObj), by the leak list's kinds (answers_run, answers_course)
+#define WRAPPER(name, off, mine)                                                                 \
     static void name##_impl(Cpu *c, uint64_t no);                                                \
     static void name(Cpu *c) {                                                                   \
         uint64_t no_ = c->x[0], t0_ = plat_now_ns();                                             \
-        bool native_ = !mod_hundred();                                                           \
+        (void)no_;                                                                               \
+        bool native_ = !(mine);                                                                  \
         wrapper_before(c, off, no_, native_);                                                    \
         if (native_) guest_call_orig(c, MAIN_ADDR(off));                                         \
         else name##_impl(c, no_);                                                                \
@@ -418,6 +495,11 @@ static void wrapper_after(Cpu *c, const char *name, uint64_t off, uint64_t no, u
 // The server keeps a run slot per ruleset and difficulty ("runs": SMM2's, "hundred_runs": 100 Mario's); the last
 // status of both, so a Challenge Modes switch shows the other mode's runs at once.
 static struct slot { bool held, complete; uint32_t lives, clears, coins, score, goal; } slots[2][4];
+// Split mode: SMM2's runs are the service's own, as its GetEndlessModeStatus wrote them (the record's bytes, kept as
+// the game's converter made them); a switch to SMM2's Endless puts them back (write_record).
+#define RECORD_SIZE 0x38
+static uint8_t native_rec[4][RECORD_SIZE];
+static bool native_known;
 
 static void read_slot(Json *run, struct slot *s) {
     bool active = json_bool(json_get(run, "active"), false);
@@ -442,6 +524,15 @@ static uint8_t start_lives(uint32_t d) {
 }
 
 static void write_record(uint64_t r, uint32_t d) {
+    if (mod_part() && !hundred_rules()) {  // (split, SMM2's Endless: the service's record as it gave it, or none)
+        pthread_mutex_lock(&state_lock);
+        uint8_t rec[RECORD_SIZE];
+        memcpy(rec, native_rec[d], RECORD_SIZE);
+        bool known = native_known;
+        pthread_mutex_unlock(&state_lock);
+        if (known) memcpy((void *)(uintptr_t)r, rec, RECORD_SIZE);
+        return;
+    }
     pthread_mutex_lock(&state_lock);
     struct slot s = slots[hundred_rules()][d];
     runs[d].coins = s.coins, runs[d].score = s.score, runs[d].complete = s.complete, runs[d].goal = s.goal;
@@ -462,8 +553,42 @@ static void write_record(uint64_t r, uint32_t d) {
     s8(r + 0x30, cont ? lv : 0);
 }
 
-WRAPPER(get_status, 0x14ec2d0) {
+// Split mode: both - the game's own request first (SMM2's runs, the service's; an error there is ignored, its runs
+// then shown as none), then the hub's (100 Mario's). Status is only read on the service.
+static bool native_status(Cpu *c, uint64_t no) {
+    uint64_t args[8];
+    memcpy(args, c->x, sizeof args);
+    guest_call_orig(c, MAIN_ADDR(0x14ec2d0));
+    bool ok = g32(no + NO_STATUS) == 0 && (uint8_t)c->x[0] == wrapper_ok();
+    memcpy(c->x, args, sizeof args);
+    netobj_lock(c);
+    bool have = g64(no + NO_RECORDS) && g32(no + NO_RECORDS_COUNT) >= 4;
+    pthread_mutex_lock(&state_lock);
+    for (uint32_t d = 0; d < 4; d++) {
+        if (ok && have) memcpy(native_rec[d], (const void *)(uintptr_t)record(no, d), RECORD_SIZE);
+        else memset(native_rec[d], 0, RECORD_SIZE), native_rec[d][0] = 1, native_rec[d][0x11] = d < 2 ? 5 : d < 3 ? 15 : 30;
+    }
+    native_known = true;
+    pthread_mutex_unlock(&state_lock);
+    netobj_unlock(c);
+    if (!ok) LOG("[mod] GetEndlessModeStatus: the service's failed (status %u); SMM2's runs shown as none\n",
+                 g32(no + NO_STATUS));
+    return ok;
+}
+
+WRAPPER(get_status, 0x14ec2d0, mod_hundred() || mod_part()) {
+    if (mod_part()) native_status(c, no);
     Json *st = srv_call("GET", "/api/endless", NULL, NULL);
+    if (!st && mod_part()) {  // (the hub not answering: SMM2's runs still shown; 100 Mario's as none)
+        pthread_mutex_lock(&state_lock);
+        memset(slots[1], 0, sizeof slots[1]);
+        pthread_mutex_unlock(&state_lock);
+        netobj_lock(c);
+        for (uint32_t d = 0; d < 4; d++) write_record(record(no, d), d);
+        netobj_unlock(c);
+        finish(c, no, true, 0);
+        return;
+    }
     if (!st) { finish(c, no, false, 2); return; }
     bool both = json_get(st, "hundred_runs") != NULL;  // (an older server: one slot, its run says the ruleset)
     pthread_mutex_lock(&state_lock);
@@ -613,6 +738,7 @@ static void *prefetch_thread(void *arg) {
         smm2_shader_hint_course(json_str(json_get(m, "style"), ""), (int)json_num(json_get(m, "theme"), 0), -1);
         pthread_mutex_lock(&state_lock);
         if (!runs[d].started) runs[d].current = id;
+        note_dealt(id);
         pthread_mutex_unlock(&state_lock);
         MLOG("next course (%s): %s %s\n", DIFF[d], json_str(json_get(m, "code"), ""), json_str(json_get(m, "name"), ""));
     }
@@ -675,7 +801,7 @@ void endless_prepare_run(int d, bool resume) {
 
 // ---- InitEndlessMode: New Game
 
-WRAPPER(init_run, 0x14ece20) {
+WRAPPER(init_run, 0x14ece20, answers_run()) {
     uint32_t d = req_diff(no, NO_DIFF);
     char path[64], body[64];
     snprintf(path, sizeof path, "/api/endless/%s/start?ruleset=%s", DIFF[d], RULESET());
@@ -701,12 +827,30 @@ WRAPPER(init_run, 0x14ece20) {
 
 // ---- GetEndlessModePlayInfo: the history rings (the map's dots)
 
-WRAPPER(get_play_info, 0x14ed750) {
+WRAPPER(get_play_info, 0x14ed750, mod_hundred() || mod_part()) {
     // (with 100 Mario offered, the other mode's histories too: a Challenge Modes switch puts them in the rings, #67)
     int cur = hundred_rules();
-    bool both = mod_hundred_offered();
+    bool both = mod_hundred_offered(), split = mod_part();
+    if (split) {  // (SMM2's histories are the service's: its own request first, as status; an error leaves them empty)
+        uint64_t args[8];
+        memcpy(args, c->x, sizeof args);
+        guest_call_orig(c, MAIN_ADDR(0x14ed750));
+        bool ok = g32(no + NO_STATUS) == 0 && (uint8_t)c->x[0] == wrapper_ok();
+        memcpy(c->x, args, sizeof args);
+        struct endless_history got[4];
+        netobj_lock(c);
+        for (uint32_t d = 0; d < 4; d++) {
+            got[d] = (struct endless_history){.known = true};
+            if (ok && netobj_ring(no, d)) ring_read(netobj_ring(no, d), &got[d]);
+        }
+        netobj_unlock(c);
+        pthread_mutex_lock(&state_lock);
+        for (int d = 0; d < 4; d++) hist[d][0] = got[d];
+        pthread_mutex_unlock(&state_lock);
+        if (!ok) LOG("[mod] GetEndlessModePlayInfo: the service's failed; SMM2's histories shown as none\n");
+    }
     for (int m = 0; m < 2; m++) {
-        if (m != cur && !both) continue;
+        if ((m != cur && !both) || (split && m == 0)) continue;
         for (int d = 0; d < 4; d++) {
             char path[64];
             snprintf(path, sizeof path, "/api/endless/%s/history?ruleset=%s", DIFF[d], m ? "hundred" : "smm2");
@@ -731,7 +875,7 @@ WRAPPER(get_play_info, 0x14ed750) {
 
 // ---- GetEndlessModeRank: the player's place on the difficulty's board
 
-WRAPPER(get_rank, 0x14eddc0) {
+WRAPPER(get_rank, 0x14eddc0, answers_run()) {
     uint32_t d = req_diff(no, NO_DIFF);
     char path[96];
     snprintf(path, sizeof path, "/api/rankings/%s_%s?limit=1", hundred_rules() ? "hundred" : "endless", DIFF[d]);
@@ -959,7 +1103,9 @@ static void search_with_reserve(Cpu *c, uint64_t no, bool native) {
 
 static void search_courses(Cpu *c) {
     uint64_t no = c->x[0], t0 = plat_now_ns();
-    bool native = !mod_hundred();
+    // (the Endless search is a run request; Course World's lists are the service's in split mode: no native search for
+    // 100 Mario in 0.7.20, and none of the hub's in Course World)
+    bool native = !(g32(no + NO_SEARCH_TYPE) == 0xE ? answers_run() : mod_hundred());
     wrapper_before(c, 0x14d8550, no, native);
     if (g32(no + NO_SEARCH_TYPE) == 0xE && reserve_wanted(native)) search_with_reserve(c, no, native);
     else if (native) guest_call_orig(c, MAIN_ADDR(0x14d8550));
@@ -989,6 +1135,9 @@ static void search_courses_impl(Cpu *c, uint64_t no) {
         Json *m = json_at(list, i);
         uint32_t id;
         if (!code_to_data_id(json_str(json_get(m, "code"), ""), &id)) continue;
+        pthread_mutex_lock(&state_lock);
+        note_dealt(id);  // (the hub's: a course request about it is the mod's, split.)
+        pthread_mutex_unlock(&state_lock);
         fill_course(entries + (uint64_t)COURSE_ENTRY * count++, m, id, d);
         MLOG("  course %u: %s %s\n", count, json_str(json_get(m, "code"), ""), json_str(json_get(m, "name"), ""));
     }
@@ -1006,14 +1155,14 @@ static void search_courses_impl(Cpu *c, uint64_t no) {
 // clear), a list for a course (ring at +0xe85a0, 0x18-byte entries), and a check on an id (+0x141480 -> u32 result
 // at +0x141604, 0 = fine). Answered empty: no records, an empty list, the check passes. Not connected, the game
 // shows a communication error at times (it doesn't need them to play).
-WRAPPER(course_list_info, 0x14ec0d0) {
+WRAPPER(course_list_info, 0x14ec0d0, answers_course(run_course())) {
     netobj_lock(c);
     s64(no + 0xe85ac, 0);  // head 0, count 0
     netobj_unlock(c);
     finish(c, no, true, 0);
 }
 
-WRAPPER(id_check, 0x14f17a0) {
+WRAPPER(id_check, 0x14f17a0, answers_course(g64(no_ + 0x141480))) {
     netobj_lock(c);
     s32(no + 0x141604, 0);
     netobj_unlock(c);
@@ -1022,7 +1171,7 @@ WRAPPER(id_check, 0x14f17a0) {
 
 // The course's comments (SearchCommentsInOrder, read while a course plays): none. Ring of 0x390-byte comments at
 // +0x8f410; +0xe8528 / +0xe852c / +0xe852d: the request it answered and "answered".
-WRAPPER(course_comments, 0x14e8ec0) {
+WRAPPER(course_comments, 0x14e8ec0, answers_course(g64(no_ + 0x8e680))) {
     netobj_lock(c);
     s64(no + 0x8f41c, 0);  // head 0, count 0
     s32(no + 0xe8528, g32(no + 0x737a8));
@@ -1038,10 +1187,8 @@ WRAPPER(course_comments, 0x14e8ec0) {
 // +0x74760); the answer goes to the course list ring at +0x30780, as for a search. From GET /api/courses/<code>.
 // (A Super World has up to 40 courses.)
 #define GET_COURSES_MAX 64
-WRAPPER(get_courses, 0x14dbae0) {
-    uint64_t ids[GET_COURSES_MAX];
+static uint32_t get_courses_ids(uint64_t no, uint64_t ids[GET_COURSES_MAX]) {
     uint32_t n = 0;
-    netobj_lock(c);
     // (a node's link is at p: its id at p - 8, the next link at p + 8; the list's own link, at +0x74750, ends it. The
     // first id is the first node's, as the original reads them [obs main+0x14dbb8c].)
     uint64_t end = no + 0x74750, p = g64(no + 0x74758);
@@ -1049,6 +1196,22 @@ WRAPPER(get_courses, 0x14dbae0) {
         ids[n++] = g64(p - 8);
         p = g64(p + 8);
     }
+    return n;
+}
+// (split: the mod's only when every course asked for is the hub's, in 100 Mario; read without the lock, as a guess:
+// the answer reads them again under it)
+static bool get_courses_mine(uint64_t no) {
+    if (mod_hundred()) return true;
+    uint64_t ids[GET_COURSES_MAX];
+    uint32_t n = get_courses_ids(no, ids);
+    bool all = n > 0;
+    for (uint32_t i = 0; i < n && all; i++) all = answers_course(ids[i]);
+    return all;
+}
+WRAPPER(get_courses, 0x14dbae0, get_courses_mine(no_)) {
+    uint64_t ids[GET_COURSES_MAX];
+    netobj_lock(c);
+    uint32_t n = get_courses_ids(no, ids);
     netobj_unlock(c);
     Json *metas[GET_COURSES_MAX] = {0};
     for (uint32_t i = 0; i < n; i++) {
@@ -1078,7 +1241,7 @@ WRAPPER(get_courses, 0x14dbae0) {
 // downloaded course fails its own validity check (main+0xfcab10 in the download job; then "The course data is
 // corrupt."). In an Endless run the course is reported to the server as broken (it leaves the run's queue) and the
 // bridge answers the window and goes on.
-WRAPPER(course_post, 0x14f2910) {
+WRAPPER(course_post, 0x14f2910, answers_course(g64(no_ + 0x141480))) {
     uint64_t id = g64(no + 0x141480);
     LOG("[mod] course %llu reported broken by the game (kind %u)\n", (unsigned long long)id, g8(no + 0x141518));
     int d = -1;
@@ -1155,7 +1318,7 @@ static uint32_t crc32(const uint8_t *p, size_t n) {
     return c ^ 0xFFFFFFFFu;
 }
 
-WRAPPER(get_course_file, 0x14de010) {
+WRAPPER(get_course_file, 0x14de010, answers_course(g64(no_ + NO_DL_ID))) {
     uint64_t id = g64(no + NO_DL_ID), dest = g64(no + NO_DL_BUFFER);
     char code[12], path[96];
     code_of(id, code);
@@ -1243,7 +1406,7 @@ void endless_miss_demo(void) {
     g_miss_demo = true;
 }
 
-WRAPPER(start_course, 0x14ecf30) {
+WRAPPER(start_course, 0x14ecf30, answers_run()) {
     uint32_t d = req_diff(no, NO_DIFF);
     uint64_t id = g64(no + NO_COURSE_ID);
     pthread_mutex_lock(&state_lock);
@@ -1340,7 +1503,7 @@ static bool player_look(struct hundred_look *out) {
 
 // ---- DominateEndlessModeCourse: a clear (pending 1-Ups, coins, score with the time bonus)
 
-WRAPPER(clear_course, 0x14ed120) {
+WRAPPER(clear_course, 0x14ed120, answers_run()) {
     uint32_t d = req_diff(no, NO_DIFF);
     uint64_t id = g64(no + NO_CLEAR_ID);
     uint32_t pending = g8(no + NO_PENDING), coins = g8(no + NO_COINS), score = g32(no + NO_SCORE);
@@ -1384,7 +1547,7 @@ WRAPPER(clear_course, 0x14ed120) {
 
 // ---- PassEndlessModeCourse: a skip (free under SMM1's rules; the server knows the ruleset)
 
-WRAPPER(skip_course, 0x14ed5e0) {
+WRAPPER(skip_course, 0x14ed5e0, answers_run()) {
     uint32_t d = req_diff(no, NO_DIFF);
     uint64_t id = g64(no + NO_COURSE_ID);
     char code[12], path[64], body[160];
@@ -1429,7 +1592,7 @@ static void post_simple(Cpu *c, uint64_t no, const char *what) {
     finish(c, no, j != NULL, 2);
 }
 
-WRAPPER(suspend_run, 0x14ed360) {
+WRAPPER(suspend_run, 0x14ed360, answers_run()) {
     if (endless_run_complete(req_diff(no, NO_DIFF))) {  // (a won run left by its result screen's Quit: nothing to keep)
         LOG("[mod] suspend of a won run (%s): answered locally\n", DIFF[req_diff(no, NO_DIFF)]);
         finish(c, no, true, 0);
@@ -1439,7 +1602,7 @@ WRAPPER(suspend_run, 0x14ed360) {
     post_simple(c, no, "suspend");
     bridge_event("suspend", req_diff(no, NO_DIFF));
 }
-WRAPPER(finish_run, 0x14ed4a0) { post_simple(c, no, "finish"); }
+WRAPPER(finish_run, 0x14ed4a0, answers_run()) { post_simple(c, no, "finish"); }
 
 // The run as the flow sees it (hundred.h hundred_run_status): from the last server answers, no network here.
 void endless_fill_status(struct hundred_status *out, int active_d) {

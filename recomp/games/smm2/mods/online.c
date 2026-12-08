@@ -11,6 +11,9 @@
 // the login sequence's requests go to the backend (mod_answers_login() is false); Course World's other requests stay
 // the mod's (mod_hundred()). Two answers are merged: the application config (the backend's, with the Endless
 // Challenge switched on) and the player's own record (the backend's, with our Endless bests and unlocks).
+// Split (hybrid.h, 0.7.20: nextendo / ocw with Course World theirs): nothing is merged - the config and the record are
+// the service's as it sent them (its Endless is on in its own config, and its record's SMM2 Endless bests stay); only
+// the record's player id is taken (get_my_user).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -308,6 +311,20 @@ static void get_my_user(Cpu *c) {
     if (!mod_answers_login()) {
         uint64_t self = c->x[0];
         guest_call_orig(c, MAIN_ADDR(0x14d5cd0));
+        // Split (hybrid.h): the service's record stays exactly as it wrote it - no 100 Mario bests merged in (they
+        // would write over SMM2 Endless bests of the service's; 100 Mario shows its own from the hub). Its player id
+        // is the player's own for the hub's lists (mod_set_backend_pid) and its own-course exclusion (supply.c, PUT
+        // /api/hub/me). A secret: never logged.
+        if (mod_part() && g32(self + 0x60) == 0 && (uint8_t)c->x[0] == wrapper_ok() &&
+            (int32_t)g32(self + USER_RING + 0x10) >= 1 && g64(self + USER_RING)) {
+            uint64_t ret = c->x[0];
+            netobj_lock(c);
+            uint64_t pid = g64(g64(self + USER_RING) + 0x58);
+            netobj_unlock(c);
+            mod_set_backend_pid(pid);
+            supply_note_service_pid((int)net_backend(), pid);
+            c->x[0] = ret;
+        }
         ocw_fill_play_stats(c, self, c->x[0]);  // (OCW: the Play History from its REST API; else nothing)
         return;
     }
