@@ -2391,6 +2391,7 @@ static void bind_textures(int stage, ShaderInfo *si) {
         if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
             if (e->tex) tex = sampled_texture(e->tex, &e->view, e->has_view, st_->type);
+            else if (e->emptied) nvn_note_emptied_slot("mtl", tic);
             if (i < 64) renderer_swizzle_row(e->tex, &e->view, e->has_view, swz[i]);
             if (g_debug_frame && e->tex) LOG("[tx] stage %d tex %d slot %d: nvn %p mtl %p (%lux%lu fmt %lu type %lu) view %d (mask %#x swz %d%d%d%d) tex swz %d%d%d%d mtl swz %08x\n", stage, i, slot, (void *)e->tex, (__bridge void *)tex, (unsigned long)tex.width, (unsigned long)tex.height, (unsigned long)tex.pixelFormat, (unsigned long)tex.textureType, e->has_view, e->view.setmask, e->view.swizzle[0], e->view.swizzle[1], e->view.swizzle[2], e->view.swizzle[3], e->tex->swizzle[0], e->tex->swizzle[1], e->tex->swizzle[2], e->tex->swizzle[3], (unsigned)(tex.swizzle.red | tex.swizzle.green << 8 | tex.swizzle.blue << 16 | tex.swizzle.alpha << 24));
             if (e->tex && stage == 1) {
@@ -2689,6 +2690,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
             if (e->tex) tex = sampled_texture(e->tex, &e->view, e->has_view, st_->type);
+            else if (e->emptied) nvn_note_emptied_slot("mtl", tic);
             if (i < 64) renderer_swizzle_row(e->tex, &e->view, e->has_view, swz[i]);
             if (e->tex && i < 64) renderer_texture_scale(e->tex, &tex_sc[0][i][0], &tex_sc[0][i][1]);
             for (int k = 0; k < nfeedback; k++)

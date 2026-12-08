@@ -642,6 +642,14 @@ test-gamebuild-retry: build/test_gamebuild_retry
 	./build/test_gamebuild_retry
 .PHONY: test-gamebuild-retry
 
+# The texture-pool slots a texture knows, emptied when it is finalized (runtime/nvn/texpool_slots.h, #121), no game files
+build/test_texpool_slots: tools/test_texpool_slots.c runtime/nvn/texpool_slots.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_texpool_slots.c
+test-texpool-slots: build/test_texpool_slots
+	./build/test_texpool_slots
+.PHONY: test-texpool-slots
+
 # Shader compile-ahead alone: scan a RomFS folder, translate, compile (tools/test_shader_ahead.m)
 build/test_shader_ahead: tools/test_shader_ahead.m runtime/nvn/shader_ahead.c runtime/nvn/shader_ahead.h runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/program.c runtime/nvn/maxwell/shader.h runtime/zstd_lib.c
 	clang -O2 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shader_ahead.m runtime/nvn/shader_ahead.c \

@@ -21,6 +21,7 @@ typedef struct NvnPool {
     uint32_t flags;
 } NvnPool;
 
+typedef struct NvnTexEntry NvnTexEntry;
 typedef struct NvnTexture {
     TexLayout layout;
     uint32_t target, format, flags, width, height, depth, levels, samples, ds_mode;
@@ -32,6 +33,7 @@ typedef struct NvnTexture {
     void *backend;  // renderer-side texture
     uint64_t debug_id;
     char label[64];
+    NvnTexEntry *slots;  // the texture-pool slots that name it, linked through them (texpool_slots.h, #121)
 } NvnTexture;
 
 // Pitch-linear storage (rows of `stride` bytes) instead of block-linear: NVN_TEXTURE_FLAGS_LINEAR (0x10), and
@@ -63,11 +65,22 @@ typedef struct {
     uint8_t swizzle[4];
 } NvnTextureView;  // our layout of the guest NVNtextureView (0x28 bytes)
 
-typedef struct {
+struct NvnTexEntry {
     NvnTexture *tex;
     NvnTextureView view;
     bool has_view;
-} NvnTexEntry;
+    bool emptied;              // its texture was finalized while registered here: nothing to sample (#121)
+    NvnTexEntry *next, *prev;  // the other slots that name the same texture (texpool_slots.h)
+};
+#include "texpool_slots.h"
+
+// A draw samples a slot whose texture the game finalized (texpool_slots.h): it gets nothing bound there, as an empty
+// slot. Said a few times, so a missing image can be told from that (#121).
+static inline void nvn_note_emptied_slot(const char *who, uint32_t tic) {
+    static int n;
+    if (n < 8 || (n & 1023) == 0) LOG("[%s] a draw samples texture-pool slot %u, whose texture was finalized: nothing bound (%d so far, #121)\n", who, tic, n + 1);
+    n++;
+}
 
 typedef struct NvnDescPool {
     uint64_t addr;

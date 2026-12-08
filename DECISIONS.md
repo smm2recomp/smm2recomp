@@ -2284,3 +2284,21 @@ file's compile, where a failure cost the whole half-hour build.
 **Would change:** the generator splitting that function (then the reserve can shrink), measurements on Windows /
 x86-64 showing a different per-compiler size, or retries showing up in logs for crashes that aren't memory (a clang
 bug on one file would cost log2(jobs) retries before the error).
+
+## 2026-12-08 — A finalized texture's texture-pool slots are emptied, not kept (#121, #112)
+
+**Decision:** a texture knows the texture-pool slots that name it (`runtime/nvn/texpool_slots.h`: a list linked through
+the slots, kept by `register_texture` under a lock), and `nvnTextureFinalize` empties them before the object is
+freed. An empty slot samples nothing (the renderers' dummy texture), as a slot never registered; the first few times a
+draw samples one the log says so (`[vk]` / `[mtl] a draw samples texture-pool slot N, whose texture was finalized`),
+and so does the finalize (`[nvn] texture ... finalized while N texture-pool slot(s) named it`).
+**Why:** a pool slot held a raw pointer to the host texture object, and the finalize freed the object. SMM2 finalizes
+textures it has registered (on the Switch, registering copies the descriptor into the pool's memory, so that is
+legal) and later draws sampled the freed object: two Linux core dumps (#121) show glibc's free-list words over the
+width / height of a 152x128 ASTC texture, the storage size made from them ran `hash_full` off the end of guest
+memory (SIGSEGV at GUEST_HI). Emptying is the small, certain change: no scan of the pools (O(1) to register,
+O(slots naming it) to finalize), and nothing can point at freed memory afterwards. The faithful alternative, a copy
+of the texture's state in the slot as the sampler pool does, would need the renderers' per-texture caches and backend
+objects (keyed by the texture object) to work from a copy, and a backend kept alive for every slot left behind.
+**Would change:** a draw that visibly misses an image while the log names emptied slots (then the slot should keep
+the texture, a copy or a reference held until the slot is registered over).

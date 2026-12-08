@@ -411,9 +411,26 @@ NVN(nvnTextureInitialize) {
     SET_HOST(A(0), t);
     RET(1);
 }
+// Texture-pool slots and the textures they name (texpool_slots.h): registering and finalizing can happen on different
+// guest threads.
+static pthread_mutex_t g_slots_lock = PTHREAD_MUTEX_INITIALIZER;
 NVN(nvnTextureFinalize) {
     NvnTexture *t = HOST(NvnTexture, A(0));
-    if (t) { game_texture_final(t->addr); backend_texture_destroyed(t); free(t); }
+    if (t) {
+        // (the Switch keeps sampling a slot the texture was registered in, from the descriptor copied there; here the
+        // slot pointed at this object, so it is emptied before the object goes: #121)
+        pthread_mutex_lock(&g_slots_lock);
+        int n = texpool_slots_empty(t);
+        pthread_mutex_unlock(&g_slots_lock);
+        static int nlog;
+        if (n && (nlog < 8 || (nlog & 1023) == 0))
+            LOG("[nvn] texture %p (%ux%u fmt %#x %s) finalized while %d texture-pool slot(s) named it: emptied (%d so far, #121)\n",
+                (void *)t, t->width, t->height, t->format, t->label, n, nlog + 1);
+        if (n) nlog++;
+        game_texture_final(t->addr);
+        backend_texture_destroyed(t);
+        free(t);
+    }
     SET_HOST(A(0), 0);
 }
 NVN(nvnTextureSetDebugLabel) {
@@ -578,7 +595,10 @@ static void register_texture(Cpu *c) {
     int id = (int)A(1);
     if (id < 0 || id >= d->count) return;
     NvnTexEntry *e = &((NvnTexEntry *)d->entries)[id];
-    e->tex = HOST(NvnTexture, A(2));
+    NvnTexture *t = HOST(NvnTexture, A(2));
+    pthread_mutex_lock(&g_slots_lock);
+    texpool_slot_set(e, t);  // (and out of the list of the texture it named before)
+    pthread_mutex_unlock(&g_slots_lock);
     e->has_view = A(3) != 0;
     if (e->has_view) memcpy(&e->view, AP(3), sizeof e->view);
 }
