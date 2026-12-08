@@ -27,6 +27,10 @@
 //                                                   0.7.20 (no 100 Mario). Unset: split - SMM1's 100 Mario Challenge
 //                                                   from the built-in server next to the service's own Endless
 //                                                   Challenge (hybrid.h hy_mode_split, docs/course-supply.md)
+//   RECOMP_MOD_COURSE_PACK=<n>   course_pack=<n>    the offline course pack (0.7.20, course_pack.c): none (default)
+//                                                   or a number of courses (1000, 5000, 10000, 25000, 50000)
+//                                course_pack_use=<u> fallback ("When needed", default) or never
+//                                split_notice=shown "Challenge Modes now has SMM1's 100 Mario Challenge too." was shown
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +41,7 @@
 #include "../../../runtime/game_rows.h"
 #include "hybrid.h"
 #include "online_rules.h"
+#include "supply_rules.h"
 #include "../../../runtime/net/netcfg.h"
 #include "../../../runtime/net/nextendo.h"
 #include "../../../runtime/net/online.h"
@@ -59,6 +64,9 @@ static void set(const char *key, const char *val) {
     else if (!strcmp(key, "ocw_cache")) g_mod.ocw_cache = atoi(val) != 0;
     else if (!strcmp(key, "online_setup")) snprintf(g_mod.online_setup, sizeof g_mod.online_setup, "%s", val);
     else if (!strcmp(key, "challenge")) g_mod.challenge_service = !strcmp(val, "service");
+    else if (!strcmp(key, "course_pack")) g_mod.course_pack = sr_pack_size_index(val);
+    else if (!strcmp(key, "course_pack_use")) g_mod.course_pack_use = sr_pack_use(val);
+    else if (!strcmp(key, "split_notice")) snprintf(g_mod.split_notice, sizeof g_mod.split_notice, "%s", val);
 }
 
 void mod_settings_load(void) {
@@ -96,6 +104,7 @@ void mod_settings_load(void) {
         {"RECOMP_MOD_RULESET", "ruleset"},  {"RECOMP_MOD_TIMEOUT_MS", "timeout_ms"}, {"RECOMP_MOD_LOG", "log"},
         {"RECOMP_MOD_COURSES", "courses"},  {"RECOMP_MOD_COURSE_WORLD", "course_world"},
         {"RECOMP_MOD_PRELOAD", "preload"},  {"RECOMP_MOD_CHALLENGE", "challenge"},
+        {"RECOMP_MOD_COURSE_PACK", "course_pack"},
     };
     for (size_t i = 0; i < sizeof envs / sizeof *envs; i++)
         if (getenv(envs[i].env)) set(envs[i].key, getenv(envs[i].env));
@@ -127,6 +136,10 @@ void mod_settings_load(void) {
     else if (m.world)
         LOG("[mod] 100 Mario Challenge on: server %s, ruleset %s, %s\n", g_mod.server, g_mod.ruleset,
             g_mod.token[0] ? "signed in" : "NO TOKEN (set RECOMP_MOD_TOKEN)");
+    if (g_mod.course_pack)
+        LOG("[mod] course pack: %s courses, use %s\n", sr_pack_size_value(g_mod.course_pack),
+            sr_pack_use_value(g_mod.course_pack_use));
+    course_pack_settings_loaded();  // (course_pack.c: its watch - the download goes on after a restart)
 }
 
 // ---- courses=tgrcode / local: the course server built into the app (core/crates/embed, runtime/net/embed_server.h;
@@ -304,16 +317,18 @@ static int mod_toggles(const GameModToggle **out) {
     static const GameModToggle toggles[] = {
         {"100 Mario Challenge (SMM1)",
          "Course World's Endless Challenge opens SMM1's 100 Mario Challenge: 100 lives, 8 / 16 / 16 / 6 courses, "
-         "SMM1's rules and screens; B there leads on to SMM2's own Endless Challenge. Off: the button opens SMM2's "
-         "own Endless Challenge only. Both play courses from your course server.",
+         "SMM1's rules and screens; ZL / ZR switch to SMM2's own Endless Challenge. Off: the button opens SMM2's "
+         "own Endless Challenge only. Both play courses from your online service; 100 Mario also from the course "
+         "pack (Online, Offline courses), and its runs stay on this device.",
          &t_hundred, true},
         // (the course source is the Online tab's "Choose a service" page's, online_setup.c. A "Courses: TGRCode (off:
         // my server)" switch was here until TGRCode was hidden, DECISIONS.md 2026-12-08; courses=tgrcode in
         // smm2mods.ini still works)
         {"Preload the next course",
          "While a course of the Endless Challenge or 100 Mario Challenge is played, the next courses are "
-         "downloaded in the background, so a skip or a clear goes on without the wait. Works with your own "
-         "course server and OpenCourse World. Takes effect at once.",
+         "downloaded in the background, so a skip or a clear goes on without the wait. Works with every service and "
+         "the course pack (on Nextendo, SMM2's Endless Challenge still waits on Nextendo's answers). Takes effect "
+         "at once.",
          &t_preload, true},
         // (the backend, incl. OpenCourse World, is the Online section's: runtime/ui/online_rows.mm. OCW's domain
         // and token are its own rows: mods/ocw.c game_mod_rows)

@@ -40,6 +40,10 @@ typedef struct {
                              // 0.7.20 (no split, no 100 Mario with Nextendo / OCW; hybrid.h hy_mode_split)
     bool ocw_cache;      // ocw_cache=0: OCW's GetObject is not answered from the preload's cache (the kill switch;
                          // default on; ocw.c)
+    int course_pack;     // RECOMP_MOD_COURSE_PACK / course_pack=: the offline course pack's size, as the SIZE ring's
+                         // index (supply_rules.h sr_pack_sizes; 0 none, the default; 0.7.20, course_pack.c)
+    int course_pack_use; // course_pack_use=: 0 "fallback" (When needed, the default), 1 "never"
+    char split_notice[8];  // split_notice=shown: "Challenge Modes now has SMM1's 100 Mario Challenge too." was shown
 } ModSettings;
 extern ModSettings g_mod;
 void mod_settings_load(void);   // once (idempotent)
@@ -122,6 +126,14 @@ void supply_harvest_list(uint64_t ring, int count, int searched_d);
 // The backend's player id for the hub's own-course exclusion (PUT /api/hub/me; from online.c with the backend's own
 // record). A secret: never logged.
 void supply_note_service_pid(int backend, uint64_t pid);
+
+// ---- the course pack and the course notices (0.7.20; WP7)
+// course_pack.c: settings.c read smm2mods.ini (the pack's own watch starts: the hub's pack, the app going to the
+// background and back, its notices)
+void course_pack_settings_loaded(void);
+// online_setup.c: a notice about the courses over the game (the course source not answering, the pack ready...), at
+// most one every 5 minutes between them all, never while the menu is up; true when it was shown
+bool course_notice(const char *text);
 
 // ---- the overlay menu's "Try it now" rows (triggers.c; the type is runtime/game_hooks.c's): a mod adds its own from a
 // constructor. available() and trigger() are called on the UI thread: trigger() only records a request, the mod

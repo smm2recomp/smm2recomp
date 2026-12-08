@@ -5,7 +5,8 @@
 //
 // Each service is a radio row with one plain sentence under it, its live state (Nextendo: signed in or not), and its
 // own settings while it is picked: the Nextendo Network sign-in (online_rows.mm), OpenCourse World's domain and token,
-// a course server's address and token (the game's rows, mods_page.mm game_rows_draw). (TGRCode's archive, offered
+// a course server's address and token (the game's rows, mods_page.mm game_rows_draw); then the game's optional
+// offline course pack, "Offline courses (optional)" (mods_page.mm course_pack_rows). (TGRCode's archive, offered
 // here at first, is hidden since the same day - DECISIONS.md "TGRCode hidden"; a player who uses it sees it under
 // "Keep what I have".) "Use ..." saves the choice;
 // a backend change then wants the game restarted (the same action as the Online tab's). "Later" closes it until the
@@ -24,6 +25,7 @@ extern "C" void online_account_rows(void);    // online_rows.mm: the Nextendo ac
 extern "C" void rt_request_reboot(int kind);  // runtime/main.c
 extern "C" uint32_t menu_muted(void);         // menu.mm
 bool game_rows_draw(const GameModRow *r, int n, int set);  // mods_page.mm
+void course_pack_rows(bool page);                          // ... the offline course pack's
 void game_rows_forget(int set);
 
 static int g_pick = -2;     // the service picked (-1 "Keep what I have", 0.. a choice; -2: none yet)
@@ -60,7 +62,7 @@ static void line(const char *t, ImU32 col, float scale) {
 bool online_setup_page(float scale) {
     GameOnlineSetup s;
     if (!game_online_setup(&s) || s.n <= 0) return true;
-    if (g_pick == -2) g_pick = s.keep ? -1 : s.current >= 0 ? s.current : 0;  // (the recommended one first)
+    if (g_pick == -2) g_pick = s.pick >= -1 && s.pick < s.n ? s.pick : 0;  // (the game's: keep, in use, recommended)
     bool close = false;
     opt_begin("##online_setup", scale);
     opt_section("Choose your online service");
@@ -93,13 +95,15 @@ bool online_setup_page(float scale) {
         opt_indent(-1);
     }
     if (g_pick != was) game_rows_forget(1), g_note[0] = 0;  // (another choice's fields: nothing of the last one's)
+    // the optional offline course pack (0.7.20): its size, saved as it is chosen, whichever service is picked
+    course_pack_rows(true);
 
     opt_section("");
     char use[160];
     if (g_pick < 0) snprintf(use, sizeof use, "Keep what I have");
     else {
         snprintf(use, sizeof use, "Use %s", s.c[g_pick].label);
-        if (char *p = strstr(use, " (")) *p = 0;  // ("Nextendo Network (recommended)": the name alone)
+        if (char *p = strstr(use, " (")) *p = 0;  // ("OpenCourse World (recommended)": the name alone)
     }
     if (opt_button(use, "Saves this choice. A change of service takes effect when the game starts again (the restart "
                    "below appears when it is needed)."))

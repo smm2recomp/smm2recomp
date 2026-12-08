@@ -3,8 +3,7 @@
 // which native downloads are kept for the hub (harvest). Plain C11, no guest headers (tools/test_supply_rules.c tests
 // it on its own). The states are the built-in server's (runtime/net/embed_server.h EMBED_FEED_* / EMBED_PACK_*).
 //
-// WP0 skeleton: the size table is real; every function below it is a stub (0, "" or false) that WP7 (texts,
-// settings) and WP1 (harvest) fill in, and tools/test_supply_rules.c's "todo" cases say what each must do.
+// The pack's rows and notices are games/smm2/mods/course_pack.c's (WP7); harvest is WP1's.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,6 +19,18 @@
 extern const unsigned sr_pack_sizes[SR_PACK_SIZES];  // 0 (None), 1000, 5000, 10000, 25000, 50000
 #define SR_PACK_SUGGESTED 3                          // 10,000
 #define SR_PACK_BYTES_EST 2900                       // bytes on disk per course, estimated (course-supply.md I3)
+#define SR_PACK_SPARE 50000000ull                    // free space kept beyond the pack (50 MB): a download never
+                                                     // fills the device
+#define SR_NOTICE_EVERY_S 300                        // the course notices' pace: at most one every 5 minutes
+
+// The attribution (core/crates/server/src/pack.rs ATTRIBUTION, the same words): ABOUT THESE COURSES, the size row's
+// description on the first-start page, recomp/docs/mods.md and the README
+#define SR_PACK_LICENSE "CC BY-NC-SA 4.0"
+#define SR_PACK_CREDIT                                                                                                \
+    "Courses made by Super Mario Maker 2 players, archived from Nintendo's Course World up to February 2022 by "     \
+    "TheGreatRambler (huggingface.co/datasets/TheGreatRambler/mm2_level, with maker names from "                     \
+    "TheGreatRambler/mm2_user), licensed CC BY-NC-SA 4.0 (creativecommons.org/licenses/by-nc-sa/4.0). This app "     \
+    "downloads a selection to your device and repacks it; not for sale."
 
 // course_pack= -> the ring's index: absent, "", "none" or "0" -> 0; a number -> the largest size not above it (at
 // least 1,000: index 1); anything else -> 0.
@@ -46,14 +57,32 @@ int sr_pack_percent(unsigned have, unsigned want);
 // 0: the estimate) plus 50 MB. need_out: what that is (for "needs 23 MB, 12 MB free"). free 0 (not known): true.
 bool sr_pack_space_ok(unsigned want, unsigned have, unsigned bytes_per_course, uint64_t free_bytes,
                       uint64_t *need_out);
+// ... and the sentence when it isn't: "Not enough free space (needs 79 MB, 50 MB free)."
+void sr_space_text(uint64_t need, uint64_t free_bytes, char *out, size_t cap);
+
+// A feed's name as the player knows it (hy_feed's answer): "OpenCourse World", "Nextendo", "TGRCode", "This device"
+// (no feed)
+const char *sr_feed_name(const char *feed);
 
 // The CHALLENGE COURSES row's value (feed: hy_feed's answer; feed_state: EMBED_FEED_*; ready: held unplayed courses of
 // the service for the difficulty shown, pack: the pack's): "OpenCourse World: 37 ready", "Nextendo: 12 ready",
-// "This device: 5 ready", "Not answering: course pack", "No courses yet".
+// "This device: 5 ready", "Course pack: 300 ready", "Not answering: course pack", "No courses yet"; a slow or silent
+// service with courses held: "TGRCode (slow): 3 ready", "Nextendo (not answering): 4 ready".
 void sr_supply_text(const char *feed, int feed_state, unsigned ready, unsigned pack, char *out, size_t cap);
 
 // A notice of this kind may show now (at most one every 5 minutes, as course_notice): updates *last_s when it says yes.
 bool sr_notice_due(uint64_t now_s, uint64_t *last_s);
+
+// The notices' words. The feed has stopped answering (EMBED_FEED_DOWN): "OpenCourse World isn't answering, so 100
+// Mario plays courses from your course pack." (pack: the pack has courses for it), else "... the courses already on
+// this device."
+void sr_down_notice(const char *feed, bool pack, char *out, size_t cap);
+// The download is done: "Course pack ready: 10,000 courses (29 MB)."
+void sr_ready_notice(unsigned have, uint64_t bytes, char *out, size_t cap);
+// "Challenge Modes now has SMM1's 100 Mario Challenge too." is due (once, split_notice=shown after it): in split
+// mode (challenge: mod_challenge(), 2) for a player who has 100 Mario on (ruleset=hundred; ruleset=smm2 players turned
+// it off and keep it off) and hasn't seen it (shown: split_notice= as read).
+bool sr_split_notice_due(int challenge, const char *ruleset, const char *shown);
 
 // A native course download (GetObject) or a native list's courses are kept for the hub (harvest): only in split mode
 // (m.part) with nextendo or ocw - never in hybrid / ours (the hub dealt those itself) and never with challenge=service.

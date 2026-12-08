@@ -601,7 +601,17 @@ build/test_supply_rules: tools/test_supply_rules.c games/smm2/mods/supply_rules.
 	$(HOSTCC_TEST) -std=c11 -O1 -Wall -o $@ tools/test_supply_rules.c games/smm2/mods/supply_rules.c
 test-supply-rules: build/test_supply_rules
 	./build/test_supply_rules
-.PHONY: test-hybrid test-online-setup test-supply-rules
+# The offline course pack's rows and watch (games/smm2/mods/course_pack.c, 0.7.20) against a stand-in for the
+# built-in server's pack API: no game files, no SDL
+build/test_course_pack: tools/test_course_pack.c games/smm2/mods/course_pack.c games/smm2/mods/supply_rules.c \
+                        games/smm2/mods/supply_rules.h games/smm2/mods/hybrid.c games/smm2/mods/mod.h \
+                        runtime/game_rows.h runtime/net/embed_server.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -std=gnu11 -O1 -Wall -pthread -Iruntime -DCOURSE_PACK_TEST -DRECOMP_EMBED_SERVER -o $@ \
+	    tools/test_course_pack.c games/smm2/mods/course_pack.c games/smm2/mods/supply_rules.c games/smm2/mods/hybrid.c
+test-course-pack: build/test_course_pack
+	./build/test_course_pack
+.PHONY: test-hybrid test-online-setup test-supply-rules test-course-pack
 
 # Audio > Mute in background: the target gain and its fade (runtime/services/bg_mute.h), no game files
 build/test_bg_mute: tools/test_bg_mute.c runtime/services/bg_mute.h

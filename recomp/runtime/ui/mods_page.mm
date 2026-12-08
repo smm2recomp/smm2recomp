@@ -430,6 +430,81 @@ void mods_page(void) {
     }
 }
 
+// ---------------------------------------------------------------- the offline course pack (runtime/game_rows.h)
+// The game's optional course pack (SMM2: games/smm2/mods/course_pack.c; 0.7.20, recomp/docs/course-supply.md), on
+// the Online tab ("Offline courses": every row) and on the first-start Online service page (page: "Offline courses
+// (optional)", the size alone and what it is doing). Nothing when the game or the build has no pack.
+static void free_text(unsigned long long b, char *out, size_t cap) {
+    if (!b) snprintf(out, cap, "not known");
+    else if (b >= 1000000000ull) snprintf(out, cap, "%.1f GB", b / 1e9);
+    else snprintf(out, cap, "%llu MB", b / 1000000ull);
+}
+// The SIZE ring: from None the first step goes to the suggested size (10,000), not the smallest; with a pack on the
+// device None isn't on it (DELETE, with its confirmation, removes it - a ring step must not)
+static void pack_size_ring(const GameCoursePack &p, const char *label, const char *desc) {
+    bool has = p.have > 0 || p.state == GCP_DOWNLOADING || p.state == GCP_PAUSED || p.state == GCP_READY;
+    int first = has ? 1 : 0, v = p.size - first;
+    if (v < 0) v = 0;
+    if (opt_choice(label, &v, p.sizes + first, p.nsizes - first, 0, desc, false)) {
+        int size = v + first;
+        if (p.size == 0 && size == 1 && p.suggested > 0 && p.suggested < p.nsizes) size = p.suggested;
+        game_course_pack_set(size, -1);
+    }
+}
+void course_pack_rows(bool page) {
+    GameCoursePack p;
+    if (!game_course_pack(&p) || p.nsizes <= 0) return;
+    char fr[32], d[1600];
+    free_text(p.free_bytes, fr, sizeof fr);
+    if (page) {
+        opt_section("Offline courses (optional)");
+        snprintf(d, sizeof d, "Archived courses kept on this device for SMM1's 100 Mario Challenge, for when your "
+                 "service isn't chosen, isn't answering or is slow. From TheGreatRambler's archive of Course World up "
+                 "to February 2022 (CC BY-NC-SA 4.0), downloaded from Hugging Face. %s suggested. Downloads in the "
+                 "background; you can play meanwhile. Change or delete it later: Online, Offline courses.\n\nFree on "
+                 "this device: %s.\n\n%s", p.suggested > 0 && p.suggested < p.nsizes ? p.sizes[p.suggested] : "",
+                 fr, p.credit ? p.credit : "");
+        pack_size_ring(p, "Course pack", d);
+        if (p.state != GCP_NONE) opt_action(p.status, "", p.desc, false);
+        return;
+    }
+    opt_section("Offline courses");
+    opt_action("Challenge courses", p.supply ? p.supply : "", p.supply_desc ? p.supply_desc : "");
+    opt_action("Course pack", p.status, p.desc);
+    snprintf(d, sizeof d, "How many archived courses to keep on this device (the MB are what they take on it). More "
+             "downloads only the difference; fewer deletes some. %s suggested.\n\nFree on this device: %s.",
+             p.suggested > 0 && p.suggested < p.nsizes ? p.sizes[p.suggested] : "", fr);
+    pack_size_ring(p, "Size", d);
+    if (p.state == GCP_DOWNLOADING) {
+        char pct[16];
+        snprintf(pct, sizeof pct, "%d%%", p.percent);
+        if (opt_action("Cancel download", pct, "Pauses the download. DOWNLOAD goes on from where it was."))
+            game_course_pack_download(false);
+    } else if (p.size > 0 && p.state != GCP_READY) {
+        if (opt_button("Download", "Downloads in pieces from Hugging Face, a few seconds apart; if it stops (no "
+                       "connection, the app closed) it goes on from where it was."))
+            game_course_pack_download(true);
+    }
+    static const char *const uses[] = {"When needed", "Never"};
+    int use = p.use;
+    if (opt_choice("Use it", &use, uses, 2, 0, "When needed: your service's courses first; the pack when it has none "
+                   "ready or isn't answering, and for Expert and Super Expert, where services have few. Never: the "
+                   "pack stays on this device and 100 Mario doesn't deal from it. SMM2's Endless Challenge stays your "
+                   "service's own either way.", false))
+        game_course_pack_set(-1, use);
+    // (something on the device to delete: a planned pack with nothing fetched goes back to None on SIZE)
+    if (p.have || p.bytes || p.state == GCP_DOWNLOADING || p.state == GCP_PAUSED || p.state == GCP_READY ||
+        p.state == GCP_MISSING) {
+        char mb[48];
+        snprintf(mb, sizeof mb, "%llu MB", (p.bytes + 500000ull) / 1000000ull);
+        if (opt_action("Delete the course pack", p.delete_armed ? "Press again to delete" : mb,
+                       "Removes the pack's courses from this device (a course a 100 Mario run has already dealt stays "
+                       "until the run is over). Press twice."))
+            game_course_pack_delete();
+    }
+    opt_action("About these courses", "CC BY-NC-SA 4.0", p.credit ? p.credit : "");
+}
+
 // The Online tab (owner, 2026-10-30: the Mods tab's Online page was hard to find): the backend and its accounts, the
 // game's own rows for it (OpenCourse World's domain, address and token), then the app's (updates, game files).
 // The game's first-start Online service page (runtime/ui/online_setup.mm) opens from its first row.
@@ -441,12 +516,13 @@ void online_page(void) {
         const char *now = s.current >= 0 && s.current < s.n ? s.c[s.current].label : s.now ? s.now : "not chosen";
         char shown[96];
         snprintf(shown, sizeof shown, "%s", now);
-        if (char *p = strstr(shown, " (")) *p = 0;  // ("Nextendo Network (recommended)": the name alone)
+        if (char *p = strstr(shown, " (")) *p = 0;  // ("OpenCourse World (recommended)": the name alone)
         if (opt_action("Choose a service", shown, "Where Course World, the Endless Challenge and Network Play come "
-                       "from: Nextendo Network, OpenCourse World or your own course server, each with what it needs."
+                       "from: OpenCourse World, Nextendo Network or your own course server, each with what it needs."
                        " The same page as at the first start."))
             menu_online_setup_open(false);
     }
+    course_pack_rows(false);
     if (online_rows_available()) online_rows();
     game_rows();
     launcher_settings_rows();

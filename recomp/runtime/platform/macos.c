@@ -368,18 +368,52 @@ uint64_t plat_memory_available(void) {
     return ((uint64_t)vm.free_count + vm.inactive_count + vm.speculative_count + vm.purgeable_count) * vm_page_size;
 }
 
-// ---- free space and backups (platform.h; the course pack, 0.7.20). WP0 skeleton: statvfs everywhere; the iOS
-// important-usage capacity and the iOS backup exclusion are WP7's.
+// ---- free space and backups (platform.h; the course pack, 0.7.20)
 #include <sys/statvfs.h>
+#if TARGET_OS_IPHONE
+#include <CoreFoundation/CoreFoundation.h>
+#include <string.h>
+
+static CFURLRef path_url(const char *path, bool dir) {
+    return CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), dir);
+}
+#endif
+
 uint64_t plat_free_bytes(const char *path) {
+    if (!path) return 0;
+#if TARGET_OS_IPHONE
+    // (iOS / iPadOS: what the system would make room for when the player asks for something - it frees purgeable
+    // space, caches and the like for that; statvfs counts only what is free this moment and reads far too low on a
+    // full-looking device. Apple's "Checking volume storage capacity")
+    CFURLRef url = path_url(path, true);
+    if (url) {
+        CFNumberRef n = NULL;
+        int64_t v = 0;
+        bool ok = CFURLCopyResourcePropertyForKey(url, kCFURLVolumeAvailableCapacityForImportantUsageKey, &n, NULL) &&
+                  n && CFNumberGetValue(n, kCFNumberSInt64Type, &v) && v > 0;
+        if (n) CFRelease(n);
+        CFRelease(url);
+        if (ok) return (uint64_t)v;
+    }
+#endif
     struct statvfs s;
-    if (!path || statvfs(path, &s) != 0) return 0;
+    if (statvfs(path, &s) != 0) return 0;
     return (uint64_t)s.f_bavail * (uint64_t)s.f_frsize;
 }
+
 bool plat_exclude_from_backup(const char *path) {
 #if TARGET_OS_IPHONE
-    (void)path;
-    return false;  // (TODO WP7: NSURLIsExcludedFromBackupKey through CFURLSetResourcePropertyForKey)
+    // (the course pack and the built-in server's course cache: downloads that can be fetched again, kept out of iCloud
+    // and computer backups - never the player's own data. The attribute is the item's: a folder made again needs it
+    // again)
+    if (!path) return false;
+    struct stat st;
+    if (stat(path, &st) != 0) return false;
+    CFURLRef url = path_url(path, S_ISDIR(st.st_mode));
+    if (!url) return false;
+    bool ok = CFURLSetResourcePropertyForKey(url, kCFURLIsExcludedFromBackupKey, kCFBooleanTrue, NULL);
+    CFRelease(url);
+    return ok;
 #else
     (void)path;
     return true;  // (macOS: nothing to do; Time Machine keeps the data folder as it is)

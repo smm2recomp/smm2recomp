@@ -246,7 +246,7 @@ static void fallback_notice(void) {
 // checks it unless it is the course source in use - but a player who has it keeps it ("Keep what I have")
 static void tgrcode_hidden(void) {
     CHECK(OS_PAGE_COUNT == 3 && OS_TGRCODE >= OS_PAGE_COUNT && OS_TGRCODE < OS_COUNT,
-          "the page: Nextendo, OCW, own server (%d choices); TGRCode (%d) after them", OS_PAGE_COUNT, OS_TGRCODE);
+          "the page: OCW, Nextendo, own server (%d choices); TGRCode (%d) after them", OS_PAGE_COUNT, OS_TGRCODE);
     for (int c = 0; c < OS_PAGE_COUNT; c++) {
         OsWrite w[OS_MAX_WRITES];
         int n = os_choice_writes((OsChoice)c, w);
@@ -292,10 +292,30 @@ static void tgrcode_hidden(void) {
           !os_probe_tgrcode(""), "other sources: not checked");
 }
 
+// OpenCourse World first and pre-selected for a new player (0.7.20, owner 2026-12-08); Nextendo still offered; a
+// player with a choice sees theirs picked, one from before the page "Keep what I have"
+static void ocw_first(void) {
+    CHECK(OS_OCW == 0 && OS_NEXTENDO == 1 && OS_SERVER == 2, "the page's order: OCW %d, Nextendo %d, own server %d",
+          OS_OCW, OS_NEXTENDO, OS_SERVER);
+    CHECK(os_preselect(false, -1) == OS_OCW, "a new player: OCW pre-selected (got %d)", os_preselect(false, -1));
+    CHECK(os_preselect(false, OS_NEXTENDO) == OS_NEXTENDO, "Nextendo in use: Nextendo picked");
+    CHECK(os_preselect(false, OS_SERVER) == OS_SERVER, "own server in use: it is picked");
+    CHECK(os_preselect(true, -1) == -1 && os_preselect(true, OS_TGRCODE) == -1, "keep offered: Keep picked");
+    CHECK(os_preselect(false, OS_TGRCODE) == OS_OCW, "a hidden choice is never picked");
+    // the page's own writes for OCW and Nextendo are unchanged by the order (only names reach the ini)
+    OsWrite w[OS_MAX_WRITES];
+    int n = os_choice_writes(OS_OCW, w);
+    CHECK(!strcmp(joined(w, n), "backend=ocw online_setup=ocw"), "OCW writes \"%s\"", joined(w, n));
+    n = os_choice_writes(OS_NEXTENDO, w);
+    CHECK(!strcmp(joined(w, n), "backend=nextendo course_world=backend online_setup=nextendo"),
+          "Nextendo writes \"%s\"", joined(w, n));
+}
+
 static const struct { const char *name; void (*fn)(void); } cases[] = {
     {"courses_default", courses_default}, {"page_due", page_due},         {"existing_player", existing_player},
     {"choice_writes", choice_writes},     {"keep_writes", keep_writes},   {"later_writes", later_writes},
     {"current", current},                 {"fallback_notice", fallback_notice}, {"tgrcode_hidden", tgrcode_hidden},
+    {"ocw_first", ocw_first},
 };
 
 int main(int argc, char **argv) {

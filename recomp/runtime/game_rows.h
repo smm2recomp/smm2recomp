@@ -42,7 +42,7 @@ void game_mod_rows_hide(void);
 // code fills it in: games/smm2/mods/online_setup.c; runtime/game_hooks.c: none, no page). Shown once at a start
 // while the game says it is due; the Online tab opens it again.
 typedef struct {
-    const char *label;   // "Nextendo Network (recommended)"
+    const char *label;   // "OpenCourse World (recommended)"
     const char *line;    // one short plain sentence, shown under it
     const char *desc;    // more, in the description pane: what it needs, what choosing it changes
     const char *status;  // a live state, shown under the line ("" none): "Not responding right now."
@@ -59,6 +59,8 @@ typedef struct {
                                 // whose setup is none of the choices
     const char *kept;           // ... what that keeps, in a sentence
     bool answered;              // a choice is made already (the page opened again from the Online tab)
+    int pick;                   // the choice picked as the page opens: -1 "Keep what I have" when offered, else the
+                                // one in use, else the recommended one (SMM2: OpenCourse World, 0.7.20)
 } GameOnlineSetup;
 bool game_online_setup_due(void);              // show the page at this start
 bool game_online_setup(GameOnlineSetup *out);  // the page's contents now (false: the game has none)
@@ -93,6 +95,8 @@ typedef struct {
     const char *status;           // COURSE PACK's value: "None", "Downloading 42%", "Ready, 10,000 courses, 29 MB"...
     const char *desc;             // ... its description ("... N played so far.")
     const char *supply;           // CHALLENGE COURSES' value: "OpenCourse World: 37 ready", "Not answering: course pack"
+    const char *supply_desc;      // ... its description (the courses ready per difficulty, from where)
+    const char *note;             // what the last action did ("Deleted: 9,800 courses removed from this device."; "")
     const char *credit;           // ABOUT THESE COURSES: the attribution (CC BY-NC-SA 4.0, TheGreatRambler)
     unsigned long long free_bytes;  // free on this device where the pack goes (0: not known)
     bool delete_armed;            // DELETE was pressed once: the next press deletes

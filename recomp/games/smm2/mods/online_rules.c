@@ -28,6 +28,10 @@ bool os_keep_offered(bool ini_found, const char *setup, int current) {
 
 int os_page_current(int current) { return current >= 0 && current < OS_PAGE_COUNT ? current : -1; }
 
+int os_preselect(bool keep, int current) {
+    return keep ? -1 : current >= 0 && current < OS_PAGE_COUNT ? current : OS_OCW;
+}
+
 bool os_probe_tgrcode(const char *courses) { return courses && !strcmp(courses, "tgrcode"); }
 
 static int put(OsWrite *out, int n, const char *key, const char *val) {

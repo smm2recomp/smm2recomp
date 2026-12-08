@@ -18,7 +18,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef enum { OS_NEXTENDO, OS_OCW, OS_SERVER, OS_PAGE_COUNT, OS_TGRCODE = OS_PAGE_COUNT, OS_COUNT } OsChoice;
+// The page's choices in the order it shows them. OpenCourse World first: it is the recommended, pre-selected one
+// since 0.7.20 (owner, 2026-12-08: about 70,000 courses against Nextendo's about 1,600; recomp/docs/course-supply.md);
+// Nextendo stays offered. Only the names are written to smm2mods.ini, never these numbers.
+typedef enum { OS_OCW, OS_NEXTENDO, OS_SERVER, OS_PAGE_COUNT, OS_TGRCODE = OS_PAGE_COUNT, OS_COUNT } OsChoice;
+
+// The choice the page has picked when it opens: "Keep what I have" (-1) when offered, else the one in use
+// (current: os_page_current's answer), else the recommended one (OS_OCW).
+int os_preselect(bool keep, int current);
 
 // courses= as it is resolved: "tgrcode", "local" (the course server built into the app with only its own courses,
 // nothing fetched from anywhere) or "server" (server= / token=). Unset: "local" - TGRCode is no default any more

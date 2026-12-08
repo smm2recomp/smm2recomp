@@ -1,7 +1,7 @@
 // Tests for games/smm2/mods/supply_rules.c: the course supply's pure rules on the mod's side (0.7.20,
 // recomp/docs/course-supply.md). `make test-supply-rules`.
 // Usage: test_supply_rules [--todo] [case...]   (no case: all of them but the "todo" ones, which --todo adds: WP7's
-// and WP1's until supply_rules.c does them)
+// until supply_rules.c does them: WP1's harvest)
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -131,6 +131,36 @@ static void notices(void) {
     CHECK(sr_notice_due(1300, &last) && last == 1300, "300 s later: due");
 }
 
+// the notices' words, and the space sentence
+static void notice_texts(void) {
+    char out[200];
+    sr_down_notice("ocw:https://opencourse.world", true, out, sizeof out);
+    CHECK_STR(out, "OpenCourse World isn't answering, so 100 Mario plays courses from your course pack.", "down, pack");
+    sr_down_notice("nextendo", false, out, sizeof out);
+    CHECK_STR(out, "Nextendo isn't answering, so 100 Mario plays the courses already on this device.", "down, no pack");
+    sr_ready_notice(10000, 29400000, out, sizeof out);
+    CHECK_STR(out, "Course pack ready: 10,000 courses (29 MB).", "ready");
+    sr_space_text(79000000, 50400000, out, sizeof out);
+    CHECK_STR(out, "Not enough free space (needs 79 MB, 50 MB free).", "space");
+    CHECK_STR(sr_feed_name(NULL), "This device", "feed NULL");
+    CHECK_STR(sr_feed_name("ocw:https://a.b@1.2.3.4"), "OpenCourse World", "feed ocw with ip");
+    CHECK_STR(sr_feed_name("tgrcode"), "TGRCode", "feed tgrcode");
+    // (the ring's names keep the commas past 10,000)
+    sr_pack_size_label(4, 0, out, sizeof out);
+    CHECK_STR(out, "25,000 courses (about 73 MB)", "label 25,000");
+}
+
+// "Challenge Modes now has SMM1's 100 Mario Challenge too.": once, in split mode, never for ruleset=smm2 (the
+// migration: players who turned 100 Mario off keep it off and hear nothing of it)
+static void split_notice(void) {
+    CHECK(sr_split_notice_due(2, "hundred", NULL), "split, 100 Mario on, not shown: due");
+    CHECK(sr_split_notice_due(2, "hundred", ""), "split, split_notice= empty: due");
+    CHECK(!sr_split_notice_due(2, "hundred", "shown"), "shown once: not again");
+    CHECK(!sr_split_notice_due(2, "smm2", NULL), "ruleset=smm2: never");
+    CHECK(!sr_split_notice_due(1, "hundred", NULL), "the mod's whole path (ours, hybrid): 100 Mario was there");
+    CHECK(!sr_split_notice_due(0, "hundred", NULL), "challenge=service: no 100 Mario");
+}
+
 // harvest only in split mode on Nextendo / OCW
 static void harvest(void) {
     HyMode part = {0, 0, 0, 1}, hybrid = {1, 0, 1, 0}, ours = {1, 1, 0, 0}, none = {0, 0, 0, 0};
@@ -146,13 +176,15 @@ static void harvest(void) {
 
 static const struct { const char *name; void (*fn)(void); bool todo; } cases[] = {
     {"size_table", size_table, false},
-    {"size_ini", size_ini, true},  // (todo: WP7)
-    {"size_labels", size_labels, true},
-    {"use_ini", use_ini, true},
-    {"status_texts", status_texts, true},
-    {"space", space, true},
-    {"supply_texts", supply_texts, true},
-    {"notices", notices, true},
+    {"size_ini", size_ini, false},
+    {"size_labels", size_labels, false},
+    {"use_ini", use_ini, false},
+    {"status_texts", status_texts, false},
+    {"space", space, false},
+    {"supply_texts", supply_texts, false},
+    {"notices", notices, false},
+    {"notice_texts", notice_texts, false},
+    {"split_notice", split_notice, false},
     {"harvest", harvest, false},
 };
 
