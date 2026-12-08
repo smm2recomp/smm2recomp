@@ -36,6 +36,21 @@
   over HTTPS, ocw-config.json's `ip` connected to with the domain's name, no token. Tested against a local stand-in
   shaped like ocw-server's `orm/course.go` only (`cargo test -p mmk-server ocw`); never run against OCW's server.
   Not wired yet: the hub starts it for `ocw:<base>` in WP2 (`Ocw::new(base, ip).with_catalogue(<server>/cache)`).
+
+- **Course supply WP1, split routing (2026-12-08, branch feat/courses-wp1):** on Nextendo / OCW (and local-nex with
+  `course_world=backend`) the mod answers only the 100 Mario part of Challenge Modes, from the built-in server; the
+  service keeps Course World, Network Play and SMM2's Endless (its bests and config unmerged; its Endless status and
+  play info read first, the hub's 100 Mario part added). The leak list
+  is enforced per request kind (`hy_mod_answers`; endless.c / world.c wrappers by dealt course), `challenge=service`
+  turns the split off, no built-in server means no 100 Mario that session, own courses are excluded by the service's
+  player id (`PUT /api/hub/me`), and harvest copies what the player's own native play downloads or lists to the hub
+  (no extra requests). The local NEX test server now answers SMM2's Endless (108-116, 79, 70, 142, GetObject and the
+  file). Tests: `test_hybrid` (7 cases), `test_supply_rules` harvest, `tests/test_nex_test_server.py`. Seen on the
+  Mac against the local NEX test server: a 100 Mario run (4 hub courses) with none of 109-116, 142, 70, 79 at the
+  service (only the 108 / 115 reads); Challenge Modes switched both ways by the header tap (SMM2's menu with the
+  service's status, the 100 Mario select with the hub's run); `backend=ours` as before (an Endless run from the
+  built-in server). Not seen: the ZL / ZR buttons themselves (a scripted press doesn't reach the switch's input), real Nextendo / OCW, the iPad, harvest against the hub (its routes
+  are WP2's, still 501). Next: WP2 (hub routes), WP5, WP6b, WP-A. DECISIONS.md "Split routing (WP1)".
 - **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked

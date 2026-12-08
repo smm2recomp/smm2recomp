@@ -2494,3 +2494,25 @@ deleted courses takes. Unrated courses would cost a file request each and are de
 **Would change:** OCW adding a random-courses-by-difficulty endpoint (then `endless` asks it and the walk goes), or
 OCW's team asking for a different pace.
 
+## 2026-12-08 — Split routing (WP1): the mod answers only 100 Mario on Nextendo / OCW; `challenge=service` turns it off
+
+**Decision:** the routing of the split mode in "Course supply for 0.7.20" (contract `recomp/docs/course-supply.md`,
+branch feat/courses-wp1). `hy_mode_split` sets `part` for `nextendo` with `course_world=backend` (or unset without
+`courses=`), for `ocw` always, and for `local-nex` with `course_world=backend` (the offline test of the split); never
+together with world / login / hybrid. In split the mod answers a request only by the leak list's kind
+(`hy_mod_answers`): a run request (108-116, 79 with the Endless type) only while the player is in the 100 Mario part
+(`mod_hundred_rules()`), a course request (GetObject, comments, GetCourses, rating, play results, GetUsers for makers)
+only for a course the hub dealt in this session or one of its makers, and nothing of Course World, Network Play, the
+config or the own record (GetUsers own, GetApplicationConfig are the service's, not merged: SMM2 Endless bests stay
+the service's). SMM2's Endless status and play info in split are read from the service first and the hub's 100 Mario
+part is added on top. The service's player id (GetUsers own) goes to the hub once (`PUT /api/hub/me`, never logged)
+so the player's own courses are not dealt. Harvest (`sr_harvest`): courses the game itself downloads (GetObject) or
+lists (GetCourses, searches) on Nextendo / OCW in split are copied to the hub on a host thread; no request of the
+mod's own goes to the service. `challenge=` (`RECOMP_MOD_CHALLENGE`) `service`: no split, Challenge Modes all the
+service's, no built-in server. When the built-in server can't start (a build without it, Android in 0.7.20) the
+split's part is off for the session: Challenge Modes are the service's, logged once. `ruleset=smm2` keeps 100 Mario
+off (`mod_hundred_offered` is false; the split's part is never entered).
+**Why:** OWNER_DECISIONS 2, 4, 7: both modes on every service, 100 Mario's runs on the device, no extra requests with
+the player's account; the leak list keeps every request of the service's own modes going to the service.
+**Would change:** Nextendo in-flow searches (after 0.7.20: then 79 / 70 for hub courses would go to Nextendo by
+design), or a service that wants 100 Mario's runs.

@@ -31,6 +31,7 @@ Environment variables, or `smm2mods.ini` (`key=value` lines) in the data folder 
 | `RECOMP_MOD_RULESET=hundred\|smm2` | `ruleset=` | `hundred` (default): 100 Mario is offered: Course World's Endless Challenge button opens SMM1's 100 Mario Challenge, and B on its difficulty select leads on to SMM2's own Endless Challenge (both in one build; SMM2's rules there until the player leaves that menu); `smm2`: the button opens SMM2's own Endless Challenge only |
 | `RECOMP_MOD_COURSES=server\|tgrcode\|local` | `courses=` | `server`: the server above; `tgrcode`: a course server built into the app on a loopback port, with a local account, fed from TGRCode's archive of SMM2 courses (needs the course key table: the mod writes it once from your game into `mods-generated/course_table.bin`, private); `local`: that built-in server with only the courses it holds (nothing is fetched). Both built-in ones fall back to `server=` when the build has no built-in server. **Unset: `local`** (until 2026-12-08 TGRCode was the default, on every platform; it answered HTTP 502 for days and every new player's Course World was empty: #131, DECISIONS.md 2026-12-08); the first-start Online service page (below) sets it. Any other value: `server`. `tgrcode` is hidden (DECISIONS.md 2026-12-08, "TGRCode hidden"): nothing in the menu offers it any more (the page's choice and the Mods tab's "Courses: TGRCode (off: my server)" switch are gone), but `courses=tgrcode` or `RECOMP_MOD_COURSES=tgrcode` works as before |
 | `RECOMP_MOD_COURSE_WORLD=mod\|backend` | `course_world=` | only with another online backend than `ours` (below): `mod`: **hybrid**, the mod answers Course World, the Endless Challenge and 100 Mario while the game's own NEX client logs in to the backend; `backend`: all of Course World from the backend, the mod's online overrides off. Unset with `nextendo`: `backend`, unless `courses=` is set (then hybrid, as a player who set a course source had it before 2026-12-08). With `local-nex` only `mod` turns hybrid on |
+| `RECOMP_MOD_CHALLENGE=service` | `challenge=` | `service`: Challenge Modes all the online service's (no split, no 100 Mario, no built-in server), as before 0.7.20. Unset: the split ("Split" below) where the backend gives it |
 | `RECOMP_MOD_TIMEOUT_MS=<n>` | `timeout_ms=` | per request (default 8000) |
 | `RECOMP_MOD_LOG=1` | `log=1` | log every request and answer |
 
@@ -1287,7 +1288,7 @@ Nintendo's servers: only the redirect table's names resolve, every other name is
 | `ours` (default) | the mod path above; the game's sockets stay off (only the virtual LAN), every name lookup fails |
 | `local-nex` | the mod's online overrides switch **off** (`mod_hundred()` is false), so the game's own enl / NEX code runs on real host sockets against a local NEX test server; with `course_world=mod`: hybrid (below), the offline test of the nextendo setup |
 | `ocw` | the mod's online overrides switch **off**, and the game's own online code talks to **OpenCourse World** with the player's own account ([below](#opencourse-world-backendocw)). The only backend that reaches a public host, and it reaches that one host only |
-| `nextendo` | with a signed-in Nextendo account (`runtime/net/nextendo.h`): the game's own NEX client logs in to Nextendo's SMM2 server; Course World, the Endless Challenge and Network Play are all Nextendo's, the mod's online overrides off (`course_world=backend`, the default unless `courses=` is set: `[mod] Course World, the Endless Challenge and Network Play from Nextendo Network`). **Hybrid** (below) with `course_world=mod`, or `courses=` set without `course_world=`: Network Play is Nextendo's and the mod answers Course World, the Endless Challenge and 100 Mario from its course source (`hundred=` doesn't matter). Until 2026-12-08 hybrid was the default, with courses from TGRCode. Not signed in: logged ("not signed in; using our server") and the backend is `ours` |
+| `nextendo` | with a signed-in Nextendo account (`runtime/net/nextendo.h`): the game's own NEX client logs in to Nextendo's SMM2 server; Course World, the Endless Challenge and Network Play are all Nextendo's, the mod's online overrides off except 100 Mario (split, below; from 0.7.20) (`course_world=backend`, the default unless `courses=` is set: `[mod] Course World, the Endless Challenge and Network Play from Nextendo Network`). **Hybrid** (below) with `course_world=mod`, or `courses=` set without `course_world=`: Network Play is Nextendo's and the mod answers Course World, the Endless Challenge and 100 Mario from its course source (`hundred=` doesn't matter). Until 2026-12-08 hybrid was the default, with courses from TGRCode. Not signed in: logged ("not signed in; using our server") and the backend is `ours` |
 
 In the Online tab: "Online service" first (the page above), then the "Online backend" choice (the next start, or Restart the game now) and the Nextendo account (Sign in / Sign out). For the app-level settings page,
 `net_backend_options()` / `net_backend_select()` (`runtime/net/netcfg.h`) list them all; Nextendo can be chosen
@@ -1356,6 +1357,28 @@ card shows it before the backend has the synced one. [obs] offline the profile s
 live the Nextendo user name.
 
 The net log's TLS plaintext dump masks the player id in NEX station URLs (`PID=<hidden>`, `net_log_redact`).
+
+### Split: 100 Mario from the device, everything else from the service (`games/smm2/mods/hybrid.h`, 0.7.20)
+
+With `backend=nextendo` and `course_world=backend` (or neither `course_world=` nor `courses=`), with `backend=ocw`,
+and with `local-nex` and `course_world=backend` (the offline test), `hy_mode_split` gives **split** unless
+`challenge=service`: the game's own NEX client answers everything as with `course_world=backend`, except the 100 Mario
+part of Challenge Modes, which the mod answers from the built-in server (`[mod] split: ...` in the log). Per request
+(`hy_mod_answers`, the contract's leak list in `recomp/docs/course-supply.md`):
+
+| What | Answered by |
+|---|---|
+| Course World, Network Play, GetApplicationConfig, GetUsers (own) | the service, not merged (its SMM2 Endless bests stay its own) |
+| SMM2's Endless Challenge (the player switched to it: ZL / ZR, the header) | the service: its runs, searches, downloads |
+| Endless status / play info (108, 115) | the service's first; the mod puts the 100 Mario part's run over it |
+| The 100 Mario run (109-114, 116, the Endless search) | the mod, from the built-in server, while the player is in the 100 Mario part |
+| A course's file, comments, rating, play result, maker (GetUsers) | the mod only for a course the hub dealt this session; any other: the service |
+
+The service's player id (from its GetUsers own) is handed to the built-in server once, never logged, so the
+player's own courses are not dealt. What the game itself downloads or lists in split on Nextendo / OCW is copied to
+the built-in server (harvest; no extra request to the service). The built-in server not starting (a build without
+it, Android in 0.7.20) turns the split's part off for the session: Challenge Modes are the service's.
+`ruleset=smm2` keeps 100 Mario off. DECISIONS.md 2026-12-08 "Split routing (WP1)".
 
 ### Settings (all in smm2mods.ini, or the environment)
 
@@ -1576,8 +1599,9 @@ backend is the one narrow opening in it:
 
 ### What the mod answers under `ocw`
 
-Nothing: `hy_mode` (`games/smm2/mods/hybrid.h`) gives the `ocw` backend `{world 0, login 0, hybrid 0}`, so Course
-World, the Endless Challenge and 100 Mario are all OCW's own, as `course_world=backend` does for Nextendo. Because
+Only the 100 Mario part of Challenge Modes (from 0.7.20; "Split" above): `hy_mode_split` gives the `ocw` backend
+`{world 0, login 0, hybrid 0, part 1}`, so Course World, Network Play and SMM2's Endless Challenge are OCW's own;
+with `challenge=service` nothing (before 0.7.20 also 100 Mario was OCW's Endless). Because
 it is not hybrid, the mid-session fall-back to our server on a failed login (`net_backend_fall_back`, which Nextendo
 uses) does not apply here.
 
