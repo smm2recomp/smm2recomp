@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../../log_limit.h"
 #include "../../paths.h"
 #include "../../platform.h"
 #include "../../settings.h"
@@ -606,7 +607,19 @@ bool vk_frame_begin(const float clear[4]) {
         if (r == VK_ERROR_SURFACE_LOST_KHR ? !recreate_surface() : (recreate_swapchain(), !g_vk.swapchain)) return false;
         r = vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE, &cur_frame.image);
     }
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { LOG("[vk] acquire failed: %d\n", r); return false; }
+    // (a failure repeats every frame while it lasts: on Windows about 40 a second through a whole first-launch compile,
+    // #130; the first few, then a line every 10 s with the count, and one when it works again)
+    static LogLimit acquire_log;
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+        uint32_t since;
+        if (log_limit_hit(&acquire_log, plat_now_ns(), &since)) {
+            if (since > 1) LOG("[vk] acquire failed: %d (%u times since the last line, %u in all)\n", r, since, acquire_log.total);
+            else LOG("[vk] acquire failed: %d%s\n", r, acquire_log.total == LOG_LIMIT_FIRST ? " (from here on counted: a line every 10 s)" : "");
+        }
+        return false;
+    }
+    uint32_t failed = log_limit_end(&acquire_log);
+    if (failed) LOG("[vk] acquire works again, after %u failures\n", failed);
     cur_frame.acquired = acquire_sem[slot];
     cur_frame.off = NULL;
     slot_seq[slot] = vk_pending_seq();
