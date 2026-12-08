@@ -53,7 +53,10 @@ typedef struct {
     int n;                      // the choices
     const GameOnlineChoice *c;
     int current;                // the one the settings amount to now (-1: none)
-    bool keep;                  // a player from before the page: "Keep what I have" is offered (choice -1)
+    const char *now;            // ... when that is none of the choices, its name (NULL: nothing chosen); the Online
+                                // tab shows it (SMM2: "TGRCode's archive", which the page no longer offers)
+    bool keep;                  // "Keep what I have" is offered (choice -1): a player from before the page, or one
+                                // whose setup is none of the choices
     const char *kept;           // ... what that keeps, in a sentence
     bool answered;              // a choice is made already (the page opened again from the Online tab)
 } GameOnlineSetup;

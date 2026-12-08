@@ -7,12 +7,18 @@
 //              the page and "Keep what I have" is theirs to choose (their old defaults: TGRCode).
 //   later      a new player closed it with "Later": it shows again at the next start
 //   never      "Don't ask again": it never shows again (the Online tab still opens it)
-//   nextendo | ocw | tgrcode | server | kept   what was chosen: it never shows again
+//   nextendo | ocw | tgrcode | server | kept   what was chosen: it never shows again (tgrcode: chosen on the page
+//              before TGRCode was hidden, the same day)
+//
+// TGRCode is hidden (owner, 2026-12-08, DECISIONS.md "TGRCode hidden"): its archive answered 502 for days, so the page
+// doesn't offer it and nothing checks it unless the player's settings already use it (courses=tgrcode, or
+// RECOMP_MOD_COURSES=tgrcode). Its code stays: OS_TGRCODE is a choice the page doesn't show (after OS_PAGE_COUNT), so
+// what such a player has is still recognised, kept and described, and it can come back by moving it into the page.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef enum { OS_NEXTENDO, OS_OCW, OS_TGRCODE, OS_SERVER, OS_COUNT } OsChoice;
+typedef enum { OS_NEXTENDO, OS_OCW, OS_SERVER, OS_PAGE_COUNT, OS_TGRCODE = OS_PAGE_COUNT, OS_COUNT } OsChoice;
 
 // courses= as it is resolved: "tgrcode", "local" (the course server built into the app with only its own courses,
 // nothing fetched from anywhere) or "server" (server= / token=). Unset: "local" - TGRCode is no default any more
@@ -26,8 +32,20 @@ const char *os_courses(const char *value, bool set);
 // anything else: the rule above.
 bool os_page_due(const char *setup, bool scripted, bool env_chose, const char *force);
 
-// A player from before the page: an smm2mods.ini without online_setup=. "Keep what I have" is offered to them only.
+// A player from before the page: an smm2mods.ini without online_setup=.
 bool os_existing_player(bool ini_found, const char *setup);
+
+// "Keep what I have" is offered: to a player from before the page, and to one whose settings amount to a choice the
+// page doesn't show (current: os_current's answer; OS_TGRCODE, hidden) - so the page doesn't read as if they had
+// nothing.
+bool os_keep_offered(bool ini_found, const char *setup, int current);
+
+// The choice the page marks as the one in use (current: os_current's answer): -1 for one the page doesn't show.
+int os_page_current(int current);
+
+// TGRCode's archive is checked (a request to tgrcode.com in the background) only when it is the course source in use
+// (courses: as resolved, os_courses) - never for a player who doesn't use it.
+bool os_probe_tgrcode(const char *courses);
 
 // The smm2mods.ini lines a choice writes, key = value; returns how many (at most OS_MAX_WRITES). online_setup= is
 // always the last one.
@@ -60,6 +78,8 @@ int os_current(int backend_setting, const char *courses, bool courses_set, const
 // unsigned (backend=nextendo set but no Nextendo account signed in: netcfg.c runs the session as ours and says
 // nothing). What Course World has then is the mod's course source (courses: as resolved): TGRCode's or the player's
 // server's courses as usual, or with "local" - Nextendo chosen on the page, so courses= unset - only this device's
-// own courses, which it says, with where to sign in (before 2026-12-08 it said "work as usual" there too).
+// own courses, which it says, with where to sign in (before 2026-12-08 it said "work as usual" there too). With
+// TGRCode (hidden) it says TGRCode's archive, as before, and where to choose another service (not "as usual": its
+// archive has stopped answering for days at a time).
 // Returns false (out untouched) when there is nothing to say. hint: where the menu's Online tab is.
 bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, const char *hint, char *out, size_t cap);

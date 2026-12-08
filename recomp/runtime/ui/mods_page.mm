@@ -438,13 +438,13 @@ void online_page(void) {
     GameOnlineSetup s;
     if (game_online_setup(&s)) {
         opt_section("Online service");
-        const char *now = s.current >= 0 && s.current < s.n ? s.c[s.current].label : "not chosen";
+        const char *now = s.current >= 0 && s.current < s.n ? s.c[s.current].label : s.now ? s.now : "not chosen";
         char shown[96];
         snprintf(shown, sizeof shown, "%s", now);
         if (char *p = strstr(shown, " (")) *p = 0;  // ("Nextendo Network (recommended)": the name alone)
         if (opt_action("Choose a service", shown, "Where Course World, the Endless Challenge and Network Play come "
-                       "from: Nextendo Network, OpenCourse World, TGRCode's archive or your own course server, each "
-                       "with what it needs. The same page as at the first start."))
+                       "from: Nextendo Network, OpenCourse World or your own course server, each with what it needs."
+                       " The same page as at the first start."))
             menu_online_setup_open(false);
     }
     if (online_rows_available()) online_rows();

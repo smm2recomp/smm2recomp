@@ -1,6 +1,7 @@
 // Tests for games/smm2/mods/online_rules.c (with hybrid.c): the first-start "Online service" page's rules - what
 // courses= resolves to, when the page shows, who is offered "Keep what I have", what each choice writes into
-// smm2mods.ini, which choice the settings amount to, and the notice when the backend set isn't used this session.
+// smm2mods.ini, which choice the settings amount to, and the notice when the backend set isn't used this session; and
+// that TGRCode, hidden (DECISIONS.md "TGRCode hidden"), is none of the page's choices yet stays what a player has.
 // `make test-online-setup`.
 // Usage: test_online_setup [case...]   (no case: all of them)
 #include <stdbool.h>
@@ -228,7 +229,8 @@ static void fallback_notice(void) {
         {"", true, "local", "You aren't signed in to Nextendo Network", "as usual"},
         {"", true, NULL, "only this device's own courses", "as usual"},
         {"its login failed", false, "local", "HINT", "as usual"},
-        {"its login failed", false, "tgrcode", "TGRCode's courses as usual", "only this device"},
+        {"its login failed", false, "tgrcode", "TGRCode's archive, as before", "as usual"},  // (hidden: where to
+        {"its login failed", false, "tgrcode", "To choose another service, HINT", "only this device"},  // choose)
         {"", true, "server", "your course server's courses as usual", "only this device"},
         {"its login failed", true, "tgrcode", "its login failed", "signed in"},  // (a reason given wins)
     };
@@ -240,10 +242,60 @@ static void fallback_notice(void) {
     }
 }
 
+// TGRCode is hidden: none of the page's choices writes it, the page marks none when it is what is used, and nothing
+// checks it unless it is the course source in use - but a player who has it keeps it ("Keep what I have")
+static void tgrcode_hidden(void) {
+    CHECK(OS_PAGE_COUNT == 3 && OS_TGRCODE >= OS_PAGE_COUNT && OS_TGRCODE < OS_COUNT,
+          "the page: Nextendo, OCW, own server (%d choices); TGRCode (%d) after them", OS_PAGE_COUNT, OS_TGRCODE);
+    for (int c = 0; c < OS_PAGE_COUNT; c++) {
+        OsWrite w[OS_MAX_WRITES];
+        int n = os_choice_writes((OsChoice)c, w);
+        CHECK(n > 0 && !strstr(joined(w, n), "tgrcode"), "page choice %d writes \"%s\": nothing of TGRCode's", c,
+              joined(w, n));
+    }
+    // the page's mark: a choice it shows, else none (the Online tab names TGRCode itself)
+    CHECK(os_page_current(OS_TGRCODE) == -1, "TGRCode in use: no page choice marked");
+    CHECK(os_page_current(os_current(0, "tgrcode", true, "")) == -1, "courses=tgrcode: no page choice marked");
+    CHECK(os_page_current(OS_SERVER) == OS_SERVER && os_page_current(OS_NEXTENDO) == OS_NEXTENDO &&
+          os_page_current(-1) == -1, "the page's own choices marked as they are");
+    // "Keep what I have": a player from before the page, and one who has TGRCode (chosen on the page earlier that day,
+    // or courses=tgrcode written by hand / by the old Mods tab switch)
+    CHECK(os_keep_offered(true, NULL, -1), "from before the page: keep");
+    CHECK(os_keep_offered(true, "tgrcode", OS_TGRCODE), "online_setup=tgrcode, TGRCode in use: keep");
+    CHECK(os_keep_offered(true, "kept", OS_TGRCODE), "kept TGRCode: keep (again)");
+    CHECK(!os_keep_offered(true, "nextendo", OS_NEXTENDO), "chose Nextendo: no keep");
+    CHECK(!os_keep_offered(true, "later", -1), "a new player after Later: no keep");
+    CHECK(!os_keep_offered(false, NULL, -1), "a new player: no keep");
+    // Keep for a TGRCode player still writes courses=tgrcode (the old default, courses= unset) or leaves the
+    // courses=tgrcode they have; either way TGRCode is what they use after it
+    static const struct { int backend; const char *courses; bool set; const char *want; } keep[] = {
+        {0, NULL, false, "courses=tgrcode online_setup=kept"},  // the old implicit default
+        {0, "tgrcode", true, "online_setup=kept"},              // explicit courses=tgrcode: as it is
+    };
+    for (size_t i = 0; i < sizeof keep / sizeof *keep; i++) {
+        OsWrite w[OS_MAX_WRITES];
+        int n = os_keep_writes(keep[i].backend, keep[i].set, "", w);
+        CHECK(!strcmp(joined(w, n), keep[i].want), "keep TGRCode (%s): \"%s\", want \"%s\"",
+              keep[i].courses ? keep[i].courses : "unset", joined(w, n), keep[i].want);
+        const char *courses = keep[i].courses;
+        bool set = keep[i].set;
+        for (int k = 0; k < n; k++)
+            if (!strcmp(w[k].key, "courses")) courses = w[k].val, set = true;
+        CHECK(os_current(keep[i].backend, courses, set, "") == OS_TGRCODE &&
+                  !strcmp(os_courses(courses, set), "tgrcode"), "keep TGRCode (%s): TGRCode after it",
+              keep[i].courses ? keep[i].courses : "unset");
+    }
+    // the check on TGRCode's archive: only while it is the course source in use
+    CHECK(os_probe_tgrcode("tgrcode"), "courses=tgrcode: checked");
+    CHECK(!os_probe_tgrcode(os_courses(NULL, false)), "courses= unset (the old default): not checked");
+    CHECK(!os_probe_tgrcode("local") && !os_probe_tgrcode("server") && !os_probe_tgrcode(NULL) &&
+          !os_probe_tgrcode(""), "other sources: not checked");
+}
+
 static const struct { const char *name; void (*fn)(void); } cases[] = {
     {"courses_default", courses_default}, {"page_due", page_due},         {"existing_player", existing_player},
     {"choice_writes", choice_writes},     {"keep_writes", keep_writes},   {"later_writes", later_writes},
-    {"current", current},                 {"fallback_notice", fallback_notice},
+    {"current", current},                 {"fallback_notice", fallback_notice}, {"tgrcode_hidden", tgrcode_hidden},
 };
 
 int main(int argc, char **argv) {

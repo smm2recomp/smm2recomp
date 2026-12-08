@@ -3,9 +3,11 @@
 // (owner, 2026-12-08: a new player's default course source, TGRCode, had stopped answering - #131), and from the
 // Online tab's first row. Option rows, so the mouse, the keyboard, a controller and touch all work it.
 //
-// Each service is a radio row with one plain sentence under it, its live state (TGRCode: answering or not), and its
+// Each service is a radio row with one plain sentence under it, its live state (Nextendo: signed in or not), and its
 // own settings while it is picked: the Nextendo Network sign-in (online_rows.mm), OpenCourse World's domain and token,
-// a course server's address and token (the game's rows, mods_page.mm game_rows_draw). "Use ..." saves the choice;
+// a course server's address and token (the game's rows, mods_page.mm game_rows_draw). (TGRCode's archive, offered
+// here at first, is hidden since the same day - DECISIONS.md "TGRCode hidden"; a player who uses it sees it under
+// "Keep what I have".) "Use ..." saves the choice;
 // a backend change then wants the game restarted (the same action as the Online tab's). "Later" closes it until the
 // next start, "Don't ask again" for good; closing the menu is "Later".
 #include <stdio.h>
@@ -118,10 +120,10 @@ bool online_setup_page(float scale) {
         char never_desc[400];
         if (s.keep)
             snprintf(never_desc, sizeof never_desc, "Closes this page for good and keeps what you have: %s You can "
-                     "still choose a service in the menu: Online, Online service.", s.kept);
+                     "still choose a service in the menu: Online, Choose a service.", s.kept);
         else
             snprintf(never_desc, sizeof never_desc, "Closes this page for good; Course World then has only this "
-                     "device's own courses. You can still choose a service in the menu: Online, Online service.");
+                     "device's own courses. You can still choose a service in the menu: Online, Choose a service.");
         if (opt_button("Don't ask again", never_desc))
             game_online_setup_later(true), g_done = true, close = true;
     } else if (opt_button(g_at_start ? "Close" : "Back", g_at_start ? "Back to the game." : "Back to the Online tab.")) {

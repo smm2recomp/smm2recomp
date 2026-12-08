@@ -1,5 +1,6 @@
 // The first-start "Online service" page's SMM2 side (runtime/game_rows.h; drawn by runtime/ui/online_setup.mm), the
-// check on TGRCode's archive it shows, and the notice when the course source stops answering (#131).
+// check on TGRCode's archive for a player who still uses it, and the notice when the course source stops answering
+// (#131).
 //
 // Owner, 2026-12-08 (#131, #124): TGRCode's archive (tgrcode.com/mm2, a third-party service) answered 502 on every
 // endpoint for days while it was the course source of every new player, so their Course World, Endless Challenge and
@@ -8,6 +9,11 @@
 // course server of their own - or keeps what they had (a player from before the page), or "Later". The rules are
 // online_rules.c's (tested on their own); this file applies them to smm2mods.ini, the network settings
 // (runtime/net/netcfg.h) and the mod's settings in memory (settings.c).
+//
+// Owner, later the same day (DECISIONS.md "TGRCode hidden"): TGRCode is hidden. The page doesn't offer it, and its
+// archive is checked only while it is the course source in use (os_probe_tgrcode: courses=tgrcode in the ini, or
+// RECOMP_MOD_COURSES=tgrcode). Such a player keeps it, and "Keep what I have" says what that is. The code of the
+// choice stays (OS_TGRCODE, after the page's choices), so it can come back.
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,15 +38,15 @@ bool ocw_configured(void);
 
 // (as runtime/ui/online_rows.mm says it: the iPhone / iPad open the menu with the on-screen button)
 #if defined(__APPLE__) && TARGET_OS_IOS
-#define MENU_HINT "open the menu (the button at the top right), Online, Online service"
+#define MENU_HINT "open the menu (the button at the top right), Online, Choose a service"
 #else
-#define MENU_HINT "open the menu (F1), Online, Online service"
+#define MENU_HINT "open the menu (F1), Online, Choose a service"
 #endif
 
-// ---- TGRCode's archive: is it answering? One request in the background (never on the thread that draws), a short
-// timeout, the answer kept for two minutes. The same request the built-in server makes for the Endless Challenge's
-// courses (core/crates/server/src/upstream.rs), one course. RECOMP_TGRCODE_PROBE_URL: another address (tests: a
-// port nothing listens on is "connection refused").
+// ---- TGRCode's archive: is it answering? Asked only while it is the course source in use (os_probe_tgrcode). One
+// request in the background (never on the thread that draws), a short timeout, the answer kept for two minutes. The
+// same request the built-in server makes for the Endless Challenge's courses (core/crates/server/src/upstream.rs), one
+// course. RECOMP_TGRCODE_PROBE_URL: another address (tests: a port nothing listens on is "connection refused").
 #define TGR_PROBE_URL "https://tgrcode.com/mm2/search_endless_mode?count=1&difficulty=e"
 #define TGR_PROBE_MS 6000
 #define TGR_KEEP_NS (120ull * 1000000000ull)
@@ -51,6 +57,12 @@ static char tgr_why[96];
 static uint64_t tgr_when;
 static bool tgr_running, tgr_notify;
 static void course_notice(const char *text);
+
+// TGRCode (hidden) not answering: where to choose another service - nothing that suggests waiting for it
+static void tgr_down_notice(char *t, size_t cap, const char *why) {
+    snprintf(t, cap, "TGRCode's course archive isn't answering (%s), so Course World and the Endless Challenge find "
+             "no new courses. To choose another service, " MENU_HINT ".", why);
+}
 
 static void *tgr_probe_thread(void *arg) {
     (void)arg;
@@ -74,8 +86,7 @@ static void *tgr_probe_thread(void *arg) {
     LOG("[mod] TGRCode's archive: %s (%s)\n", up ? "answering" : "not answering", why);
     if (notify) {
         char t[400];
-        snprintf(t, sizeof t, "TGRCode's course archive isn't responding right now (%s), so Course World and the "
-                 "Endless Challenge may find no courses. To use another course service, " MENU_HINT ".", why);
+        tgr_down_notice(t, sizeof t, why);
         course_notice(t);
     }
     return NULL;
@@ -133,8 +144,7 @@ void course_source_note(int status, const char *error) {
         char why[96];
         if (tgr_status(why, sizeof why) == TGR_DOWN) {
             char t[400];
-            snprintf(t, sizeof t, "TGRCode's course archive isn't responding right now (%s), so Course World and the "
-                     "Endless Challenge may find no courses. To use another course service, " MENU_HINT ".", why);
+            tgr_down_notice(t, sizeof t, why);
             course_notice(t);
         }
     } else if (!strcmp(g_mod.courses, "server")) {
@@ -171,7 +181,7 @@ bool game_online_setup_due(void) {
     LOG("[mod] online setup: %s (online_setup=%s%s)\n", due ? "the page shows" : "not shown",
         g_mod.online_setup[0] ? g_mod.online_setup : "unset", os_existing_player(g_mod.ini_found, g_mod.online_setup) ?
         ", a player from before the page" : "");
-    if (due) tgr_probe(false);  // (its answer is on the page by the time it is read)
+    if (due && os_probe_tgrcode(g_mod.courses)) tgr_probe(false);  // (its answer is on the page by the time it is read)
     return due;
 }
 
@@ -204,35 +214,31 @@ static const char *source_words(const char *courses) {
 bool game_online_setup(GameOnlineSetup *out) {
     mod_settings_load();
     read_fields();
-    tgr_probe(false);  // (again once its answer is two minutes old, while the page is open)
+    // (again once its answer is two minutes old, while the page is open; only for a player who uses it)
+    if (os_probe_tgrcode(g_mod.courses)) tgr_probe(false);
     // (Nextendo chosen before signing in: the backend goes to Nextendo once the account is there, so the page's
     // "Restart the game now" appears - net_backend_select refuses Nextendo without an account)
     if (g_pending == OS_NEXTENDO && nextendo_signed_in() && net_backend_setting() != NET_BACKEND_NEXTENDO)
         net_backend_select(NET_BACKEND_NEXTENDO), g_pending = -2;
 
-    static char nx_status[120], ocw_status[80], tgr_text[160], srv_status[300], kept[300];
+    static char nx_status[120], ocw_status[80], srv_status[300], kept[300];
     NxStatus nx;
     nextendo_status(&nx);
     if (nx.state == NX_SIGNED_IN) snprintf(nx_status, sizeof nx_status, "Signed in as %s.", nx.username[0] ? nx.username : "you");
     else if (nx.state == NX_WAITING_BROWSER) snprintf(nx_status, sizeof nx_status, "Waiting for the sign-in in your browser...");
     else snprintf(nx_status, sizeof nx_status, "Not signed in yet.");
     snprintf(ocw_status, sizeof ocw_status, "%s", ocw_configured() ? "Domain and token set." : "");
-    char why[96];
-    int ts = tgr_status(why, sizeof why);
-    if (ts == TGR_UP) snprintf(tgr_text, sizeof tgr_text, "Answering right now.");
-    else if (ts == TGR_DOWN) snprintf(tgr_text, sizeof tgr_text, "Not responding right now (%s).", why);
-    else snprintf(tgr_text, sizeof tgr_text, "Checking...");
     if (g_server[0]) snprintf(srv_status, sizeof srv_status, "%s", g_server);
     else srv_status[0] = 0;
 
-    static GameOnlineChoice c[OS_COUNT];
+    static GameOnlineChoice c[OS_PAGE_COUNT];  // (TGRCode, hidden, is none of them)
     c[OS_NEXTENDO] = (GameOnlineChoice){
         "Nextendo Network (recommended)",
         "Course World, the Endless Challenge and Network Play on Nextendo's community servers, with a free account.",
         "Nextendo Network runs community servers for Super Mario Maker 2: Course World (search, uploads, likes), the "
         "Endless Challenge and Network Play (online co-op and versus) are all theirs. It needs a free Nextendo "
         "account: sign in below (in your browser; the game never sees your password).\n\nSMM1's 100 Mario Challenge "
-        "needs a course source of the mod's (TGRCode or your own server); with Nextendo, Challenge Modes is SMM2's own "
+        "needs a course source of the mod's (your own course server); with Nextendo, Challenge Modes is SMM2's own "
         "Endless Challenge.\n\nTakes effect when the game starts again.",
         nx_status, false, true};
     c[OS_OCW] = (GameOnlineChoice){
@@ -242,14 +248,6 @@ bool game_online_setup(GameOnlineSetup *out) {
         "the domain and the personal token opencourse.world gives you (below). 100 Mario is off with it.\n\nTakes "
         "effect when the game starts again.",
         ocw_status, false, false};
-    c[OS_TGRCODE] = (GameOnlineChoice){
-        "TGRCode archive",
-        "An archive of SMM2's courses, no account needed; keeps SMM1's 100 Mario Challenge.",
-        "Courses come from TGRCode's archive of Course World (tgrcode.com/mm2, a third-party service) through a "
-        "course server built into the game. No account. The Endless Challenge and SMM1's 100 Mario Challenge play "
-        "its courses. No Network Play.\n\nIt has had outages: when it isn't answering, Course World and the Endless "
-        "Challenge find only the courses already brought onto this device.",
-        tgr_text, ts == TGR_DOWN, false};
     c[OS_SERVER] = (GameOnlineChoice){
         "My own course server",
         "Advanced: a course server you run yourself (its address and your token).",
@@ -258,24 +256,32 @@ bool game_online_setup(GameOnlineSetup *out) {
         "Play.",
         srv_status, false, false};
 
-    out->n = OS_COUNT;
+    out->n = OS_PAGE_COUNT;
     out->c = c;
     // (what is chosen, not what runs: a course source that waits for the app's restart is still the one chosen)
-    out->current = os_current(net_backend_setting(), g_saved_courses[0] ? g_saved_courses : g_mod.courses,
-                              g_saved_courses[0] || g_mod.courses_set, g_mod.course_world);
-    out->keep = os_existing_player(g_mod.ini_found, g_mod.online_setup);
+    int now = os_current(net_backend_setting(), g_saved_courses[0] ? g_saved_courses : g_mod.courses,
+                         g_saved_courses[0] || g_mod.courses_set, g_mod.course_world);
+    out->current = os_page_current(now);
+    out->now = now == OS_TGRCODE ? "TGRCode's archive" : NULL;  // (hidden: the Online tab still names it)
+    out->keep = os_keep_offered(g_mod.ini_found, g_mod.online_setup, now);
     out->answered = g_mod.online_setup[0] && strcmp(g_mod.online_setup, "later") && strcmp(g_mod.online_setup, "never");
     // "Keep what I have": what the player's settings meant before the page (os_keep_writes), in words
     NetBackend b = net_backend_setting();
     const char *was = g_mod.courses_set ? g_mod.courses : "tgrcode";  // (unset: TGRCode, the old default)
     const char *cw = g_mod.course_world;
+    // (TGRCode, hidden: said as it is - not answering, unless its check has just found it answering. It is checked
+    // only when courses=tgrcode is set; the old default, courses= unset, isn't, and has been down for days.)
+    const char *tgr_note = "";
+    if (!strcmp(was, "tgrcode"))
+        tgr_note = tgr_status(NULL, 0) == TGR_UP ? "" : " It isn't answering right now, so Course World may find no "
+                                                        "new courses.";
     if (b == NET_BACKEND_OCW) snprintf(kept, sizeof kept, "OpenCourse World, as now.");
     else if (b == NET_BACKEND_NEXTENDO && !strcmp(cw, "backend"))
         snprintf(kept, sizeof kept, "Nextendo Network for Course World and Network Play, as now.");
     else if (b == NET_BACKEND_NEXTENDO)
-        snprintf(kept, sizeof kept, "Network Play on Nextendo Network; Course World and 100 Mario from %s, as before.",
-                 source_words(was));
-    else snprintf(kept, sizeof kept, "Course World and 100 Mario from %s, as before.", source_words(was));
+        snprintf(kept, sizeof kept, "Network Play on Nextendo Network; Course World and 100 Mario from %s, as "
+                 "before.%s", source_words(was), tgr_note);
+    else snprintf(kept, sizeof kept, "Course World and 100 Mario from %s, as before.%s", source_words(was), tgr_note);
     out->kept = kept;
     return true;
 }

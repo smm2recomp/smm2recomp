@@ -22,6 +22,14 @@ bool os_page_due(const char *setup, bool scripted, bool env_chose, const char *f
 
 bool os_existing_player(bool ini_found, const char *setup) { return ini_found && (!setup || !*setup); }
 
+bool os_keep_offered(bool ini_found, const char *setup, int current) {
+    return os_existing_player(ini_found, setup) || (current >= OS_PAGE_COUNT && current < OS_COUNT);
+}
+
+int os_page_current(int current) { return current >= 0 && current < OS_PAGE_COUNT ? current : -1; }
+
+bool os_probe_tgrcode(const char *courses) { return courses && !strcmp(courses, "tgrcode"); }
+
 static int put(OsWrite *out, int n, const char *key, const char *val) {
     if (n < OS_MAX_WRITES) out[n] = (OsWrite){key, val};
     return n < OS_MAX_WRITES ? n + 1 : n;
@@ -97,10 +105,12 @@ bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, 
     else if (unsigned_nx) snprintf(who, sizeof who, "You aren't signed in to Nextendo Network");
     else return false;
     const char *c = courses ? courses : "local";
-    if (!strcmp(c, "tgrcode") || !strcmp(c, "server"))
+    if (!strcmp(c, "tgrcode"))
         snprintf(out, cap, "%s, so Network Play is off until the next start. Course World, the Endless Challenge and "
-                 "100 Mario play %s as usual.", who, !strcmp(c, "tgrcode") ? "TGRCode's courses" : "your course "
-                 "server's courses");
+                 "100 Mario use TGRCode's archive, as before. To choose another service, %s.", who, hint);
+    else if (!strcmp(c, "server"))
+        snprintf(out, cap, "%s, so Network Play is off until the next start. Course World, the Endless Challenge and "
+                 "100 Mario play your course server's courses as usual.", who);
     else
         snprintf(out, cap, "%s, so Network Play is off and Course World and the Endless Challenge have only this "
                  "device's own courses until the next start. To sign in or choose another service, %s.", who, hint);
