@@ -17,6 +17,8 @@
 //                                                   client logs in to the backend: hybrid) or backend (all of Course
 //                                                   World from the backend). Unset with nextendo: backend, unless
 //                                                   courses= is set (hybrid.h)
+//                                unlock_all=0       SMM1's 100 Mario locks (Expert after a won Normal run...; with SMM1's
+//                                                   screens); default 1: every difficulty open
 //   RECOMP_MOD_PRELOAD=0         preload=0          don't fetch the next Endless courses ahead (on by default;
 //                                                   course_preload.h)
 //                                ocw_cache=0        OCW: the game's own GetObject even when the preload holds the
@@ -61,6 +63,7 @@ static void set(const char *key, const char *val) {
     else if (!strcmp(key, "log")) g_mod.log = atoi(val) != 0;
     else if (!strcmp(key, "challenge_mode")) g_mod.mode_endless = !strcmp(val, "endless");
     else if (!strcmp(key, "preload")) g_mod.preload = atoi(val) != 0;
+    else if (!strcmp(key, "unlock_all")) g_mod.unlock_all = atoi(val) != 0;
     else if (!strcmp(key, "ocw_cache")) g_mod.ocw_cache = atoi(val) != 0;
     else if (!strcmp(key, "online_setup")) snprintf(g_mod.online_setup, sizeof g_mod.online_setup, "%s", val);
     else if (!strcmp(key, "challenge")) g_mod.challenge_service = !strcmp(val, "service");
@@ -85,6 +88,7 @@ void mod_settings_load(void) {
     g_mod.hundred = true;
     g_mod.timeout_ms = 8000;
     g_mod.preload = true;
+    g_mod.unlock_all = true;
     g_mod.ocw_cache = true;
     FILE *f = fopen(getenv("RECOMP_MOD_INI") ? getenv("RECOMP_MOD_INI") : "smm2mods.ini", "r");
     g_mod.ini_found = f != NULL;
@@ -282,7 +286,7 @@ bool net_pretend_online(void) { return mod_answers_login() || (getenv("RECOMP_PR
 // off: SMM2's own Endless Challenge, against our server under SMM2's rules); costumes, mid-air shell jumps and
 // overlapping pipes will follow.
 typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;
-static bool t_hundred = true, t_preload = true;
+static bool t_hundred = true, t_preload = true, t_unlock_all = true;
 static bool t_costumes;  // (mods/costume.c)
 bool costumes_setting(void);
 void costumes_set_setting(bool on);
@@ -323,6 +327,11 @@ static int mod_toggles(const GameModToggle **out) {
          "own Endless Challenge only. Both play courses from your online service; 100 Mario also from the course "
          "pack (Online, Offline courses), and its runs stay on this device.",
          &t_hundred, true},
+        {"All difficulties open",
+         "Expert and Super Expert can be played from the start. Off: SMM1's unlocks, where Expert opens after a "
+         "completed Normal run and Super Expert after a completed Expert run (with SMM1's screens). Takes effect at "
+         "once.",
+         &t_unlock_all, true},
         // (the course source is the Online tab's "Choose a service" page's, online_setup.c. A "Courses: TGRCode (off:
         // my server)" switch was here until TGRCode was hidden, DECISIONS.md 2026-12-08; courses=tgrcode in
         // smm2mods.ini still works)
@@ -346,6 +355,7 @@ static int mod_toggles(const GameModToggle **out) {
     t_hundred = !strcmp(g_mod.ruleset, "hundred");
     t_costumes = costumes_setting();
     t_preload = g_mod.preload;
+    t_unlock_all = g_mod.unlock_all;
     *out = toggles;
     return (int)(sizeof toggles / sizeof *toggles);
 }
@@ -354,6 +364,11 @@ static void mod_toggles_changed(void) {
     snprintf(g_mod.ruleset, sizeof g_mod.ruleset, "%s", t_hundred ? "hundred" : "smm2");
     mod_ini_set("ruleset", g_mod.ruleset);
     LOG("[mod] 100 Mario Challenge (SMM1) %s\n", t_hundred ? "on" : "off");
+    if (t_unlock_all != g_mod.unlock_all) {
+        g_mod.unlock_all = t_unlock_all;
+        mod_ini_set("unlock_all", t_unlock_all ? "1" : "0");
+        LOG("[mod] all 100 Mario difficulties open: %s\n", t_unlock_all ? "on" : "off");
+    }
     if (t_preload != g_mod.preload) {
         g_mod.preload = t_preload;
         mod_ini_set("preload", t_preload ? "1" : "0");

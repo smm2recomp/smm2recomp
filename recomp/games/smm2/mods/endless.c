@@ -276,11 +276,12 @@ static void run_lives_set(uint32_t lives) {
 // rules, or with SMM1's rules the number of completed 100 Mario runs on that difficulty (the server's hundred_<d>
 // boards): the menu's "High Score" slot shows that.
 // SMM1's unlocks (hundred_unlocks.h): from the completed runs on the server's hundred_<d> boards, only with SMM1's
-// screens (smm1_data_ready: the flow found its files). RECOMP_MOD_UNLOCK_ALL=1 opens everything (tests).
+// screens (smm1_data_ready: the flow found its files) and unlock_all=0 (the Mods tab's "All difficulties open", on by
+// default: owner 2026-12-08). RECOMP_MOD_UNLOCK_ALL=1 opens everything too (tests).
 static volatile uint32_t won[4];
 
 static bool difficulty_open(int d) {
-    bool all = getenv("RECOMP_MOD_UNLOCK_ALL") && atoi(getenv("RECOMP_MOD_UNLOCK_ALL"));
+    bool all = g_mod.unlock_all || (getenv("RECOMP_MOD_UNLOCK_ALL") && atoi(getenv("RECOMP_MOD_UNLOCK_ALL")));
     uint32_t w[4] = {won[0], won[1], won[2], won[3]};
     return hundred_difficulty_open(d, w, hundred_rules() && !all && smm1_data_ready());
 }

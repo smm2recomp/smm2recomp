@@ -791,7 +791,7 @@ the test server's folder (below), and edit its `endless.json` so the player has 
 its goal. For example `hundred_runs.expert` = `{"active": true, "lives": 100, "clears": 15, "passed": 15, "goal": 16,
 "ruleset": "hundred", "queue": [<short test courses>], "history": [15 entries {code, result "clear", seq 1..15,
 style, theme}]}`. Without a history SMM2's menu shows no Continue and the run side's Continue becomes a New Game.
-Lock or unlock tabs with `social.json` `endless`: `{"hundred_normal": {"<maker id>": 1}}` opens Expert and leaves
+(Locks need `unlock_all=0` in smm2mods.ini: by default every difficulty is open.) Lock or unlock tabs with `social.json` `endless`: `{"hundred_normal": {"<maker id>": 1}}` opens Expert and leaves
 Super Expert locked. Then drive the flow's select with
 `RECOMP_HUNDRED_SELECT_KEYS=<n>:<tick>:<BUTTON>,...` (presses on the n-th select screen of the session, at that
 select tick). For example `1:90:R,1:130:R,1:220:A,2:60:R,2:240:A` continues Expert, wins it with
@@ -847,7 +847,8 @@ every difficulty draws from all of them.
   `RECOMP_MOD_AUTOPLAY_SKIP` seconds; under `RECOMP_MOD_FLOW_TEST` the test presses the result screen's Next
   after a clear (a real player's run side presses nothing there).
   `RECOMP_MOD_UNLOCK_ALL=1` opens Expert and Super Expert without winning the runs before. SMM1's unlocks apply
-  only with SMM1's screens; on SMM2's own Endless menu (no SMM1 dump) every difficulty is open (#77).
+  only with SMM1's screens and only with `unlock_all=0` (the Mods tab's "All difficulties open", on by default since
+  0.7.20); on SMM2's own Endless menu (no SMM1 dump) every difficulty is open (#77).
 - A Super Expert run (6 clears) takes about 6-12 minutes of game time; Easy (8) about 10. Expected log lines
   (`grep '\[mod\]' run.log`): `New Game: super_expert, hundred rules, 100 lives`, `course start <code>`,
   `clear <code> ... clears n`, `... -- 100 Mario Challenge complete!`, `bridge: run finished`.

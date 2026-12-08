@@ -34,6 +34,8 @@ typedef struct {
     char online_setup[16];  // online_setup=: the first-start "Online service" page's answer ("" never answered;
                             // online_rules.h)
     bool ini_found;      // smm2mods.ini was there when the settings were read (a player from before the page)
+    bool unlock_all;     // unlock_all=0: SMM1's 100 Mario locks (Expert after a won Normal run, Super Expert after a
+                         // won Expert run); default 1, every difficulty open (owner 2026-12-08)
     bool preload;        // RECOMP_MOD_PRELOAD / preload=: the next Endless courses are fetched ahead (default on;
                          // course_preload.h)
     bool challenge_service;  // RECOMP_MOD_CHALLENGE / challenge=service: Challenge Modes all the backend's, as before
