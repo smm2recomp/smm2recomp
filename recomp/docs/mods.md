@@ -48,10 +48,13 @@ all work it. It opens by itself about two seconds into a start while `online_set
 `later`, and from the Online tab's first row ("Online service", "Choose a service") at any time. That row shows the
 service in use, "TGRCode's archive" included (which the page no longer offers).
 
+The choices in the page's order (0.7.20: OpenCourse World first, recommended and pre-selected for a new player -
+about 70,000 courses against Nextendo's about 1,600; owner, 2026-12-08. `online_rules.h` `OsChoice`, `os_preselect`):
+
 | Choice | Writes to smm2mods.ini |
 |---|---|
-| Nextendo Network (recommended), with the sign-in on the page | `backend=nextendo`, `course_world=backend`, `online_setup=nextendo` (chosen before signing in: saved, and the backend is set once the account is there) |
-| OpenCourse World, its domain and token on the page (the OCW rows of the Online tab) | `backend=ocw`, `online_setup=ocw` |
+| OpenCourse World (recommended), its domain and token on the page (the OCW rows of the Online tab) | `backend=ocw`, `online_setup=ocw` |
+| Nextendo Network, with the sign-in on the page | `backend=nextendo`, `course_world=backend`, `online_setup=nextendo` (chosen before signing in: saved, and the backend is set once the account is there) |
 | My own course server, its address and token on the page | `backend=ours`, `hundred=1`, `courses=server`, `server=`, `token=` (only fields that aren't empty), `online_setup=server` |
 | Keep what I have (a player from before the page: an smm2mods.ini without `online_setup=`; or one whose setup is TGRCode, which the page doesn't offer) | what the old defaults meant: `courses=tgrcode` where `courses=` was unset; with `backend=nextendo` and neither `course_world=` nor `courses=` set also `course_world=mod` (that was hybrid); then `online_setup=kept`. Its line says what is kept; with TGRCode also "It isn't answering right now, so Course World may find no new courses." unless its check (below) has just found it answering |
 | Later (also closing the menu with the page up) | a new player: `online_setup=later` (it shows at the next start); a player from before the page: nothing (Keep stays offered) |
@@ -59,7 +62,16 @@ service in use, "TGRCode's archive" included (which the page no longer offers).
 
 A changed backend wants the game restarted: the page shows "Restart the game now" (the Online tab's). A course source
 changed after the built-in server has started (one per process) takes effect when the app starts again; the page
-says so. The page never opens in a scripted run (`LARECOMP_INPUT`, `LARECOMP_HOST_INPUT`, `RECOMP_PAD_SCRIPT`,
+says so. So does a change of service while the built-in server runs: 100 Mario's courses follow the new service when
+the app starts again (its feed is fixed at its start; an in-game restart keeps it), and the Online tab's CHALLENGE
+COURSES row says "OpenCourse World from the next app start".
+
+What each service gives Challenge Modes since 0.7.20 (recomp/docs/course-supply.md): with OpenCourse World or
+Nextendo, both SMM2's own Endless Challenge (the service's) and SMM1's 100 Mario Challenge (split mode: its run kept
+by the built-in server on the device, its runs and bests never sent to the service). The lines say so: OpenCourse
+World's "SMM1's 100 Mario Challenge plays OpenCourse World's courses too; its runs stay on this device.", Nextendo's
+"... and SMM1's 100 Mario Challenge with courses from your own play and the course pack, kept on this device." Under
+the choices, the section OFFLINE COURSES (OPTIONAL): the course pack's size (below), saved as it is chosen. The page never opens in a scripted run (`LARECOMP_INPUT`, `LARECOMP_HOST_INPUT`, `RECOMP_PAD_SCRIPT`,
 `RECOMP_BOOT_COURSE`, the mod's test variables) or when the environment chose the service (`RECOMP_NET_BACKEND`,
 `RECOMP_MOD_COURSES`). `RECOMP_ONLINE_SETUP=1` always opens it, `0` never, `ask` by the ini's answer alone (a test of
 the page itself with `LARECOMP_HOST_INPUT`).
@@ -79,6 +91,73 @@ while its check finds it down ("TGRCode's course archive isn't answering (HTTP 5
 Endless Challenge find no new courses. To choose another service, open the menu (F1), Online, Choose a service."); your own server, on no answer or HTTP 5xx; no service chosen yet (`local`),
 once, saying Course World has only this device's courses and where to choose. A notice posted while the menu is open
 is not posted at all (the menu has no notice line); the next failure after the menu closes says it.
+
+### Offline courses: the course pack, CHALLENGE COURSES and the notices (0.7.20; `games/smm2/mods/course_pack.c`)
+
+An optional pack of archived courses for 100 Mario, built on the player's device from Hugging Face's public copy of
+TheGreatRambler's `mm2_level` (Course World up to February 2022, CC BY-NC-SA 4.0); the project hosts none. The built-in
+server downloads and keeps it (`core/crates/server/src/pack.rs`, `coursepack/` in the data folder); this file tells it
+what the player chose and shows what it reports (`runtime/net/embed_server.h` `embed_pack_*`, `embed_hub_status`).
+The rows are drawn by `runtime/ui/mods_page.mm` `course_pack_rows` (`runtime/game_rows.h` `GameCoursePack`); the texts
+and rules are `supply_rules.c`'s (`make test-supply-rules`); the rows and their watch are tested against a stand-in for
+the pack's API (`make test-course-pack`). Not on builds without the built-in server (Android in 0.7.20): no rows.
+
+The Online tab, section OFFLINE COURSES:
+
+| Row | Value | What it does |
+|---|---|---|
+| CHALLENGE COURSES | "OpenCourse World: 37 ready", "Nextendo: 12 ready", "This device: 5 ready", "Course pack: 300 ready", "Not answering: course pack", "TGRCode (slow): 3 ready", "No courses yet"; "Your course server" (`courses=server`: no built-in server, no pack); "OpenCourse World from the next app start" | status only; its description has the held courses per difficulty, the service's and the pack's |
+| COURSE PACK | None, Not downloaded yet, Downloading 42%, Paused at 42%, Ready, 10,000 courses, 29 MB, Stopped: (why), Not there any more | its description: what the pack is for, the attribution, "N played so far" (at 80 % played: "a bigger size brings more") |
+| SIZE | None, 1,000 courses (about 3 MB), 5,000 (about 15 MB), 10,000 (about 29 MB), 25,000 (about 73 MB), 50,000 (about 145 MB); the MB from the pack's measured bytes per course once it has 50 | applied 1.2 s after the ring stops (stepping doesn't start and shrink downloads on the way). From None the first step is the suggested 10,000. With a pack on the device None isn't on the ring (DELETE removes it). More downloads only the difference, fewer deletes from the end |
+| DOWNLOAD / CANCEL DOWNLOAD 42% | | pause / go on; a cancelled download stays paused when the app comes back from the background |
+| USE IT | When needed / Never | `course_pack_use=fallback` / `never`; there is no "Always" (OWNER_DECISIONS 2) |
+| DELETE THE COURSE PACK | its MB; "Press again to delete" | the first press arms it for 6 s, the second deletes (courses a run has queued stay, in `server/cache/`). Without a built-in server for these settings the `coursepack/` folder is removed directly |
+| ABOUT THESE COURSES | CC BY-NC-SA 4.0 | the attribution (`SR_PACK_CREDIT`, the words of `pack.rs` `ATTRIBUTION`) |
+
+The first-start page shows only COURSE PACK (the size ring, the attribution and the free space in its description)
+and, once a pack is chosen, its state.
+
+**Free space.** Before a download starts or grows: the rest of the pack plus 50 MB must be free where `coursepack/`
+is (`plat_free_bytes`: statvfs; Windows `GetDiskFreeSpaceExA`; iOS / iPadOS the volume's capacity for important
+usage, what iOS would free for the app - statvfs reads far too low there). Not enough: nothing starts, the row says
+"Stopped: Not enough free space (needs 79 MB, 50 MB free)." with a notice; the choice is kept, DOWNLOAD checks again.
+
+**Backups (iOS / iPadOS).** `coursepack/` and `server/cache/` (other services' and the pack's courses, which can be
+fetched again) are excluded from iCloud and computer backups (`plat_exclude_from_backup`: `NSURLIsExcludedFromBackupKey`)
+as the built-in server comes up and after each size change. Never `server/` itself: bests, the player's own courses
+and the local account's token are backed up as before (CRITIQUE B10).
+
+**Background.** The download pauses as the app goes to the background (SDL's will / did enter background) and goes on
+as it comes back, unless the player cancelled it.
+
+**After a restart.** The watch (a host thread started with the mod's settings; it waits for the game and its window)
+starts the built-in server when a pack is chosen, so its download goes on from where it was; once the server runs it
+is told the size in smm2mods.ini when its own `pack.json` says another (a pack chosen while no server ran). A pack
+deleted from the Files app (`pack.json` without its pieces: "Not there any more") is left to the player: DOWNLOAD
+fetches it again, DELETE forgets it.
+
+**Notices** (the menu's notice line, 12 s; at most one every 5 minutes between all the course notices, `course_notice`
+in `online_setup.c` with `sr_notice_due`; never while the menu is up):
+- "Course pack ready: 10,000 courses (29 MB)." as a download completes; "The course pack's download stopped: (why)";
+- "OpenCourse World isn't answering, so 100 Mario plays courses from your course pack." as the feed goes down (with no
+  pack: "... plays the courses already on this device.");
+- "Not enough free space (needs 79 MB, 50 MB free).";
+- once, in split mode for a player with 100 Mario on, 20 s into a start: "Challenge Modes now has SMM1's 100 Mario
+  Challenge too: ZL / ZR switch between it and SMM2's Endless Challenge. Its runs stay on this device."
+  (`split_notice=shown` after it).
+
+**Settings** (smm2mods.ini; nothing existing is rewritten - behaviour follows from the settings at load):
+
+| Key | Env | Values |
+|---|---|---|
+| `course_pack=` | `RECOMP_MOD_COURSE_PACK` | `none` (default) or a number of courses (1000, 5000, 10000, 25000, 50000; another number: the largest size not above it, at least 1,000) |
+| `course_pack_use=` | - | `fallback` ("When needed", default), `never` |
+| `split_notice=` | - | `shown`: the notice above was shown |
+
+**Migration.** `ruleset=smm2` (100 Mario turned off on the Mods tab) keeps it off with every service, and those
+players get no "now has 100 Mario" notice. `backend=nextendo` + `course_world=backend` and `backend=ocw` get split
+mode and 100 Mario (one notice). `courses=tgrcode` / `local` get the pack after their courses; `courses=server` is
+unchanged (no pack). Runs kept in `hundred_runs` stay.
 
 ### Server
 

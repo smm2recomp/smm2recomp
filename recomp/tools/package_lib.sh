@@ -58,6 +58,10 @@ stage_common() {
         echo "- capstone (BSD-3-Clause), unicorn (GPL-2.0; source: https://github.com/unicorn-engine/unicorn) and lz4"
         echo "  (BSD-3-Clause), the game code generator's Python packages: python/.../site-packages/*.dist-info"
         echo "- hactool (hactool/): ISC, hactool/LICENSE.txt; its mbedtls: Apache-2.0, hactool/mbedtls-LICENSE.txt"
+        echo "- The optional course pack (not in this package: downloaded onto the player's device when asked for, into"
+        echo "  coursepack/): courses made by Super Mario Maker 2 players, archived from Nintendo's Course World up to"
+        echo "  February 2022 by TheGreatRambler (huggingface.co/datasets/TheGreatRambler/mm2_level, maker names from"
+        echo "  TheGreatRambler/mm2_user), CC BY-NC-SA 4.0 (creativecommons.org/licenses/by-nc-sa/4.0); repacked, not for sale"
         case "$target" in
         windows-*)
             echo "- SDL3 (SDL3.dll): zlib license, https://github.com/libsdl-org/SDL/blob/main/LICENSE.txt"

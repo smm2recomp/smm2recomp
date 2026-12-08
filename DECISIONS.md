@@ -2560,3 +2560,32 @@ OCW each course still paid PrepareGetObject's 0.6-0.9 s (research-ocw / FINAL_DE
 **Would change:** OCW's PrepareGetObject gaining a side effect (plays counted there: then `ocw_cache=0` as the
 default), a game seen refusing files from the cache (the strikes in the log), or memory pressure on small devices
 (then fewer slots).
+
+## 2026-12-08 — Course supply, what the player sees (0.7.20, WP7): OCW recommended, the pack's rows, notices, migration
+
+**Decision:** the first-start Online service page lists OpenCourse World first, "OpenCourse World (recommended)", and
+picks it for a new player (`online_rules.h` `OsChoice` order, `os_preselect`; a player with a choice sees theirs
+picked, one from before the page "Keep what I have"). Nextendo Network stays offered, without "(recommended)". Their
+lines say that Challenge Modes now has SMM1's 100 Mario Challenge too, kept on the device. Under the services, the
+section OFFLINE COURSES (OPTIONAL) offers the course pack's size: None by default, then 1,000 / 5,000 / 10,000 /
+25,000 / 50,000 courses with the approximate MB (the estimate until the pack has measured its own), the first step from
+None going to the suggested 10,000. The Online tab gets OFFLINE COURSES: CHALLENGE COURSES (where 100 Mario's courses
+come from now, and how many are ready), COURSE PACK, SIZE, DOWNLOAD / CANCEL DOWNLOAD, USE IT (When needed / Never),
+DELETE THE COURSE PACK (a second press within 6 s confirms) and ABOUT THESE COURSES (the CC BY-NC-SA 4.0 attribution).
+A size is applied once the ring has stood still for 1.2 s; with a pack on the device None is not on the ring (only
+DELETE removes it). Before a download starts or grows, the rest of the pack plus 50 MB must be free (iOS: the volume's
+capacity for important usage); if not, nothing starts and the row and a notice say how much is needed. The download
+pauses while the app is in the background and goes on after, unless the player cancelled it; after a restart the
+built-in server is started when a pack is chosen, so the download goes on. On iOS / iPadOS `coursepack/` and
+`server/cache/` are excluded from backups, never `server/`. The course notices (the course source failing, the pack
+ready or stopped, a service not answering while the pack deals, no space, and once "Challenge Modes now has SMM1's 100
+Mario Challenge too") share one pace: at most one every 5 minutes. Migration: nothing in smm2mods.ini is rewritten;
+`ruleset=smm2` players keep 100 Mario off and get no notice about it; a change of service while the built-in server
+runs moves 100 Mario's courses at the next app start, which the page's note and the CHALLENGE COURSES row say.
+**Why:** the owner's decisions of 2026-12-08 (OCW recommended for its far larger catalogue; the pack optional, sized by
+courses, When needed / Never; the attribution shown; ruleset=smm2 kept; a short notice for the service change). The
+debounce and the missing None stop a ring step from starting, shrinking or deleting a download by accident; the space
+check keeps a download from filling a phone.
+**Would change:** OpenCourse World becoming unreliable (then Nextendo first again: the enum order), the pack's real
+size per course differing a lot from 2.9 KB (the ring's MB follow the measured figure anyway), or players wanting the
+pack started from the first-start page only by an explicit button.

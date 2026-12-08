@@ -8,10 +8,14 @@ the game's graphics run on Metal or Vulkan. Nothing is emulated at run time.
 On top of the original game it adds:
 
 - **The 100 Mario Challenge from Super Mario Maker 1**, with SMM1's difficulty select, world map,
-  start card and ending, next to SMM2's own Endless Challenge
+  start card and ending, next to SMM2's own Endless Challenge, with every online service (its runs stay on your
+  device)
 - **Course World without Nintendo's servers**, from the online service you pick at the first start:
-  [Nextendo Network](https://nextendo.network)'s community servers (Course World and Network Play, with a free account),
-  [OpenCourse World](https://opencourse.world/), or a self-hostable open-source course server of your own
+  [OpenCourse World](https://opencourse.world/) (recommended), [Nextendo Network](https://nextendo.network)'s
+  community servers (Course World and Network Play, with a free account), or a self-hostable open-source course server
+  of your own
+- **An optional offline course pack** for the 100 Mario Challenge, downloaded onto your device from TheGreatRambler's
+  archive of Course World (CC BY-NC-SA 4.0)
 - **SMM1 features as mods**, each with its own switch: Mystery Mushroom costumes, Lanky Mario (the Weird
   Mushroom), mid-air shell jumps, overlapping pipes, and "Try it now" buttons to try them in a course
 - **Co-op in Endless and 100 Mario**, **Super Worlds** in Course World, and **editing any course** you
@@ -64,9 +68,13 @@ checks it, recompiles the game code on your computer, and then runs it.
    recompiles the game code with the bundled compiler: a few minutes to half an hour. Then the
    game starts, and later starts go straight to it.
 5. **Choose an online service.** At the first start a page asks where Course World, the Endless Challenge and Network
-   Play come from: Nextendo Network (recommended; sign in on the page), OpenCourse World (its domain and your token)
-   or your own course server. "Later" asks again at the next start; until you choose, Course World has only the
-   courses already on your device. You can change it any time in the menu: **Online**, **Choose a service**.
+   Play come from: OpenCourse World (recommended; its domain and your token), Nextendo Network (sign in on the page)
+   or your own course server. With OpenCourse World or Nextendo, Challenge Modes has both SMM2's Endless Challenge and
+   SMM1's 100 Mario Challenge; 100 Mario's runs stay on your device. Below the services you can pick an optional
+   **course pack** (None by default; 10,000 courses, about 29 MB, suggested): archived courses for 100 Mario when your
+   service isn't answering or has few hard ones. "Later" asks again at the next start; until you choose, Course World
+   has only the courses already on your device. You can change both any time in the menu: **Online** (**Choose a
+   service**, and **Offline courses** for the pack).
 
 **If something goes wrong,** please open an [issue](https://github.com/smm2recomp/smm2recomp/issues)
 and attach the log files from the program's data folder: `smm2recomp.log` (the program) and
@@ -105,7 +113,8 @@ which you sign and install yourself ([docs/ios.md](docs/ios.md)). Android is bui
   like the SMM1 ones, which need Super Mario Maker (Wii U) chosen at setup), **Installed** and **GameBanana** (see
   [Mods](#mods)), and **Online**.
 - **Course World is empty, or a notice says the course source isn't answering.** Open the menu, **Online**, **Choose a
-  service** and pick another service. (TGRCode's archive, the default course source until December 2026, answered
+  service** and pick another service. For 100 Mario, the **Offline courses** rows there show where its courses come
+  from now, and the course pack keeps it going while a service doesn't answer. (TGRCode's archive, the default course source until December 2026, answered
   HTTP 502 for days; the game no longer offers it. A setup that already uses it keeps it.)
 - **Anything else:** open an [issue](https://github.com/smm2recomp/smm2recomp/issues) with `smm2recomp.log` (and
   `smm2recomp.previous.log` after a crash) from the data folder above.
@@ -275,6 +284,12 @@ It includes code under other licenses, which keep their own terms:
 
 - the recompiler started as a fork of [LAS Recomp](https://github.com/peiikai/LASRecomp) (MIT, [recomp/LICENSE-LASRecomp](recomp/LICENSE-LASRecomp))
 - the third-party libraries in `recomp/third_party/` each have their own license file (Dear ImGui, SMAA, bcdec, Mbed TLS and others)
+
+The optional course pack is not part of this project or its downloads: the app downloads it onto your device when you
+ask for it. Its courses were made by Super Mario Maker 2 players and archived from Nintendo's Course World up to
+February 2022 by TheGreatRambler ([mm2_level](https://huggingface.co/datasets/TheGreatRambler/mm2_level), with maker
+names from [mm2_user](https://huggingface.co/datasets/TheGreatRambler/mm2_user)), licensed
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/); the app repacks a selection, not for sale.
 
 [recomp/UPSTREAM.md](recomp/UPSTREAM.md) lists each upstream project and its license.
 

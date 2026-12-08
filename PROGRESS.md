@@ -59,6 +59,16 @@
   "Preload for 0.7.20"). `make test-course-preload` (warm, object cases). Seen on the Mac with `courses=local`: every
   course of 5 skips in 100 Mario and 11 in SMM2's Endless "preloaded" (1-2 ms), the first course after a restart too.
   Not seen in play: the OCW GetObject path (no OCW requests from tests; unit tests only), the hub's warm-up itself.
+
+- **Course supply WP7, what the player sees (2026-12-08, branch feat/courses-wp7):** the first-start page lists
+  OpenCourse World first, recommended and pre-selected; Nextendo and OCW texts say Challenge Modes has 100 Mario too;
+  OFFLINE COURSES (OPTIONAL) on the page and OFFLINE COURSES on the Online tab (CHALLENGE COURSES, COURSE PACK, SIZE,
+  DOWNLOAD / CANCEL, USE IT, DELETE with confirm, ABOUT THESE COURSES); course_pack= / course_pack_use= /
+  split_notice=; free-space check, background pause, iOS backup exclusion of `coursepack/` and `server/cache/`
+  (`plat_free_bytes` / `plat_exclude_from_backup` on iOS); the course notices on one 5-minute pace; Mods tab texts.
+  Tests: `make test-supply-rules` (WP7 cases no longer todo), `make test-online-setup` (`ocw_first`), new
+  `make test-course-pack` (the rows and watch against a stand-in pack API). Until WP2 / WP3 land the server answers
+  "no pack" (the rows show the choice as "Not downloaded yet") and CHALLENGE COURSES has no stock to show.
 - **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked
