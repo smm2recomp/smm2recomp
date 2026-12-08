@@ -316,7 +316,8 @@ void mod_account_info(char *name, size_t cap, uint32_t best[4]) {
 // A tab that opens (any of the four) also warms that difficulty up (endless_warm_up: the hub tops its stock up and the
 // run's next course is fetched ahead), so the first course after a change of difficulty doesn't wait either.
 static void tab_handler(Cpu *c, int d, uint64_t addr) {
-    if (!mod_hundred() || difficulty_open(d)) {
+    // (split too: its 100 Mario part has SMM1's locks; difficulty_open is open in SMM2's part)
+    if (!(mod_hundred() || mod_part()) || difficulty_open(d)) {
         guest_call_orig(c, addr);
         endless_warm_up(d, "difficulty tab");
         return;
@@ -1524,14 +1525,16 @@ WRAPPER(get_course_file, 0x14de010, answers_course(g64(no_ + NO_DL_ID))) {
 
 // GetObject on OCW's own SMM2 Endless: a file the preload holds answers it before the game's own request
 // (ocw_object_from_cache, course_preload.h cp_object_take: OCW's PrepareGetObject only names the file's URL). Never
-// for a request the mod answers (get_course_file's own path, CP_PLAIN) nor in the 100 Mario part. The file is the one
-// the game's own GET of /level_data would bring (0x5c000 bytes, checked by cp_valid), so it goes in as it is.
+// for a request the mod answers (get_course_file's own path, CP_PLAIN: a course the hub dealt, in the 100 Mario part).
+// The file is the one the game's own GET of /level_data would bring (0x5c000 bytes, checked by cp_valid), so it goes
+// in as it is.
 uint8_t *ocw_object_from_cache(uint32_t id, size_t *len);  // ocw.c
 
 static void get_object(Cpu *c) {
     uint64_t no = c->x[0], t0 = plat_now_ns(), id = g64(no + NO_DL_ID), dest = g64(no + NO_DL_BUFFER);
     size_t len = 0;
-    uint8_t *f = !mod_hundred() && !mod_hundred_rules() && dest && id ? ocw_object_from_cache((uint32_t)id, &len) : NULL;
+    // (native: the request the WRAPPER of get_course_file would send to the service - split's rule, answers_course)
+    uint8_t *f = dest && id && !answers_course(id) ? ocw_object_from_cache((uint32_t)id, &len) : NULL;
     if (!f || len != FILE_SIZE) {
         free(f);
         get_course_file(c);

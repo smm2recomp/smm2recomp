@@ -151,8 +151,9 @@ pub struct Hub {
     pub health: Arc<Mutex<FeedHealth>>,
     /// The course key table for pushed files (shared with the fetcher).
     pub(crate) decoder: Arc<Mutex<Decoder>>,
-    /// The course pack ([`crate::pack::Pack`]), when the hub has a folder for one.
-    pub pack: Option<crate::pack::Pack>,
+    /// The course pack ([`crate::pack::Pack`], as [`crate::pack::start`] attached it to the
+    /// store), when the hub has a folder for one.
+    pub pack: Option<Arc<crate::pack::Pack>>,
     /// The pack's courses not dealt yet per difficulty, as it last said.
     pub(crate) pack_stock: Arc<Mutex<[Option<usize>; 4]>>,
     /// The player's ID on the service (`PUT /api/hub/me`): a secret, kept here only.
@@ -167,10 +168,10 @@ type Candidates = (HashMap<(Source, u32), Meta>, VecDeque<(Source, u32)>);
 impl Hub {
     /// A server's hub with no feed and no pack.
     pub fn none() -> Self {
-        Self::new(None, Keys::Find(Vec::new()))
+        Self::new(None, Keys::Find(Vec::new()), None)
     }
 
-    fn new(config: Option<HubConfig>, keys: Keys) -> Self {
+    fn new(config: Option<HubConfig>, keys: Keys, pack: Option<Arc<crate::pack::Pack>>) -> Self {
         let feed = config.as_ref().map_or(Feed::None, |c| c.feed.clone());
         Self {
             health: Arc::new(Mutex::new(FeedHealth::new(
@@ -178,10 +179,7 @@ impl Hub {
                 feed == Feed::Nextendo,
             ))),
             decoder: Arc::new(Mutex::new(Decoder::new(keys))),
-            pack: config
-                .as_ref()
-                .and_then(|c| c.pack_dir.as_deref())
-                .map(crate::pack::Pack::open),
+            pack,
             pack_stock: Default::default(),
             me: Mutex::new(None),
             candidates: Default::default(),
@@ -261,7 +259,13 @@ pub fn start(
     let kind = config.feed.source();
     let extras = config.feed == Feed::TgrCode;
     let pack_use = config.pack_use;
-    if store.hub.set(Hub::new(Some(config), keys)).is_err() {
+    // (the pack [`crate::pack::start`] opened and attached for this store: one reader and one
+    // download per folder, the same the routes and the C API find)
+    let opened = config
+        .pack_dir
+        .as_ref()
+        .and_then(|_| crate::pack::of(&store));
+    if store.hub.set(Hub::new(Some(config), keys, opened)).is_err() {
         return false;
     }
     // (made now, so the app can keep it out of the iOS backup before anything is cached)
@@ -296,7 +300,12 @@ pub fn start_feed(store: Arc<Store>, config: HubConfig, image: Option<&[u8]>) ->
     let primary: Option<Box<dyn upstream::Source>> = match (&config.feed, image) {
         (Feed::TgrCode, Some(_)) => Some(Box::new(upstream::TgrCode::new())),
         (Feed::Ocw { base, ip }, Some(_)) => {
-            Some(Box::new(crate::ocw::Ocw::new(base, ip.as_deref())))
+            // (its catalogue in cache/, which iOS doesn't back up)
+            let cache = store.dir().join(CACHE_DIR);
+            let _ = std::fs::create_dir_all(&cache);
+            Some(Box::new(
+                crate::ocw::Ocw::new(base, ip.as_deref()).with_catalogue(&cache),
+            ))
         }
         (Feed::TgrCode | Feed::Ocw { .. }, None) => {
             eprintln!("[hub] no game image: no course key table, the feed is not asked");
@@ -304,8 +313,11 @@ pub fn start_feed(store: Arc<Store>, config: HubConfig, image: Option<&[u8]>) ->
         }
         _ => None,
     };
+    // (opened once, attached to the store for /api/pack and the C API; its download goes on if it
+    // was going when the app stopped)
     let pack: Option<Box<dyn upstream::Source>> = config.pack_dir.as_ref().map(|dir| {
-        Box::new(crate::pack::Archive { dir: dir.clone() }) as Box<dyn upstream::Source>
+        let pack = crate::pack::start(&store, dir, config.pack_use);
+        Box::new(pack.archive()) as Box<dyn upstream::Source>
     });
     let opts = Options::for_feed(config.feed.source());
     start(store, config, keys, primary, pack, opts)
@@ -699,6 +711,33 @@ mod tests {
             )
             .is_none()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_feed_opens_the_pack_once_for_the_hub_the_routes_and_the_c_api() {
+        // (integration of WP2 and WP3: one Pack per folder, the hub's, /api/pack's and
+        // pack::current's the same; its Archive is the hub's source and says its stock)
+        let dir = tmp("startfeed");
+        let store = Arc::new(Store::open(dir.join("server")).unwrap());
+        let t = token(&store);
+        let cfg = HubConfig {
+            feed: Feed::Nextendo,
+            pack_dir: Some(dir.join("coursepack")),
+            pack_use: PackUse::Fallback,
+        };
+        assert!(start_feed(store.clone(), cfg, None));
+        let attached = crate::pack::of(&store).expect("attached");
+        let held = store.hub().pack.clone().expect("the hub's pack");
+        assert!(Arc::ptr_eq(&attached, &held));
+        let (st, v) = call(&store, "GET", "/api/pack", Some(&t), b"");
+        assert_eq!((st, v["state"].as_str()), (200, Some("none")));
+        let (st, v) = call(&store, "GET", "/api/hub", Some(&t), b"");
+        assert_eq!((st, v["pack"]["state"].as_str()), (200, Some("none")));
+        let (_, _, pack) = status(&store);
+        assert_eq!(pack, [0; 4]);
+        let mut a = held.archive();
+        assert_eq!(upstream::Source::stock(&mut a, Difficulty::Easy), Some(0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

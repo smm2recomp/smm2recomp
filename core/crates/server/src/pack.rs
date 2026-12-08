@@ -1514,7 +1514,14 @@ impl Pack {
     /// Courses not dealt yet per difficulty (Easy, Normal, Expert, Super Expert) under 100 Mario's
     /// bands (`hundred`; Normal: its own fail rates 35-74 only) or SMM2's (`GET /api/hub` `stock`).
     pub fn stock(&self, hundred: bool) -> [u32; 4] {
-        let st = self.shared.st.lock().unwrap();
+        stock_of(&self.shared, hundred)
+    }
+}
+
+/// [`Pack::stock`] of the pack `sh` reads.
+fn stock_of(sh: &Shared, hundred: bool) -> [u32; 4] {
+    {
+        let st = sh.st.lock().unwrap();
         let mut out = [0u32; 4];
         if st.missing {
             return out;
@@ -1986,6 +1993,14 @@ impl Source for Archive {
 
     fn course(&mut self, code: &str) -> Result<Vec<u8>, SourceError> {
         self.body(code).map_err(SourceError::Failed)
+    }
+
+    // (the hub's `GET /api/hub` `stock.<d>.pack` and its C status: the courses not dealt yet)
+    fn stock(&mut self, d: Difficulty) -> Option<usize> {
+        if self.shared.st.lock().unwrap().pack_use == Some(PackUse::Never) {
+            return Some(0);
+        }
+        Some(stock_of(&self.shared, self.hundred)[d.index()] as usize)
     }
 }
 

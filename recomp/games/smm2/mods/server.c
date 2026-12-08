@@ -121,7 +121,7 @@ Json *srv_call(const char *method, const char *path, const char *body, int *stat
     Json *j = NULL;
     if (st >= 200 && st < 300) {
         j = json_parse(r.body, r.len);
-        if (!j) LOG("[mod] %s %s: answer is not JSON\n", method, path);
+        if (!j && r.len) LOG("[mod] %s %s: answer is not JSON\n", method, path);  // (204, no body: PUT /api/hub/me)
     } else if (st) {
         LOG("[mod] %s %s: HTTP %d %.200s\n", method, path, st, r.body ? r.body : "");
     }

@@ -178,7 +178,9 @@ static void start_builtin_server(void) {
         name = nx_name;
     HyMode m = mode();
     if (!builtin_feed_for(m, feed, sizeof feed)) return;
-    EmbedServerConfig cfg = {.dir = "server", .name = name, .feed = feed, .pack_dir = "coursepack", .pack_use = NULL};
+    // (the course pack's folder always: its rows configure it through this hub; its use as the player set it)
+    EmbedServerConfig cfg = {.dir = "server", .name = name, .feed = feed, .pack_dir = "coursepack",
+                             .pack_use = sr_pack_use_value(g_mod.course_pack_use)};
     if (embed_server_start2(&cfg, url, sizeof url, token, sizeof token)) {
         snprintf(g_mod.server, sizeof g_mod.server, "%s", url);
         snprintf(g_mod.token, sizeof g_mod.token, "%s", token);
