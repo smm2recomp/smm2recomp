@@ -19,17 +19,37 @@
 //! | POST | `/api/pack/cancel`, `/api/pack/resume` | pause / go on with the download |
 //! | DELETE | `/api/pack` | delete the pack (courses in a run's queue stay) |
 //!
-//! WP0 skeleton: the routes answer 501 and the functions are stubs; WP2 (hub, store, routes), WP3
-//! (pack) and WP4 (OCW feed) fill them in. The `#[ignore]`d tests say what they must do.
+//! The hub's state ([`Hub`]: the feed's health, the course key table for pushed files, the pack,
+//! the player's ID on the service, the course records seen in native play) lives in the store;
+//! [`start`] starts it with the fetcher over a [`crate::upstream::Chain`] (feed, then pack). The
+//! store keeps other sources' courses compressed in `cache/` with their source and IDs
+//! ([`crate::Meta::source`], [`game_id`]); the pick deals by the tier order
+//! ([`mmk_modes::supply::tier`]) and asks for more below the low-water mark
+//! ([`crate::endless`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
-use serde_json::json;
+use mmk_modes::endless::{Difficulty, Ruleset};
+use mmk_modes::supply::FeedHealth;
+use serde_json::{Value, json};
 
-use crate::Store;
+use crate::upstream::{self, Chain, Decoder, Keys, Options};
+use crate::{MAX_UPLOAD, Meta, Store, StoreError, now};
 pub use mmk_modes::supply::{FeedState, PackUse, Source};
 
 type Response = (u16, &'static str, Vec<u8>);
+
+/// Course records from native play kept until their file comes (`POST /api/endless/candidates`):
+/// the oldest go first past this many.
+pub const CANDIDATES_KEPT: usize = 5000;
+
+/// The hub's clock for the feed's state (seconds since the process first asked).
+pub fn clock_s() -> u64 {
+    static T0: OnceLock<Instant> = OnceLock::new();
+    T0.get_or_init(Instant::now).elapsed().as_secs()
+}
 
 /// Own uploads take data IDs from 0x100001 up to below this (`Store::next_id` never counts a
 /// course of another source and never goes past it). Nintendo's (TGRCode's, the pack's) start at
@@ -94,6 +114,17 @@ impl Feed {
     }
 }
 
+impl Feed {
+    /// The store's source of the feed's courses (None: no feed to pull from).
+    pub fn source(&self) -> Option<Source> {
+        match self {
+            Feed::TgrCode => Some(Source::TgrCode),
+            Feed::Ocw { .. } => Some(Source::Ocw),
+            Feed::None | Feed::Nextendo => None,
+        }
+    }
+}
+
 /// What the hub is started with (`MmkEmbedConfig`).
 #[derive(Clone, Debug)]
 pub struct HubConfig {
@@ -101,6 +132,183 @@ pub struct HubConfig {
     /// The pack's folder (`coursepack`, beside the server's); None: no pack.
     pub pack_dir: Option<std::path::PathBuf>,
     pub pack_use: PackUse,
+}
+
+/// `course_pack_use=` as the C side gives it (`"fallback"`, `"never"`; anything else: fallback).
+pub fn pack_use_of(s: &str) -> PackUse {
+    match s {
+        "never" => PackUse::Never,
+        _ => PackUse::Fallback,
+    }
+}
+
+/// The hub's state, held by the store (one per server).
+pub struct Hub {
+    /// None: a server started without a hub (`mmk server`): no feed, no pack, the pick in its
+    /// plain order.
+    pub config: Option<HubConfig>,
+    /// The feed's state (shared with the fetcher).
+    pub health: Arc<Mutex<FeedHealth>>,
+    /// The course key table for pushed files (shared with the fetcher).
+    pub(crate) decoder: Arc<Mutex<Decoder>>,
+    /// The course pack ([`crate::pack::Pack`]), when the hub has a folder for one.
+    pub pack: Option<crate::pack::Pack>,
+    /// The pack's courses not dealt yet per difficulty, as it last said.
+    pub(crate) pack_stock: Arc<Mutex<[Option<usize>; 4]>>,
+    /// The player's ID on the service (`PUT /api/hub/me`): a secret, kept here only.
+    me: Mutex<Option<(Source, String)>>,
+    /// Course records from native play, by (source, data ID), until their file comes.
+    candidates: Mutex<Candidates>,
+}
+
+/// Course records by (source, data ID), and their keys oldest first.
+type Candidates = (HashMap<(Source, u32), Meta>, VecDeque<(Source, u32)>);
+
+impl Hub {
+    /// A server's hub with no feed and no pack.
+    pub fn none() -> Self {
+        Self::new(None, Keys::Find(Vec::new()))
+    }
+
+    fn new(config: Option<HubConfig>, keys: Keys) -> Self {
+        let feed = config.as_ref().map_or(Feed::None, |c| c.feed.clone());
+        Self {
+            health: Arc::new(Mutex::new(FeedHealth::new(
+                feed != Feed::None,
+                feed == Feed::Nextendo,
+            ))),
+            decoder: Arc::new(Mutex::new(Decoder::new(keys))),
+            pack: config
+                .as_ref()
+                .and_then(|c| c.pack_dir.as_deref())
+                .map(crate::pack::Pack::open),
+            pack_stock: Default::default(),
+            me: Mutex::new(None),
+            candidates: Default::default(),
+            config,
+        }
+    }
+
+    /// The feed's state now.
+    pub fn feed_state(&self) -> FeedState {
+        self.health.lock().unwrap().state(clock_s())
+    }
+
+    pub fn pack_use(&self) -> PackUse {
+        self.config
+            .as_ref()
+            .map_or(PackUse::Fallback, |c| c.pack_use)
+    }
+
+    /// The pick deals by the supply's tier order (a hub was started).
+    pub fn tiered(&self) -> bool {
+        self.config.is_some()
+    }
+
+    /// The player's (service, ID) on the service, if the mod gave it.
+    pub fn me(&self) -> Option<(Source, String)> {
+        self.me.lock().unwrap().clone()
+    }
+
+    fn take_candidate(&self, key: (Source, u32)) -> Option<Meta> {
+        let mut c = self.candidates.lock().unwrap();
+        let m = c.0.remove(&key)?;
+        c.1.retain(|k| *k != key);
+        Some(m)
+    }
+
+    fn keep_candidate(&self, m: Meta) {
+        let key = (m.source, m.src_id);
+        let mut c = self.candidates.lock().unwrap();
+        if c.0.insert(key, m).is_none() {
+            c.1.push_back(key);
+        }
+        while c.1.len() > CANDIDATES_KEPT {
+            if let Some(k) = c.1.pop_front() {
+                c.0.remove(&k);
+            }
+        }
+    }
+}
+
+/// The hub's feed state and stock (C: `mmk_hub_status`): the state, then per difficulty (Easy,
+/// Normal, Expert, Super Expert) the held unplayed courses of the service and the pack's.
+pub fn status(store: &Store) -> (FeedState, [u32; 4], [u32; 4]) {
+    let hub = store.hub();
+    let mut service = [0u32; 4];
+    let mut pack = [0u32; 4];
+    let told = *hub.pack_stock.lock().unwrap();
+    for d in Difficulty::ALL {
+        let s = store.hub_stock(d);
+        service[d.index()] = s.service as u32;
+        pack[d.index()] = told[d.index()].unwrap_or(s.pack) as u32;
+    }
+    (hub.feed_state(), service, pack)
+}
+
+/// Start the hub for `store` (once; false if it has one already): its state, and the fetcher over
+/// `Chain(primary, pack)` when there is anything to pull from. `primary`: the feed's source (as
+/// `config.feed` names it; None for Nextendo's push and no feed); `pack`: the pack's
+/// ([`crate::pack::Archive`]).
+pub fn start(
+    store: Arc<Store>,
+    config: HubConfig,
+    keys: Keys,
+    primary: Option<Box<dyn upstream::Source>>,
+    pack: Option<Box<dyn upstream::Source>>,
+    opts: Options,
+) -> bool {
+    let kind = config.feed.source();
+    let extras = config.feed == Feed::TgrCode;
+    let pack_use = config.pack_use;
+    if store.hub.set(Hub::new(Some(config), keys)).is_err() {
+        return false;
+    }
+    // (made now, so the app can keep it out of the iOS backup before anything is cached)
+    if let Err(e) = std::fs::create_dir_all(store.dir().join(CACHE_DIR)) {
+        eprintln!("[hub] {CACHE_DIR}: {e}");
+    }
+    let hub = store.hub();
+    let primary = match (kind, primary) {
+        (Some(k), Some(p)) => Some((k, p)),
+        _ => None,
+    };
+    if primary.is_some() || pack.is_some() {
+        let chain = Chain {
+            primary,
+            pack,
+            pack_use,
+            health: hub.health.clone(),
+            pack_stock: hub.pack_stock.clone(),
+            extras,
+        };
+        upstream::start_chain(store.clone(), chain, hub.decoder.clone(), opts);
+    }
+    true
+}
+
+/// [`start`] with the sources `config` names: TGRCode's API, OCW's public API
+/// ([`crate::ocw::Ocw`]), the pack in `config.pack_dir` ([`crate::pack::Archive`]). `image`: the
+/// game's executable as loaded, where the course key table is found (TGRCode's and OCW's files
+/// need it: without it they are not asked).
+pub fn start_feed(store: Arc<Store>, config: HubConfig, image: Option<&[u8]>) -> bool {
+    let keys = Keys::Find(image.map(|i| vec![i.to_vec()]).unwrap_or_default());
+    let primary: Option<Box<dyn upstream::Source>> = match (&config.feed, image) {
+        (Feed::TgrCode, Some(_)) => Some(Box::new(upstream::TgrCode::new())),
+        (Feed::Ocw { base, ip }, Some(_)) => {
+            Some(Box::new(crate::ocw::Ocw::new(base, ip.as_deref())))
+        }
+        (Feed::TgrCode | Feed::Ocw { .. }, None) => {
+            eprintln!("[hub] no game image: no course key table, the feed is not asked");
+            None
+        }
+        _ => None,
+    };
+    let pack: Option<Box<dyn upstream::Source>> = config.pack_dir.as_ref().map(|dir| {
+        Box::new(crate::pack::Archive { dir: dir.clone() }) as Box<dyn upstream::Source>
+    });
+    let opts = Options::for_feed(config.feed.source());
+    start(store, config, keys, primary, pack, opts)
 }
 
 /// The data ID the game is given for a course of `source` with the source's own `src_id` (the
@@ -112,12 +320,89 @@ pub struct HubConfig {
 /// Asked only for a course the store doesn't hold yet under its (source, src_id); `Meta` keeps
 /// both IDs.
 pub fn game_id(
-    _source: Source,
+    source: Source,
     src_id: u32,
-    _held: &dyn Fn(u32) -> Option<(Source, u32)>,
-    _next_alias: &mut u32,
+    held: &dyn Fn(u32) -> Option<(Source, u32)>,
+    next_alias: &mut u32,
 ) -> u32 {
-    src_id // (TODO WP2)
+    let own_range = source == Source::Nextendo && (0x10_0000..OWN_ID_MAX).contains(&src_id);
+    let taken = held(src_id).is_some_and(|h| h != (source, src_id));
+    if !own_range && !taken {
+        return src_id;
+    }
+    // (the next alias no course holds; nothing is refused for a collision)
+    loop {
+        let id = *next_alias;
+        *next_alias = next_alias.saturating_add(1);
+        if held(id).is_none() || id == u32::MAX {
+            return id;
+        }
+    }
+}
+
+/// A course record from a source with only its IDs (the rest from its file on import).
+fn bare(source: Source, src_id: u32) -> Meta {
+    Meta {
+        code: String::new(),
+        data_id: src_id,
+        name: String::new(),
+        description: String::new(),
+        maker: String::new(),
+        style: String::new(),
+        theme: 0,
+        uploaded: 0,
+        plays: 0,
+        clears: 0,
+        attempts: 0,
+        likes: 0,
+        boos: 0,
+        owner: 0,
+        maker_id: String::new(),
+        record_ms: 0,
+        record_holder: String::new(),
+        record_verified: false,
+        first_clear: String::new(),
+        upstream: true,
+        based_on: String::new(),
+        based_on_maker: String::new(),
+        source,
+        src_id,
+        display_code: String::new(),
+        maker_pid: String::new(),
+        hint: -1,
+        used: 0,
+    }
+}
+
+/// A course record of `POST /api/endless/candidates` (I2) as metadata; Err: why it is refused.
+fn candidate_meta(source: Source, c: &Value) -> Result<Meta, String> {
+    let id = c["data_id"]
+        .as_u64()
+        .filter(|&i| i > 0 && i <= u32::MAX as u64)
+        .ok_or("no data_id")? as u32;
+    let s = |k: &str| c[k].as_str().unwrap_or_default().to_string();
+    let n = |k: &str| c[k].as_u64().unwrap_or(0);
+    let mut m = bare(source, id);
+    m.display_code = s("code").chars().take(32).collect();
+    m.name = s("name").chars().take(64).collect();
+    m.maker = s("maker").chars().take(32).collect();
+    m.maker_pid = s("maker_pid");
+    if !m.maker_pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("maker_pid: a decimal number".into());
+    }
+    m.style = c["style"]
+        .as_u64()
+        .and_then(|i| ["M1", "M3", "MW", "WU", "3W"].get(i as usize))
+        .map_or(String::new(), |s| s.to_string());
+    m.theme = n("theme").min(255) as u8;
+    m.uploaded = n("uploaded");
+    m.plays = n("plays");
+    m.clears = n("clears");
+    m.attempts = n("attempts");
+    m.likes = n("likes");
+    m.boos = n("boos");
+    m.hint = c["searched_d"].as_i64().unwrap_or(-1).clamp(-1, 3) as i8;
+    Ok(m)
 }
 
 /// The hub's routes (above); None: not one of them.
@@ -125,7 +410,7 @@ pub(crate) fn route(
     store: &Store,
     method: &str,
     parts: &[&str],
-    _q: &HashMap<String, String>,
+    q: &HashMap<String, String>,
     who: Option<&str>,
     body: &[u8],
 ) -> Option<Response> {
@@ -156,7 +441,141 @@ pub(crate) fn route(
     if parts.get(1) == Some(&"pack") {
         return Some(pack_route(store, method, parts, body));
     }
-    Some(resp(501, "not implemented yet")) // (TODO WP2)
+    let ok = |status: u16, v: Value| (status, "application/json", serde_json::to_vec(&v).unwrap());
+    let hub = store.hub();
+    let difficulty = |name: Option<&str>| name.and_then(Difficulty::from_name);
+    Some(match (method, parts) {
+        ("GET", ["api", "hub"]) => ok(200, hub_json(store)),
+        ("POST", ["api", "hub", "warm"]) => {
+            let Some(d) = difficulty(q.get("d").map(String::as_str)) else {
+                return Some(resp(400, "d: easy, normal, expert or super_expert"));
+            };
+            let ruleset = match q.get("ruleset").map(|r| Ruleset::from_name(r)) {
+                None => Ruleset::Hundred,
+                Some(Some(r)) => r,
+                Some(None) => return Some(resp(400, "ruleset: smm2 or hundred")),
+            };
+            let held = store.hub_warm(who.unwrap_or_default(), d, ruleset);
+            ok(202, json!({ "held_ahead": held }))
+        }
+        ("PUT", ["api", "hub", "me"]) => {
+            let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+            let service = match v["service"].as_str() {
+                Some("nextendo") => Source::Nextendo,
+                Some("ocw") => Source::Ocw,
+                _ => return Some(resp(400, "service: nextendo or ocw")),
+            };
+            let pid = v["pid"].as_str().unwrap_or_default();
+            if pid.is_empty() || pid.len() > 20 || !pid.bytes().all(|b| b.is_ascii_digit()) {
+                return Some(resp(400, "pid: a decimal number"));
+            }
+            // (a secret: never logged)
+            *hub.me.lock().unwrap() = Some((service, pid.to_string()));
+            (204, "application/json", Vec::new())
+        }
+        ("POST", ["api", "endless", "candidates"]) => {
+            let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+            let Some(source) = v["source"]
+                .as_str()
+                .and_then(Source::from_name)
+                .filter(|s| *s != Source::Local)
+            else {
+                return Some(resp(400, "source: nextendo, ocw, tgrcode or archive"));
+            };
+            let (mut accepted, mut known, mut refused) = (0, 0, Vec::new());
+            for c in v["courses"].as_array().into_iter().flatten() {
+                match candidate_meta(source, c) {
+                    Ok(m) if store.held_from(source, m.src_id).is_some() => known += 1,
+                    Ok(m) => {
+                        hub.keep_candidate(m);
+                        accepted += 1;
+                    }
+                    Err(why) => refused.push(json!({ "data_id": c["data_id"], "why": why })),
+                }
+            }
+            ok(
+                200,
+                json!({ "accepted": accepted, "known": known, "refused": refused }),
+            )
+        }
+        ("GET", ["api", "endless", d, "wants"]) => {
+            let Some(d) = difficulty(Some(d)) else {
+                return Some(resp(404, "no such difficulty"));
+            };
+            // (the Nextendo in-flow requests are not in 0.7.20: nothing to do)
+            let s = store.hub_stock(d);
+            ok(
+                200,
+                json!({ "search": 0, "files": [], "held_ahead": s.service + s.pack }),
+            )
+        }
+        ("PUT", ["api", "remote", source, id, "data"]) => {
+            let Some(source) = Source::from_name(source).filter(|s| *s != Source::Local) else {
+                return Some(resp(400, "unknown source"));
+            };
+            let Some(id) = id.parse::<u32>().ok().filter(|&i| i > 0) else {
+                return Some(resp(400, "data_id: a number"));
+            };
+            if body.len() > MAX_UPLOAD {
+                return Some(resp(413, "too large"));
+            }
+            let Some(plain) = hub.decoder.lock().unwrap().body(body) else {
+                return Some(resp(422, "not a course file it can read"));
+            };
+            let known = store.held_from(source, id);
+            let meta = known
+                .clone()
+                .or_else(|| hub.take_candidate((source, id)))
+                .unwrap_or_else(|| bare(source, id));
+            match store.import(&plain, meta) {
+                Ok(m) => ok(
+                    200,
+                    json!({ "code": m.code, "game_id": m.data_id, "known": known.is_some() }),
+                ),
+                Err(StoreError::NotACourse(e)) => resp(422, &e),
+                Err(StoreError::TooLarge) => resp(413, "too large"),
+                Err(e) => resp(500, &format!("{e:?}")),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// `GET /api/hub`.
+fn hub_json(store: &Store) -> Value {
+    let hub = store.hub();
+    let (state, service, pack) = status(store);
+    let feed = hub.config.as_ref().map_or(Feed::None, |c| c.feed.clone());
+    let since = {
+        let h = hub.health.lock().unwrap();
+        now().saturating_sub(clock_s().saturating_sub(h.since_s))
+    };
+    let stock: serde_json::Map<String, Value> = Difficulty::ALL
+        .iter()
+        .map(|d| {
+            let i = d.index();
+            (
+                d.name().to_string(),
+                json!({ "service": service[i], "pack": pack[i] }),
+            )
+        })
+        .collect();
+    let pack_json = match &hub.pack {
+        Some(p) => p.status().to_json(),
+        None => crate::pack::PackStatus {
+            state: crate::pack::PackState::None,
+            have: 0,
+            want: 0,
+            played: 0,
+            bytes: 0,
+            total_est: 0,
+            pack_use: hub.pack_use(),
+            error: String::new(),
+        }
+        .to_json(),
+    };
+    json!({ "feed": feed.name(), "feed_state": state.name(), "since": since, "stock": stock,
+            "pack": pack_json })
 }
 
 /// `/api/pack` and its actions (WP3's; [`route`] has checked the path and the account).
@@ -195,10 +614,68 @@ mod tests {
         assert_eq!(Feed::parse("local"), None);
     }
 
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("mmk-hub-{name}-{}-{}", std::process::id(), now()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// A made-up key table (tests only; the game's own is never part of the project).
+    fn table() -> mmk_formats::smm2::KeyTable {
+        std::array::from_fn(|i| 0x9E37_79B9u32.wrapping_mul(i as u32 + 1) | 0x0101_0101)
+    }
+
+    fn body(style: &str, theme: u8) -> Vec<u8> {
+        let mut c = mmk_formats::smm2::Course::blank(style);
+        c.main.header.theme = theme;
+        c.to_bytes().unwrap()
+    }
+
+    fn bcd(body: &[u8]) -> Vec<u8> {
+        use mmk_formats::smm2::crypto;
+        crypto::encrypt_bcd(
+            body,
+            &table(),
+            crypto::default_header(),
+            [7; 16],
+            [1, 2, 3, 4],
+        )
+        .unwrap()
+    }
+
+    /// A request as the mod makes it: (status, JSON body).
+    fn call(
+        store: &Store,
+        method: &str,
+        url: &str,
+        token: Option<&str>,
+        body: &[u8],
+    ) -> (u16, Value) {
+        let headers: Vec<(String, String)> = token
+            .map(|t| vec![("Authorization".into(), format!("Bearer {t}"))])
+            .unwrap_or_default();
+        let (st, _, b) = crate::handle(store, method, url, &headers, body);
+        (st, serde_json::from_slice(&b).unwrap_or(Value::Null))
+    }
+
+    fn token(store: &Store) -> String {
+        let (st, v) = call(store, "POST", "/api/accounts", None, br#"{"name":"Pia"}"#);
+        assert_eq!(st, 201);
+        v["token"].as_str().unwrap().to_string()
+    }
+
+    fn config(feed: Feed) -> HubConfig {
+        HubConfig {
+            feed,
+            pack_dir: None,
+            pack_use: PackUse::Fallback,
+        }
+    }
+
     #[test]
-    fn new_routes_need_the_account_and_are_not_done_yet() {
-        let dir = std::env::temp_dir().join(format!("mmk-hub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn the_routes_need_the_account() {
+        let dir = tmp("auth");
         let store = Store::open(&dir).unwrap();
         let q = HashMap::new();
         assert_eq!(
@@ -211,7 +688,7 @@ mod tests {
             route(&store, "GET", &["api", "hub"], &q, Some("M"), b"")
                 .unwrap()
                 .0,
-            501
+            200
         );
         assert!(route(&store, "GET", &["api", "endless"], &q, Some("M"), b"").is_none());
         assert!(
@@ -229,7 +706,589 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: data IDs of other sources"]
+    fn the_hub_says_its_feed_state_and_stock() {
+        let dir = tmp("status");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        // (a server with no hub: no feed)
+        let t = token(&store);
+        let (st, v) = call(&store, "GET", "/api/hub", Some(&t), b"");
+        assert_eq!(
+            (st, v["feed"].as_str(), v["feed_state"].as_str()),
+            (200, Some("none"), Some("none"))
+        );
+        assert!(start(
+            store.clone(),
+            config(Feed::Nextendo),
+            Keys::Find(Vec::new()),
+            None,
+            None,
+            Options::for_feed(None)
+        ));
+        assert!(
+            !start(
+                store.clone(),
+                config(Feed::None),
+                Keys::Find(Vec::new()),
+                None,
+                None,
+                Options::for_feed(None)
+            ),
+            "once"
+        );
+        let m = store
+            .import(&body("M1", 0), {
+                let mut m = bare(Source::Nextendo, 7_000_001);
+                m.attempts = 100;
+                m.clears = 90; // (fail rate 10: Easy's and Normal's band)
+                m
+            })
+            .unwrap();
+        let (_, v) = call(&store, "GET", "/api/hub", Some(&t), b"");
+        assert_eq!(
+            (v["feed"].as_str(), v["feed_state"].as_str()),
+            (Some("nextendo"), Some("push"))
+        );
+        assert_eq!(v["stock"]["easy"]["service"], 1);
+        assert_eq!(v["stock"]["normal"]["service"], 1);
+        assert_eq!(v["stock"]["expert"]["service"], 0);
+        assert_eq!(v["stock"]["easy"]["pack"], 0);
+        assert_eq!(v["pack"]["state"].as_str(), Some("none"));
+        assert!(v["since"].as_u64().unwrap() > 1_700_000_000);
+        assert_eq!(status(&store), (FeedState::Push, [1, 1, 0, 0], [0; 4]));
+        // played: not stock any more
+        store.note_played("someone", &m.code).unwrap();
+        assert_eq!(status(&store).1, [0; 4]);
+        // (the reserved Nextendo in-flow route: nothing to do)
+        let (st, v) = call(
+            &store,
+            "GET",
+            "/api/endless/easy/wants?ruleset=hundred&source=nextendo",
+            Some(&t),
+            b"",
+        );
+        assert_eq!(
+            (
+                st,
+                v["search"].as_u64(),
+                v["files"].as_array().map(Vec::len)
+            ),
+            (200, Some(0), Some(0))
+        );
+        assert_eq!(
+            call(&store, "GET", "/api/endless/hardest/wants", Some(&t), b"").0,
+            404
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn courses_from_native_play_are_held_with_their_records() {
+        let dir = tmp("push");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        assert!(start(
+            store.clone(),
+            config(Feed::Nextendo),
+            Keys::Table(Box::new(table())),
+            None,
+            None,
+            Options::for_feed(None)
+        ));
+        let t = token(&store);
+        let t = Some(t.as_str());
+        let cands = json!({"source": "nextendo", "courses": [
+            {"data_id": 0x10_0005, "code": "NX-CODE-1", "name": "Pushed", "maker": "Nex", "maker_pid": "77",
+             "style": 1, "theme": 2, "class": -1, "searched_d": 1, "plays": 40, "clears": 10,
+             "attempts": 120, "likes": 3, "boos": 1, "uploaded": 1_765_000_000u64},
+            {"code": "no id"},
+            {"data_id": 5, "maker_pid": "not a number"}]});
+        let (st, v) = call(
+            &store,
+            "POST",
+            "/api/endless/candidates",
+            t,
+            cands.to_string().as_bytes(),
+        );
+        assert_eq!(
+            (st, v["accepted"].as_u64(), v["known"].as_u64()),
+            (200, Some(1), Some(0))
+        );
+        assert_eq!(v["refused"].as_array().unwrap().len(), 2);
+        assert_eq!(v["refused"][1]["data_id"], 5);
+        // the listed course is not held (not dealt) until its file comes
+        assert!(store.held_from(Source::Nextendo, 0x10_0005).is_none());
+        // its file, as the game has it (encrypted)
+        let (st, v) = call(
+            &store,
+            "PUT",
+            "/api/remote/nextendo/1048581/data",
+            t,
+            &bcd(&body("M3", 2)),
+        );
+        assert_eq!((st, v["known"].as_bool()), (200, Some(false)), "{v}");
+        let code = v["code"].as_str().unwrap().to_string();
+        // a Nextendo ID in the own range: an alias
+        assert_eq!(v["game_id"].as_u64(), Some(ALIAS_BASE as u64));
+        let m = store.get(&code).unwrap();
+        assert_eq!(
+            (m.source, m.src_id, m.name.as_str(), m.display_code()),
+            (Source::Nextendo, 0x10_0005, "Pushed", "NX-CODE-1")
+        );
+        assert_eq!(
+            (m.attempts, m.clears, m.maker_pid.as_str(), m.hint, m.theme),
+            (120, 10, "77", 1, 2)
+        );
+        assert_eq!(store.data(&code).unwrap(), body("M3", 2));
+        assert!(dir.join(format!("cache/{code}.z")).exists());
+        // the same again: known; then a plain body with no record: held, unrated, named from the file
+        let (st, v) = call(
+            &store,
+            "PUT",
+            "/api/remote/nextendo/1048581/data",
+            t,
+            &bcd(&body("M3", 2)),
+        );
+        assert_eq!(
+            (st, v["known"].as_bool(), v["code"].as_str()),
+            (200, Some(true), Some(code.as_str()))
+        );
+        let (st, v) = call(
+            &store,
+            "PUT",
+            "/api/remote/ocw/1000000614/data",
+            t,
+            &body("MW", 0),
+        );
+        assert_eq!((st, v["game_id"].as_u64()), (200, Some(1_000_000_614)));
+        let m = store.get(v["code"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            (m.source, m.attempts, m.style.as_str()),
+            (Source::Ocw, 0, "MW")
+        );
+        // a candidate already held: known
+        let again = json!({"source": "ocw", "courses": [{"data_id": 1_000_000_614u64}]});
+        let (_, v) = call(
+            &store,
+            "POST",
+            "/api/endless/candidates",
+            t,
+            again.to_string().as_bytes(),
+        );
+        assert_eq!(
+            (v["accepted"].as_u64(), v["known"].as_u64()),
+            (Some(0), Some(1))
+        );
+        // refused
+        assert_eq!(
+            call(
+                &store,
+                "PUT",
+                "/api/remote/nextendo/9/data",
+                t,
+                b"not a course"
+            )
+            .0,
+            422
+        );
+        assert_eq!(
+            call(
+                &store,
+                "PUT",
+                "/api/remote/elsewhere/9/data",
+                t,
+                &body("M1", 0)
+            )
+            .0,
+            400
+        );
+        assert_eq!(
+            call(&store, "PUT", "/api/remote/local/9/data", t, &body("M1", 0)).0,
+            400
+        );
+        assert_eq!(
+            call(&store, "PUT", "/api/remote/ocw/x/data", t, &body("M1", 0)).0,
+            400
+        );
+        assert_eq!(
+            call(
+                &store,
+                "PUT",
+                "/api/remote/ocw/9/data",
+                t,
+                &vec![0; crate::MAX_UPLOAD + 1]
+            )
+            .0,
+            413
+        );
+        assert_eq!(
+            call(
+                &store,
+                "POST",
+                "/api/endless/candidates",
+                t,
+                br#"{"source":"x","courses":[]}"#
+            )
+            .0,
+            400
+        );
+        assert_eq!(
+            call(
+                &store,
+                "PUT",
+                "/api/remote/ocw/9/data",
+                None,
+                &body("M1", 0)
+            )
+            .0,
+            401
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_players_own_courses_on_the_service_are_never_dealt() {
+        let dir = tmp("me");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        assert!(start(
+            store.clone(),
+            config(Feed::Nextendo),
+            Keys::Find(Vec::new()),
+            None,
+            None,
+            Options::for_feed(None)
+        ));
+        let t = token(&store);
+        let t = Some(t.as_str());
+        for (i, pid) in ["41", "41", "99"].iter().enumerate() {
+            let mut m = bare(Source::Nextendo, 7_000_000 + i as u32);
+            m.maker_pid = pid.to_string();
+            m.attempts = 100;
+            m.clears = 90;
+            store.import(&body("M1", 0), m).unwrap();
+        }
+        assert_eq!(
+            call(
+                &store,
+                "PUT",
+                "/api/hub/me",
+                t,
+                br#"{"service":"nextendo","pid":"41"}"#
+            )
+            .0,
+            204
+        );
+        assert_eq!(
+            call(
+                &store,
+                "PUT",
+                "/api/hub/me",
+                t,
+                br#"{"service":"ours","pid":"41"}"#
+            )
+            .0,
+            400
+        );
+        assert_eq!(
+            call(
+                &store,
+                "PUT",
+                "/api/hub/me",
+                t,
+                br#"{"service":"ocw","pid":"x1"}"#
+            )
+            .0,
+            400
+        );
+        assert_eq!(store.hub().me(), Some((Source::Nextendo, "41".to_string())));
+        assert_eq!(
+            call(
+                &store,
+                "POST",
+                "/api/endless/easy/start",
+                t,
+                br#"{"ruleset":"hundred"}"#
+            )
+            .0,
+            201
+        );
+        let (_, v) = call(
+            &store,
+            "GET",
+            "/api/endless/easy/next?ruleset=hundred",
+            t,
+            b"",
+        );
+        let courses = v["courses"].as_array().unwrap();
+        assert_eq!(courses.len(), 1, "{v}");
+        assert_eq!(courses[0]["game_id"].as_u64(), Some(7_000_002));
+        assert_eq!(
+            (courses[0]["source"].as_str(), courses[0]["held"].as_bool()),
+            (Some("nextendo"), Some(true))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn warming_up_draws_the_runs_first_batch() {
+        let dir = tmp("warm");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        assert!(start(
+            store.clone(),
+            config(Feed::None),
+            Keys::Find(Vec::new()),
+            None,
+            None,
+            Options::for_feed(None)
+        ));
+        let t = token(&store);
+        let t = Some(t.as_str());
+        for i in 0..12 {
+            let mut m = bare(Source::Archive, 3_000_004 + i);
+            m.attempts = 100;
+            m.clears = 90;
+            store.import(&body("M1", 0), m).unwrap();
+        }
+        // no run: the stock
+        let (st, v) = call(
+            &store,
+            "POST",
+            "/api/hub/warm?d=easy&ruleset=hundred",
+            t,
+            b"",
+        );
+        assert_eq!((st, v["held_ahead"].as_u64()), (202, Some(12)));
+        call(
+            &store,
+            "POST",
+            "/api/endless/easy/start",
+            t,
+            br#"{"ruleset":"hundred"}"#,
+        );
+        call(
+            &store,
+            "POST",
+            "/api/endless/normal/start",
+            t,
+            br#"{"ruleset":"smm2"}"#,
+        );
+        let (st, v) = call(
+            &store,
+            "POST",
+            "/api/hub/warm?d=easy&ruleset=hundred",
+            t,
+            b"",
+        );
+        assert_eq!(
+            (st, v["held_ahead"].as_u64()),
+            (202, Some(10)),
+            "a batch drawn, all held"
+        );
+        let (_, s) = call(&store, "GET", "/api/endless", t, b"");
+        assert_eq!(
+            s["last"].as_str(),
+            Some("normal"),
+            "a warm-up doesn't pick the player's last difficulty"
+        );
+        let (_, v) = call(
+            &store,
+            "GET",
+            "/api/endless/easy/next?ruleset=hundred",
+            t,
+            b"",
+        );
+        assert_eq!(
+            v["courses"].as_array().unwrap().len(),
+            10,
+            "the batch the warm-up drew"
+        );
+        assert_eq!(call(&store, "POST", "/api/hub/warm?d=hard", t, b"").0, 400);
+        assert_eq!(
+            call(&store, "POST", "/api/hub/warm?d=easy&ruleset=x", t, b"").0,
+            400
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A synthetic course pack in three pieces of ten Easy-band courses, a castle in each: what
+    /// [`crate::pack::Archive`] gives the hub (its courses not dealt yet, each body on request).
+    struct Synthetic {
+        records: Vec<Value>,
+        files: HashMap<String, Vec<u8>>,
+        dealt: std::collections::HashSet<String>,
+    }
+
+    impl Synthetic {
+        fn new() -> Self {
+            let mut records = Vec::new();
+            let mut files = HashMap::new();
+            for piece in 0..3u32 {
+                for i in 0..10u32 {
+                    let id = 3_000_004 + piece * 100 + i;
+                    let code = crate::smm2_data_id_to_code(id, false).replace('-', "");
+                    let castle = i == 9;
+                    files.insert(code.clone(), body("M1", if castle { 2 } else { 0 }));
+                    records.push(json!({"course_id": code, "data_id": id, "name": format!("piece {piece} #{i}"),
+                        "uploader": {"name": "Maker", "code": "MKR000001"}, "attempts": 100, "clears": 85,
+                        "plays": 40, "likes": 9, "boos": 1, "game_style": 0, "theme": if castle { 2 } else { 0 }}));
+                }
+            }
+            Self {
+                records,
+                files,
+                dealt: Default::default(),
+            }
+        }
+    }
+
+    impl upstream::Source for Synthetic {
+        fn endless(
+            &mut self,
+            d: Difficulty,
+            count: usize,
+        ) -> Result<Vec<Value>, upstream::SourceError> {
+            // (in the difficulty's band; a castle page per band, as the pack has: castles come up early)
+            let mut out: Vec<Value> = self
+                .records
+                .iter()
+                .filter(|r| !self.dealt.contains(r["course_id"].as_str().unwrap()) && fits(r, d))
+                .cloned()
+                .collect();
+            out.sort_by_key(|r| r["theme"] != json!(2));
+            out.truncate(count);
+            Ok(out)
+        }
+        fn course(&mut self, code: &str) -> Result<Vec<u8>, upstream::SourceError> {
+            self.dealt.insert(code.to_string());
+            self.files
+                .get(code)
+                .cloned()
+                .ok_or_else(|| upstream::SourceError::Failed("no such course".into()))
+        }
+        fn stock(&mut self, d: Difficulty) -> Option<usize> {
+            let left = self
+                .records
+                .iter()
+                .filter(|r| !self.dealt.contains(r["course_id"].as_str().unwrap()) && fits(r, d));
+            Some(left.count())
+        }
+    }
+
+    fn fits(r: &Value, d: Difficulty) -> bool {
+        let c = mmk_modes::endless::Candidate {
+            attempts: r["attempts"].as_u64().unwrap(),
+            clears: r["clears"].as_u64().unwrap(),
+            ..Default::default()
+        };
+        mmk_modes::endless::hundred_fit(&c, d) == mmk_modes::supply::Fit::Band
+    }
+
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        let t0 = Instant::now();
+        while !ok() {
+            assert!(t0.elapsed().as_secs() < 20, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_whole_hundred_mario_run_from_a_synthetic_pack_ends_on_a_castle() {
+        let dir = tmp("pack_run");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        // no feed (courses=local), the pack after it: the start primes every difficulty
+        assert!(start(
+            store.clone(),
+            config(Feed::None),
+            Keys::Find(Vec::new()),
+            None,
+            Some(Box::new(Synthetic::new())),
+            Options::for_feed(None)
+        ));
+        let t = token(&store);
+        let t = Some(t.as_str());
+        wait_for(
+            "the pack's courses are imported up to Easy's low water",
+            // (and the pack has said what it has left: it says so once its fill is done)
+            || {
+                store.hub_stock(Difficulty::Easy).pack >= supply_low_water(Difficulty::Easy)
+                    && status(&store).2[0] == 10
+            },
+        );
+        assert_eq!(
+            store.count_of(Source::Archive),
+            20,
+            "only the low water, not the pack whole"
+        );
+        let (_, v) = call(&store, "GET", "/api/hub", t, b"");
+        assert_eq!(
+            (v["feed"].as_str(), v["feed_state"].as_str()),
+            (Some("none"), Some("none"))
+        );
+        assert_eq!(
+            v["stock"]["easy"]["pack"], 10,
+            "the pack's own count of courses not dealt yet"
+        );
+        assert_eq!(
+            call(
+                &store,
+                "POST",
+                "/api/endless/easy/start",
+                t,
+                br#"{"ruleset":"hundred"}"#
+            )
+            .0,
+            201
+        );
+        let mut played: Vec<Value> = Vec::new();
+        let mut done = false;
+        for _ in 0..40 {
+            let (st, v) = call(
+                &store,
+                "GET",
+                "/api/endless/easy/next?ruleset=hundred",
+                t,
+                b"",
+            );
+            assert_eq!(st, 200, "{v}");
+            let c = v["courses"][0].clone();
+            assert_eq!(
+                (c["source"].as_str(), c["held"].as_bool()),
+                (Some("archive"), Some(true)),
+                "{c}"
+            );
+            let code = c["code"].as_str().unwrap().to_string();
+            assert_eq!(
+                store.data(&code).unwrap().len(),
+                mmk_formats::smm2::COURSE_SIZE
+            );
+            let r = json!({"code": code, "result": "clear"}).to_string();
+            let (st, a) = call(
+                &store,
+                "POST",
+                "/api/endless/easy/result?ruleset=hundred",
+                t,
+                r.as_bytes(),
+            );
+            assert_eq!(st, 200, "{a}");
+            played.push(c);
+            if a["run_complete"].as_bool() == Some(true) {
+                done = true;
+                break;
+            }
+        }
+        assert!(done, "the run completes");
+        assert_eq!(played.len(), 8, "Easy: eight clears");
+        assert_eq!(played[7]["theme"], 2, "the last course is a castle");
+        // the deals took the stock below its low water: the rest of the pack comes in
+        wait_for("the low water refills from the pack", || {
+            store.count_of(Source::Archive) == 30
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn supply_low_water(d: Difficulty) -> usize {
+        mmk_modes::supply::low_water(d)
+    }
+
+    #[test]
     fn game_ids_stay_out_of_the_own_range_and_never_collide() {
         let none = |_: u32| None;
         let mut alias = ALIAS_BASE;

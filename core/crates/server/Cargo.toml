@@ -16,6 +16,8 @@ getrandom = "0.3"
 ring = "0.17"
 # upstream course source (src/upstream.rs): HTTPS with rustls (ring, as above)
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# the hub's cache of other sources' courses (cache/<code>.z, src/lib.rs)
+flate2.workspace = true
 
 [dev-dependencies]
 mmk-editor = { path = "../editor" }

@@ -1,7 +1,8 @@
 //! A small self-hostable course server (Phase 10): our own open protocol, not Nintendo's.
 //!
-//! Courses live in a directory: `courses/<code>.bin` (raw course data, validated on upload) and
-//! `index.json` (metadata and play statistics). HTTP API (JSON unless noted):
+//! Courses live in a directory: `courses/<code>.bin` (raw course data, validated on upload),
+//! `cache/<code>.z` (another source's courses, compressed: [`hub`]) and `index.json` (metadata and
+//! play statistics). HTTP API (JSON unless noted):
 //!
 //! | method | path | does |
 //! |---|---|---|
@@ -113,13 +114,30 @@ pub struct Meta {
     /// The record was set by a replay the server re-simulated (its run is at `…/replay`).
     pub record_verified: bool,
     pub first_clear: String,
-    /// Fetched from an upstream course source ([`upstream`]): its code and data ID are the
-    /// source's, and local IDs never count it.
+    /// Fetched from an upstream course source ([`upstream`]), or from any source but the device's
+    /// own ([`Meta::source`] not `local`): local IDs never count it.
     pub upstream: bool,
     /// An edited copy of another maker's course: the original's code and maker name ("" for an
     /// original course). Set at upload (`POST /api/courses?based_on=<code>`), shown in listings.
     pub based_on: String,
     pub based_on_maker: String,
+    /// Where the course came from (0.7.20; `recomp/docs/course-supply.md`, "Ids and codes"):
+    /// `local` (the device's own uploads, and courses held before 0.7.20 that weren't upstream),
+    /// `tgrcode`, `archive` (the course pack), `ocw`, `nextendo`. `data_id` is the ID the game is
+    /// given (`game_id`): the source's own ([`Meta::src_id`]) or an alias ([`hub::ALIAS_BASE`]),
+    /// and the code is always the one of `data_id`.
+    pub source: hub::Source,
+    /// The source's own data ID.
+    pub src_id: u32,
+    /// The code the player is shown: Nextendo's own code string; otherwise the code.
+    pub display_code: String,
+    /// The maker's player ID on the service (decimal; "" unknown): the player's own courses there
+    /// are never dealt to them (`PUT /api/hub/me`).
+    pub maker_pid: String,
+    /// The difficulty a course with no ratings was searched for (0-3; -1 none): its band hint.
+    pub hint: i8,
+    /// When the course was last dealt or read (seconds): the cache's least recently used go first.
+    pub used: u64,
 }
 
 impl Meta {
@@ -140,7 +158,23 @@ impl Meta {
             "record_holder": self.record_holder, "first_clear": self.first_clear,
             "record_verified": self.record_verified, "upstream": self.upstream,
             "based_on": self.based_on, "based_on_maker": self.based_on_maker,
+            "source": self.source.name(), "display_code": self.display_code(),
+            "game_id": self.data_id,
         })
+    }
+
+    /// The code the player is shown ([`Meta::display_code`], else the code).
+    pub fn display_code(&self) -> &str {
+        if self.display_code.is_empty() {
+            &self.code
+        } else {
+            &self.display_code
+        }
+    }
+
+    /// The course is a cached copy of another source's (`cache/<code>.z`): not the device's own.
+    pub fn cached(&self) -> bool {
+        self.source != hub::Source::Local
     }
 
     fn from_json(v: &Value) -> Option<Self> {
@@ -169,6 +203,24 @@ impl Meta {
             upstream: v["upstream"].as_bool().unwrap_or(false),
             based_on: s("based_on"),
             based_on_maker: s("based_on_maker"),
+            // (an index from before 0.7.20: an upstream course is TGRCode's, the rest the device's)
+            source: v["source"]
+                .as_str()
+                .and_then(hub::Source::from_name)
+                .unwrap_or(if v["upstream"].as_bool().unwrap_or(false) {
+                    hub::Source::TgrCode
+                } else {
+                    hub::Source::Local
+                }),
+            src_id: v["src_id"].as_u64().unwrap_or(n("data_id")) as u32,
+            display_code: s("display_code"),
+            maker_pid: s("maker_pid"),
+            hint: v["hint"].as_i64().unwrap_or(-1).clamp(-1, 3) as i8,
+            used: n("used"),
+        })
+        .map(|mut m| {
+            m.upstream = m.source != hub::Source::Local;
+            m
         })
     }
 }
@@ -205,6 +257,12 @@ pub struct Store {
     superworlds: Mutex<superworlds::SuperWorlds>,
     sw_pool_wanted: std::sync::OnceLock<superworlds::PoolWanted>,
     sw_world_wanted: std::sync::OnceLock<superworlds::WorldWanted>,
+    /// The hub's state (feed, its health, the course pack; [`hub::Hub`]): set by [`hub::start`];
+    /// until then (or with none) `no_hub`, with no feed and no pack.
+    hub: std::sync::OnceLock<hub::Hub>,
+    no_hub: hub::Hub,
+    /// Courses kept per capped source in `cache/` ([`hub::CACHE_CAP`]).
+    cache_cap: usize,
 }
 
 type ThumbsWanted = Box<dyn Fn(&str, bool) + Send + Sync>;
@@ -226,7 +284,13 @@ pub fn thumbnail_jpeg(b: &[u8]) -> Option<&[u8]> {
 struct Inner {
     courses: Vec<Meta>,
     by_code: HashMap<String, usize>,
+    /// (source, the source's own data ID) -> index (a course another source holds the code of is
+    /// held under an alias: [`hub::game_id`]).
+    by_src: HashMap<(hub::Source, u32), usize>,
+    /// The next own upload's data ID (only `local` courses below [`hub::OWN_ID_MAX`] count).
     next_id: u32,
+    /// The next alias ([`hub::ALIAS_BASE`] up; `index.json` `next_alias`).
+    next_alias: u32,
     rng: u64,
     accounts: Accounts,
     /// code → account id → +1 like / −1 boo.
@@ -247,6 +311,32 @@ struct Inner {
 pub const PLAYED_KEPT: usize = 300;
 
 impl Inner {
+    /// `by_code` and `by_src` from `courses` (after a removal).
+    fn reindex(&mut self) {
+        self.by_code = self
+            .courses
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.code.clone(), i))
+            .collect();
+        self.by_src = self
+            .courses
+            .iter()
+            .enumerate()
+            .map(|(i, m)| ((m.source, m.src_id), i))
+            .collect();
+    }
+
+    /// Every course in a run's queue (any player, either ruleset): never evicted or deleted
+    /// under a run (CRITIQUE B11).
+    fn queued(&self) -> std::collections::HashSet<&str> {
+        self.endless_runs
+            .values()
+            .flat_map(|s| s.runs.iter().chain(&s.hundred).flatten())
+            .flat_map(|r| r.queue.iter().map(String::as_str))
+            .collect()
+    }
+
     pub(crate) fn note_played(&mut self, who: &str, code: &str) {
         let list = self.played.entry(who.to_string()).or_default();
         list.retain(|c| c != code);
@@ -349,24 +439,34 @@ impl Store {
     pub fn open(dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         let dir = dir.as_ref().to_path_buf();
         fs::create_dir_all(dir.join("courses")).map_err(|e| StoreError::Io(e.to_string()))?;
-        let courses: Vec<Meta> = fs::read(dir.join("index.json"))
+        let index = fs::read(dir.join("index.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| v["courses"].as_array().cloned())
+            .unwrap_or(Value::Null);
+        let courses: Vec<Meta> = index["courses"]
+            .as_array()
             .map(|a| a.iter().filter_map(Meta::from_json).collect())
             .unwrap_or_default();
+        // (only the device's own courses move the upload counter, and never into the IDs of the
+        // services' courses: CRITIQUE B8)
         let next_id = courses
             .iter()
-            .filter(|m| !m.upstream)
+            .filter(|m| m.source == hub::Source::Local && m.data_id < hub::OWN_ID_MAX)
             .map(|m| m.data_id)
             .max()
             .unwrap_or(0x10_0000)
             + 1;
-        let by_code = courses
+        let next_alias = courses
             .iter()
-            .enumerate()
-            .map(|(i, m)| (m.code.clone(), i))
-            .collect();
+            .map(|m| m.data_id)
+            .filter(|&id| id >= hub::ALIAS_BASE)
+            .max()
+            .map_or(hub::ALIAS_BASE, |id| id.saturating_add(1))
+            .max(
+                index["next_alias"]
+                    .as_u64()
+                    .map_or(hub::ALIAS_BASE, |n| n.min(u32::MAX as u64) as u32),
+            );
         let read = |name: &str| {
             fs::read(dir.join(name))
                 .ok()
@@ -467,18 +567,24 @@ impl Store {
         }
         Ok(Self {
             dir,
-            inner: Mutex::new(Inner {
-                courses,
-                by_code,
-                next_id,
-                rng: now() | 1,
-                accounts,
-                votes,
-                comments,
-                cleared,
-                played,
-                endless,
-                endless_runs,
+            inner: Mutex::new({
+                let mut g = Inner {
+                    courses,
+                    by_code: HashMap::new(),
+                    by_src: HashMap::new(),
+                    next_id,
+                    next_alias,
+                    rng: now() | 1,
+                    accounts,
+                    votes,
+                    comments,
+                    cleared,
+                    played,
+                    endless,
+                    endless_runs,
+                };
+                g.reindex();
+                g
             }),
             admin: None,
             verified_records: false,
@@ -494,7 +600,15 @@ impl Store {
             superworlds: Mutex::new(superworlds),
             sw_pool_wanted: std::sync::OnceLock::new(),
             sw_world_wanted: std::sync::OnceLock::new(),
+            hub: std::sync::OnceLock::new(),
+            no_hub: hub::Hub::none(),
+            cache_cap: hub::CACHE_CAP,
         })
+    }
+
+    /// The hub's state (a hub with no feed and no pack until [`hub::start`] sets one).
+    pub fn hub(&self) -> &hub::Hub {
+        self.hub.get().unwrap_or(&self.no_hub)
     }
 
     /// Who to tell when a run's difficulty is short of courses (once per store).
@@ -695,38 +809,200 @@ impl Store {
             .collect()
     }
 
-    /// Store a course from an upstream source under its own code (`meta.code`, the source's
-    /// data ID and statistics); `data` is the plain course body. A code already held is kept.
+    /// Store a course from another source (`meta.source`; `local` counts as TGRCode's, the only
+    /// source before 0.7.20) with its statistics; `data` is the plain course body, kept compressed
+    /// in `cache/` ([`hub::CACHE_DIR`]). The course the store holds for that (source, `src_id`) is
+    /// kept; otherwise it is held under the code of its game ID ([`hub::game_id`]: the source's
+    /// own ID, or an alias when another course holds that code or a Nextendo ID is in the own
+    /// range). `meta.code`, when given, is the source's code for `src_id` (`src_id` 0: `data_id`).
+    /// Over [`hub::CACHE_CAP`] courses of a source, the least recently used go
+    /// ([`Store::evict`]).
     pub fn import(&self, data: &[u8], mut meta: Meta) -> Result<Meta, StoreError> {
         if data.len() > MAX_UPLOAD {
             return Err(StoreError::TooLarge);
         }
         let course = Course::parse(data).map_err(|e| StoreError::NotACourse(e.to_string()))?;
         let mut g = self.inner.lock().unwrap();
-        if let Some(&i) = g.by_code.get(&meta.code) {
+        if meta.source == hub::Source::Local {
+            meta.source = hub::Source::TgrCode;
+        }
+        if meta.src_id == 0 {
+            meta.src_id = meta.data_id;
+        }
+        let key = (meta.source, meta.src_id);
+        // (TGRCode's and the pack's IDs are both Nintendo's: the same ID is the same course)
+        let same = match meta.source {
+            hub::Source::TgrCode => Some((hub::Source::Archive, meta.src_id)),
+            hub::Source::Archive => Some((hub::Source::TgrCode, meta.src_id)),
+            _ => None,
+        };
+        if let Some(&i) = g
+            .by_src
+            .get(&key)
+            .or_else(|| same.and_then(|k| g.by_src.get(&k)))
+        {
+            g.courses[i].used = now();
             return Ok(g.courses[i].clone());
+        }
+        let given = std::mem::take(&mut meta.code);
+        let src_id = meta.src_id;
+        let code_of = |id: u32| {
+            if id == src_id && !given.is_empty() {
+                given.clone()
+            } else {
+                smm2_data_id_to_code(id, false)
+            }
+        };
+        let mut alias = g.next_alias;
+        let game_id = {
+            let held = |id: u32| {
+                g.by_code
+                    .get(&code_of(id))
+                    .map(|&i| (g.courses[i].source, g.courses[i].src_id))
+            };
+            hub::game_id(meta.source, src_id, &held, &mut alias)
+        };
+        g.next_alias = alias;
+        meta.data_id = game_id;
+        meta.code = code_of(game_id);
+        if g.by_code.contains_key(&meta.code) {
+            // (only a source's code that isn't its ID's can land here)
+            return Err(StoreError::Bad(format!("{} is held already", meta.code)));
         }
         meta.upstream = true;
         meta.owner = 0;
         meta.style = course.header.game_style.as_str_lossy();
         meta.theme = course.main.header.theme;
+        meta.used = now();
         if meta.name.is_empty() {
             meta.name = course.header.name.to_string_lossy();
         }
+        if meta.description.is_empty() {
+            meta.description = course.header.description.to_string_lossy();
+        }
+        if meta.display_code == meta.code {
+            meta.display_code.clear();
+        }
         let code = meta.code.clone();
-        fs::write(self.dir.join(format!("courses/{code}.bin")), data)
-            .map_err(|e| StoreError::Io(e.to_string()))?;
+        self.write_cache(&code, data)?;
         let i = g.courses.len();
         g.courses.push(meta.clone());
         g.by_code.insert(code, i);
+        g.by_src.insert(key, i);
+        self.evict(&mut g, meta.source);
         self.save_index(&g)?;
         Ok(meta)
+    }
+
+    /// The course held for a source's own data ID, if any (TGRCode's and the pack's are both
+    /// Nintendo's IDs: either holds it).
+    pub fn held_from(&self, source: hub::Source, src_id: u32) -> Option<Meta> {
+        let g = self.inner.lock().unwrap();
+        let nintendo = [hub::Source::TgrCode, hub::Source::Archive];
+        let keys: &[hub::Source] = if nintendo.contains(&source) {
+            &nintendo
+        } else {
+            std::slice::from_ref(&source)
+        };
+        keys.iter()
+            .find_map(|&s| g.by_src.get(&(s, src_id)))
+            .map(|&i| g.courses[i].clone())
+    }
+
+    /// The server's folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Whether a run's queue has the course (CRITIQUE B11: the pack's deletion keeps those).
+    pub fn in_a_queue(&self, code: &str) -> bool {
+        self.inner.lock().unwrap().queued().contains(code)
+    }
+
+    /// The cache of `source` over its cap ([`hub::CACHE_CAP`]; sources with a cap: `nextendo`, `ocw`,
+    /// `archive`): its least recently used courses go, never one in a run's queue (the player's
+    /// own and TGRCode's are never in it). Returns how many went.
+    fn evict(&self, g: &mut Inner, source: hub::Source) -> usize {
+        if !matches!(
+            source,
+            hub::Source::Nextendo | hub::Source::Ocw | hub::Source::Archive
+        ) {
+            return 0;
+        }
+        let held = g.courses.iter().filter(|m| m.source == source).count();
+        if held <= self.cache_cap {
+            return 0;
+        }
+        let queued: std::collections::HashSet<String> =
+            g.queued().into_iter().map(str::to_string).collect();
+        let mut old: Vec<(u64, String)> = g
+            .courses
+            .iter()
+            .filter(|m| m.source == source && !queued.contains(&m.code))
+            .map(|m| (m.used, m.code.clone()))
+            .collect();
+        old.sort();
+        let gone: std::collections::HashSet<String> = old
+            .into_iter()
+            .take(held - self.cache_cap)
+            .map(|(_, c)| c)
+            .collect();
+        g.courses.retain(|m| !gone.contains(&m.code));
+        g.reindex();
+        for code in &gone {
+            let _ = fs::remove_file(self.cache_path(code));
+            let _ = fs::remove_file(self.dir.join(format!("courses/{code}.bin")));
+            for entire in [false, true] {
+                let _ = fs::remove_file(self.thumbnail_path(code, entire));
+            }
+        }
+        gone.len()
+    }
+
+    /// Where another source's course is kept: `cache/<code>.z`.
+    fn cache_path(&self, code: &str) -> PathBuf {
+        self.dir.join(hub::CACHE_DIR).join(format!("{code}.z"))
+    }
+
+    /// A course body into the cache, compressed (`.part`, then renamed: a `.z` there is whole).
+    fn write_cache(&self, code: &str, body: &[u8]) -> Result<(), StoreError> {
+        use std::io::Write;
+        let io = |e: std::io::Error| StoreError::Io(e.to_string());
+        fs::create_dir_all(self.dir.join(hub::CACHE_DIR)).map_err(io)?;
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(body).map_err(io)?;
+        let packed = z.finish().map_err(io)?;
+        let path = self.cache_path(code);
+        let part = path.with_extension("z.part");
+        fs::write(&part, packed)
+            .and_then(|_| fs::rename(&part, &path))
+            .map_err(io)
+    }
+
+    /// A cached course body (`cache/<code>.z`, inflated; at most [`MAX_UPLOAD`] bytes).
+    fn read_cache(&self, code: &str) -> std::io::Result<Vec<u8>> {
+        use std::io::Read;
+        let packed = fs::read(self.cache_path(code))?;
+        let mut out = Vec::new();
+        flate2::read::DeflateDecoder::new(&packed[..])
+            .take(MAX_UPLOAD as u64 + 1)
+            .read_to_end(&mut out)?;
+        if out.len() > MAX_UPLOAD {
+            return Err(std::io::Error::other("too large"));
+        }
+        Ok(out)
     }
 
     /// Courses held from an upstream source.
     pub fn upstream_count(&self) -> usize {
         let g = self.inner.lock().unwrap();
         g.courses.iter().filter(|m| m.upstream).count()
+    }
+
+    /// Courses held from a source.
+    pub fn count_of(&self, source: hub::Source) -> usize {
+        let g = self.inner.lock().unwrap();
+        g.courses.iter().filter(|m| m.source == source).count()
     }
 
     /// (courses, accounts) held.
@@ -739,6 +1015,12 @@ impl Store {
     /// Accept record times only from replays the server re-simulates.
     pub fn with_verified_records(mut self, on: bool) -> Self {
         self.verified_records = on;
+        self
+    }
+
+    /// Keep at most `n` courses per capped source in the cache (default [`hub::CACHE_CAP`]).
+    pub fn with_cache_cap(mut self, n: usize) -> Self {
+        self.cache_cap = n;
         self
     }
 
@@ -1082,12 +1364,7 @@ impl Store {
             return Err(StoreError::Forbidden);
         }
         g.courses.remove(i);
-        g.by_code = g
-            .courses
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.code.clone(), i))
-            .collect();
+        g.reindex();
         g.votes.remove(code);
         for c in g.comments.remove(code).unwrap_or_default() {
             if let Some(p) = self.comment_picture_path(&c.id) {
@@ -1095,6 +1372,7 @@ impl Store {
             }
         }
         let _ = fs::remove_file(self.dir.join(format!("courses/{code}.bin")));
+        let _ = fs::remove_file(self.cache_path(code));
         self.save_index(&g)?;
         self.save_social(&g)
     }
@@ -1126,13 +1404,18 @@ impl Store {
                 let mut v = m.to_json();
                 v["data_id"] = json!(m.data_id);
                 v["owner"] = json!(m.owner);
+                v["src_id"] = json!(m.src_id);
+                v["maker_pid"] = json!(m.maker_pid);
+                v["hint"] = json!(m.hint);
+                v["used"] = json!(m.used);
                 v
             })
             .collect();
         let tmp = self.dir.join("index.json.tmp");
         fs::write(
             &tmp,
-            serde_json::to_vec(&json!({ "courses": list })).unwrap(),
+            serde_json::to_vec(&json!({ "courses": list, "next_alias": inner.next_alias }))
+                .unwrap(),
         )
         .and_then(|_| fs::rename(&tmp, self.dir.join("index.json")))
         .map_err(|e| StoreError::Io(e.to_string()))
@@ -1185,6 +1468,16 @@ impl Store {
             }
             None => Default::default(),
         };
+        // (an own upload's ID never reaches the services' and never takes a code held: B8)
+        while g.next_id < hub::OWN_ID_MAX
+            && g.by_code
+                .contains_key(&smm2_data_id_to_code(g.next_id, false))
+        {
+            g.next_id += 1;
+        }
+        if g.next_id >= hub::OWN_ID_MAX {
+            return Err(StoreError::Bad("no more course IDs on this server".into()));
+        }
         let data_id = g.next_id;
         g.next_id += 1;
         let code = smm2_data_id_to_code(data_id, false);
@@ -1213,12 +1506,19 @@ impl Store {
             upstream: false,
             based_on,
             based_on_maker,
+            source: hub::Source::Local,
+            src_id: data_id,
+            display_code: String::new(),
+            maker_pid: String::new(),
+            hint: -1,
+            used: now(),
         };
         fs::write(self.dir.join(format!("courses/{code}.bin")), data)
             .map_err(|e| StoreError::Io(e.to_string()))?;
         let i = g.courses.len();
         g.courses.push(meta.clone());
         g.by_code.insert(code, i);
+        g.by_src.insert((hub::Source::Local, data_id), i);
         self.save_index(&g)?;
         Ok(meta)
     }
@@ -1228,12 +1528,37 @@ impl Store {
         g.by_code.get(code).map(|&i| g.courses[i].clone())
     }
 
+    /// A held course's body: the device's own from `courses/<code>.bin` (plain: an older build
+    /// still reads them, CRITIQUE B9), another source's from `cache/<code>.z`. Another source's
+    /// course kept as `courses/<code>.bin` (before 0.7.20) moves to the cache, compressed, the
+    /// first time it is read; nothing is changed before.
     pub fn data(&self, code: &str) -> Result<Vec<u8>, StoreError> {
-        if self.get(code).is_none() {
-            return Err(StoreError::NotFound);
+        let m = {
+            let mut g = self.inner.lock().unwrap();
+            let i = *g.by_code.get(code).ok_or(StoreError::NotFound)?;
+            g.courses[i].used = now(); // (saved with the index's next write)
+            g.courses[i].clone()
+        };
+        let io = |e: std::io::Error| StoreError::Io(e.to_string());
+        let bin = self.dir.join(format!("courses/{code}.bin"));
+        if !m.cached() {
+            return fs::read(&bin).map_err(io);
         }
-        fs::read(self.dir.join(format!("courses/{code}.bin")))
-            .map_err(|e| StoreError::Io(e.to_string()))
+        if let Ok(b) = self.read_cache(code) {
+            return Ok(b);
+        }
+        let body = match fs::read(&bin) {
+            Ok(b) => b,
+            // (another request moved it meanwhile)
+            Err(e) => return self.read_cache(code).map_err(|_| io(e)),
+        };
+        match self.write_cache(code, &body) {
+            Ok(()) => {
+                let _ = fs::remove_file(&bin);
+            }
+            Err(e) => eprintln!("[server] {code}: not moved to the cache: {e:?}"),
+        }
+        Ok(body)
     }
 
     /// An Endless Challenge run on `difficulty` that cleared `cleared` courses; the account's best
@@ -2767,6 +3092,252 @@ mod tests {
         );
         let (st, _, ghost) = handle(&store, "GET", &url, &[], b"");
         assert_eq!((st, Replay::decode(&ghost)), (200, Some(r)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// The hub's store (0.7.20, course-supply.md "The hub's store", "Ids and codes").
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use hub::Source;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "mmk-server-store-{name}-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    fn body(style: &str) -> Vec<u8> {
+        Course::blank(style).to_bytes().unwrap()
+    }
+
+    fn meta(source: Source, src_id: u32) -> Meta {
+        Meta::from_json(
+            &json!({"code": "", "data_id": src_id, "source": source.name(),
+                                "name": format!("{} {src_id}", source.name())}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn other_sources_are_cached_compressed_and_own_uploads_stay_plain() {
+        let dir = tmp("z");
+        let store = Store::open(&dir).unwrap();
+        let m = store
+            .import(&body("M3"), meta(Source::Ocw, 1_000_073_490))
+            .unwrap();
+        assert_eq!(m.code, smm2_data_id_to_code(1_000_073_490, false));
+        assert_eq!(
+            (m.source, m.src_id, m.data_id),
+            (Source::Ocw, 1_000_073_490, 1_000_073_490)
+        );
+        let z = dir.join(format!("cache/{}.z", m.code));
+        assert!(z.exists() && !dir.join(format!("courses/{}.bin", m.code)).exists());
+        assert!(
+            fs::metadata(&z).unwrap().len() < (body("M3").len() / 4) as u64,
+            "compressed"
+        );
+        assert_eq!(store.data(&m.code).unwrap(), body("M3"));
+        let own = store.upload(&body("WU"), "me").unwrap();
+        assert_eq!(own.source, Source::Local);
+        assert_eq!(
+            fs::read(dir.join(format!("courses/{}.bin", own.code))).unwrap(),
+            body("WU")
+        );
+        assert_eq!(store.data(&own.code).unwrap(), body("WU"));
+        assert!(
+            !dir.join(format!("cache/{}.z", own.code)).exists(),
+            "never moved"
+        );
+        // reopened: the same, and the JSON says where each came from
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.data(&m.code).unwrap(), body("M3"));
+        let v = store.get(&m.code).unwrap().to_json();
+        assert_eq!(
+            (v["source"].as_str(), v["game_id"].as_u64()),
+            (Some("ocw"), Some(1_000_073_490))
+        );
+        assert_eq!(v["display_code"], json!(m.code));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_index_from_before_loads_and_its_upstream_files_move_to_the_cache_when_read() {
+        let dir = tmp("old");
+        fs::create_dir_all(dir.join("courses")).unwrap();
+        // index.json of 0.7.19: no source, src_id, display_code or next_alias
+        let up = "N24-N99-PNF";
+        let own = smm2_data_id_to_code(0x10_0003, false);
+        let index = json!({"courses": [
+            {"code": up, "data_id": 26_065_833, "name": "theirs", "upstream": true, "attempts": 40, "clears": 10},
+            {"code": own, "data_id": 0x10_0003, "name": "mine", "upstream": false, "owner": 0},
+        ]});
+        fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+        fs::write(dir.join(format!("courses/{up}.bin")), body("M1")).unwrap();
+        fs::write(dir.join(format!("courses/{own}.bin")), body("MW")).unwrap();
+        let store = Store::open(&dir).unwrap();
+        let m = store.get(up).unwrap();
+        assert_eq!(
+            (m.source, m.src_id, m.upstream),
+            (Source::TgrCode, 26_065_833, true)
+        );
+        assert_eq!(store.get(&own).unwrap().source, Source::Local);
+        // nothing changed until read
+        assert!(dir.join(format!("courses/{up}.bin")).exists());
+        assert!(!dir.join(format!("cache/{up}.z")).exists());
+        assert_eq!(store.data(up).unwrap(), body("M1"));
+        assert!(!dir.join(format!("courses/{up}.bin")).exists(), "moved");
+        assert!(dir.join(format!("cache/{up}.z")).exists());
+        assert_eq!(store.data(up).unwrap(), body("M1"), "read from the cache");
+        assert_eq!(store.data(&own).unwrap(), body("MW"));
+        assert!(
+            dir.join(format!("courses/{own}.bin")).exists(),
+            "the player's own: never moved"
+        );
+        // the next upload follows the own course, not TGRCode's ID
+        assert_eq!(store.upload(&body("M1"), "me").unwrap().data_id, 0x10_0004);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn other_sources_never_move_the_upload_counter() {
+        let dir = tmp("next_id");
+        let store = Store::open(&dir).unwrap();
+        store
+            .import(&body("M1"), meta(Source::Ocw, 1_000_073_490))
+            .unwrap();
+        store
+            .import(&body("M1"), meta(Source::Archive, 3_000_004))
+            .unwrap();
+        store
+            .import(&body("M1"), meta(Source::Nextendo, 2_000_000))
+            .unwrap();
+        assert_eq!(store.upload(&body("M3"), "me").unwrap().data_id, 0x10_0001);
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.upload(&body("M3"), "me").unwrap().data_id, 0x10_0002);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn colliding_ids_get_aliases_and_the_same_course_is_kept() {
+        let dir = tmp("alias");
+        let store = Store::open(&dir).unwrap();
+        let own = store.upload(&body("M1"), "me").unwrap();
+        // a Nextendo ID in the own range: an alias, never the own upload's code
+        let n = store
+            .import(&body("M3"), meta(Source::Nextendo, own.data_id))
+            .unwrap();
+        assert_eq!(n.data_id, hub::ALIAS_BASE);
+        assert_eq!(n.code, smm2_data_id_to_code(hub::ALIAS_BASE, false));
+        assert_eq!(n.src_id, own.data_id);
+        assert_eq!(store.get(&own.code).unwrap().source, Source::Local);
+        // an ID another source holds: the next alias; the same (source, ID) again: the same course
+        let a = store
+            .import(&body("M1"), meta(Source::Archive, 3_500_000))
+            .unwrap();
+        assert_eq!(a.data_id, 3_500_000);
+        let b = store
+            .import(&body("MW"), meta(Source::Nextendo, 3_500_000))
+            .unwrap();
+        assert_eq!(b.data_id, hub::ALIAS_BASE + 1);
+        assert_eq!(
+            store
+                .import(&body("MW"), meta(Source::Nextendo, 3_500_000))
+                .unwrap(),
+            {
+                let mut m = b.clone();
+                m.used = store.get(&b.code).unwrap().used;
+                m
+            }
+        );
+        assert_eq!(
+            store.held_from(Source::Nextendo, 3_500_000).unwrap().code,
+            b.code
+        );
+        assert_eq!(store.data(&b.code).unwrap(), body("MW"));
+        assert_eq!(store.data(&a.code).unwrap(), body("M1"));
+        // TGRCode's and the pack's IDs are both Nintendo's: one course
+        let t = store
+            .import(&body("M1"), meta(Source::TgrCode, 3_500_000))
+            .unwrap();
+        assert_eq!(t.code, a.code);
+        assert_eq!(
+            store.held_from(Source::TgrCode, 3_500_000).unwrap().code,
+            a.code
+        );
+        // the alias counter is kept
+        drop(store);
+        let store = Store::open(&dir).unwrap();
+        let c = store
+            .import(&body("M1"), meta(Source::Ocw, 3_500_000))
+            .unwrap();
+        assert_eq!(c.data_id, hub::ALIAS_BASE + 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_cache_keeps_its_cap_least_recently_used_out_never_a_queued_own_or_tgrcode_course() {
+        let dir = tmp("cap");
+        let store = Store::open(&dir).unwrap().with_cache_cap(3);
+        let own = store.upload(&body("M1"), "me").unwrap();
+        let tgr: Vec<Meta> = (0..5)
+            .map(|i| {
+                store
+                    .import(&body("M1"), meta(Source::TgrCode, 4_000_000 + i))
+                    .unwrap()
+            })
+            .collect();
+        let ocw: Vec<Meta> = (0..3)
+            .map(|i| {
+                let m = store
+                    .import(&body("M1"), meta(Source::Ocw, 1_000_000_000 + i))
+                    .unwrap();
+                store.inner.lock().unwrap().courses.last_mut().unwrap().used = 100 + i as u64;
+                m
+            })
+            .collect();
+        // the oldest one is in a run's queue: kept; the next oldest goes
+        {
+            let mut g = store.inner.lock().unwrap();
+            let save = g.endless_runs.entry("P".into()).or_default();
+            let rec = save.new_game_with(
+                mmk_modes::endless::Difficulty::Easy,
+                mmk_modes::endless::Ruleset::Hundred,
+                1,
+            );
+            rec.queue.push(ocw[0].code.clone());
+        }
+        let late = store
+            .import(&body("M1"), meta(Source::Ocw, 1_000_000_010))
+            .unwrap();
+        assert_eq!(store.count_of(Source::Ocw), 3);
+        assert!(store.get(&ocw[0].code).is_some(), "queued");
+        assert!(store.get(&ocw[1].code).is_none(), "least recently used");
+        assert!(!dir.join(format!("cache/{}.z", ocw[1].code)).exists());
+        assert!(store.get(&ocw[2].code).is_some() && store.get(&late.code).is_some());
+        // neither the player's own nor TGRCode's are capped
+        assert!(store.get(&own.code).is_some());
+        assert!(tgr.iter().all(|m| store.get(&m.code).is_some()));
+        assert!(store.in_a_queue(&ocw[0].code));
+        // a read makes a course recent
+        {
+            let mut g = store.inner.lock().unwrap();
+            let i = g.by_code[&late.code];
+            g.courses[i].used = 200;
+        }
+        store.data(&ocw[2].code).unwrap();
+        store
+            .import(&body("M1"), meta(Source::Ocw, 1_000_000_011))
+            .unwrap();
+        assert!(store.get(&ocw[2].code).is_some(), "read just now");
+        assert!(store.get(&late.code).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }

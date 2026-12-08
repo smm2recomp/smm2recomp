@@ -2,16 +2,20 @@
 //! interface in recomp/runtime/net/embed_server.h) so a device needs no server of its own. It
 //! serves on 127.0.0.1 only, from a folder in the app's data, with one local account; with an
 //! upstream source (`tgrcode`) the Endless Challenge and 100 Mario courses come from there
-//! ([`mmk_server::upstream`]).
+//! ([`mmk_server::upstream`]). Since 0.7.20 it is the hub ([`mmk_server::hub`]): a feed
+//! (TGRCode, OpenCourse World's public API, Nextendo's courses from the player's own play, or
+//! none) and the optional course pack.
 
 use std::ffi::{CStr, c_char};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use mmk_server::upstream::{self, Keys, TgrCode};
+use mmk_server::hub::{self, Feed, HubConfig};
 use mmk_server::{ServeOptions, Store, limits::Limits, serve_background};
 
 static STARTED: OnceLock<Option<(u16, String)>> = OnceLock::new();
+/// The server's store, once started (the hub's status is read from it).
+static STORE: OnceLock<Arc<Store>> = OnceLock::new();
 
 /// Start the server (once per process; later calls return the first result).
 ///
@@ -43,10 +47,37 @@ pub unsafe extern "C" fn mmk_embed_start(
     let (Some(dir), Some(name)) = (s(dir), s(name)) else {
         return 0;
     };
-    let upstream = s(upstream);
+    let feed = match s(upstream).as_deref() {
+        Some("tgrcode") => Feed::TgrCode,
+        Some(other) => {
+            eprintln!("[embed-server] unknown upstream {other}");
+            Feed::None
+        }
+        None => Feed::None,
+    };
     let image = (!image.is_null() && image_len > 0)
         .then(|| unsafe { std::slice::from_raw_parts(image, image_len) });
-    let started = STARTED.get_or_init(|| start(Path::new(&dir), upstream.as_deref(), image, &name));
+    let config = HubConfig {
+        feed,
+        pack_dir: None,
+        pack_use: hub::PackUse::Fallback,
+    };
+    unsafe { started(&dir, config, image, &name, token_out, token_cap) }
+}
+
+/// The server started once (the first call's configuration); its port, the token copied out.
+///
+/// # Safety
+/// `token_out` has room for `token_cap` bytes (or is null).
+unsafe fn started(
+    dir: &str,
+    config: HubConfig,
+    image: Option<&[u8]>,
+    name: &str,
+    token_out: *mut c_char,
+    token_cap: usize,
+) -> u16 {
+    let started = STARTED.get_or_init(|| start(Path::new(dir), config, image, name));
     let Some((port, token)) = started else {
         return 0;
     };
@@ -79,8 +110,8 @@ pub struct MmkEmbedConfig {
 }
 
 /// As [`mmk_embed_start`], with the 0.7.20 configuration (one server per process: a later call
-/// of either returns the first's port). WP0 skeleton: the `tgrcode` feed and no feed start as
-/// before; the OCW and Nextendo feeds and the pack are WP2-4's (they start with no feed for now).
+/// of either returns the first's port): the hub's feed ([`Feed::parse`]; one it can't read starts
+/// with none), the course pack's folder and its use.
 ///
 /// # Safety
 /// `cfg` points at a valid `MmkEmbedConfig` whose strings are NUL-terminated (or null) and whose
@@ -96,32 +127,26 @@ pub unsafe extern "C" fn mmk_embed_start2(
         return 0;
     }
     let c = unsafe { &*cfg };
-    let feed = if c.feed.is_null() {
-        String::new()
-    } else {
-        unsafe { CStr::from_ptr(c.feed) }
-            .to_string_lossy()
-            .into_owned()
+    let s = |p: *const c_char| {
+        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
     };
-    let upstream: *const c_char = match mmk_server::hub::Feed::parse(&feed) {
-        Some(mmk_server::hub::Feed::TgrCode) => c"tgrcode".as_ptr(),
-        Some(mmk_server::hub::Feed::None) => std::ptr::null(),
-        _ => {
-            eprintln!("[embed-server] feed {feed:?}: not done yet, started with no feed"); // (TODO WP2, WP4)
-            std::ptr::null()
-        }
+    let (Some(dir), Some(name)) = (s(c.dir), s(c.name)) else {
+        return 0;
     };
-    unsafe {
-        mmk_embed_start(
-            c.dir,
-            upstream,
-            c.image,
-            c.image_len,
-            c.name,
-            token_out,
-            token_cap,
-        )
-    }
+    let feed_name = s(c.feed).unwrap_or_default();
+    let feed = Feed::parse(&feed_name).unwrap_or_else(|| {
+        // (never a token in it: hy_feed gives none, so it can be logged)
+        eprintln!("[embed-server] feed {feed_name:?}: not one it knows, started with no feed");
+        Feed::None
+    });
+    let image = (!c.image.is_null() && c.image_len > 0)
+        .then(|| unsafe { std::slice::from_raw_parts(c.image, c.image_len) });
+    let config = HubConfig {
+        feed,
+        pack_dir: s(c.pack_dir).filter(|d| !d.is_empty()).map(PathBuf::from),
+        pack_use: hub::pack_use_of(&s(c.pack_use).unwrap_or_default()),
+    };
+    unsafe { started(&dir, config, image, &name, token_out, token_cap) }
 }
 
 /// The course pack's status (C: `EmbedPackStatus`; `state` is `EMBED_PACK_*`, `use_` 0 fallback,
@@ -178,21 +203,28 @@ pub extern "C" fn mmk_pack_delete() -> bool {
     false
 }
 
-/// The hub's feed state and stock. WP0 skeleton: false (TODO WP2).
+/// The hub's feed state and stock (Easy, Normal, Expert, Super Expert: the service's held,
+/// unplayed courses of the 100 Mario band, and the pack's not dealt yet); false: no server.
 ///
 /// # Safety
 /// `out` points at a writable `MmkHubStatus` (or is null).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mmk_hub_status(_out: *mut MmkHubStatus) -> bool {
-    false
+pub unsafe extern "C" fn mmk_hub_status(out: *mut MmkHubStatus) -> bool {
+    let (Some(store), false) = (STORE.get(), out.is_null()) else {
+        return false;
+    };
+    let (state, service, pack) = hub::status(store);
+    unsafe {
+        *out = MmkHubStatus {
+            feed_state: state as i32,
+            service,
+            pack,
+        };
+    }
+    true
 }
 
-fn start(
-    dir: &Path,
-    upstream: Option<&str>,
-    image: Option<&[u8]>,
-    name: &str,
-) -> Option<(u16, String)> {
+fn start(dir: &Path, config: HubConfig, image: Option<&[u8]>, name: &str) -> Option<(u16, String)> {
     let store = match Store::open(dir) {
         Ok(s) => Arc::new(s),
         Err(e) => {
@@ -201,19 +233,10 @@ fn start(
         }
     };
     let token = account(&store, dir, name)?;
-    match upstream {
-        Some("tgrcode") => match image {
-            Some(img) => upstream::start(
-                store.clone(),
-                Box::new(TgrCode::new()),
-                Keys::Find(vec![img.to_vec()]),
-                Default::default(),
-            ),
-            None => eprintln!("[embed-server] no game image: no course key table, no upstream"),
-        },
-        Some(other) => eprintln!("[embed-server] unknown upstream {other}"),
-        None => {}
-    }
+    let feed = config.feed.clone();
+    let pack = config.pack_dir.is_some();
+    hub::start_feed(store.clone(), config, image);
+    let _ = STORE.set(store.clone());
     // (one local client: the limits that protect a public server don't apply)
     let opts = ServeOptions {
         threads: 4,
@@ -226,13 +249,15 @@ fn start(
     match serve_background(store, "127.0.0.1:0", opts) {
         Ok(port) => {
             eprintln!(
-                "[embed-server] {} on http://127.0.0.1:{port}{}",
+                "[embed-server] {} on http://127.0.0.1:{port}{}{}",
                 dir.display(),
-                if upstream.is_some() {
-                    " (courses also from tgrcode.com/mm2)"
-                } else {
-                    ""
-                }
+                match feed {
+                    Feed::TgrCode => " (courses also from tgrcode.com/mm2)",
+                    Feed::Ocw { .. } => " (courses also from OpenCourse World's public list)",
+                    Feed::Nextendo => " (courses from the player's own Nextendo play)",
+                    Feed::None => "",
+                },
+                if pack { ", then the course pack" } else { "" }
             );
             Some((port, token))
         }
@@ -278,19 +303,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let d = CString::new(dir.to_str().unwrap()).unwrap();
         let name = CString::new("Player").unwrap();
+        let feed = CString::new("nextendo").unwrap();
+        let never = CString::new("never").unwrap();
         let mut tok = [0 as c_char; 128];
-        let port = unsafe {
+        let mut status = MmkHubStatus {
+            feed_state: -1,
+            service: [9; 4],
+            pack: [9; 4],
+        };
+        assert!(!unsafe { mmk_hub_status(&mut status) }, "no server yet");
+        let cfg = MmkEmbedConfig {
+            dir: d.as_ptr(),
+            name: name.as_ptr(),
+            feed: feed.as_ptr(),
+            pack_dir: std::ptr::null(),
+            pack_use: never.as_ptr(),
+            image: std::ptr::null(),
+            image_len: 0,
+        };
+        let port = unsafe { mmk_embed_start2(&cfg, tok.as_mut_ptr(), tok.len()) };
+        assert_ne!(port, 0);
+        // one server per process: the older call gives the same one
+        let again = unsafe {
             mmk_embed_start(
                 d.as_ptr(),
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
                 name.as_ptr(),
-                tok.as_mut_ptr(),
-                tok.len(),
+                std::ptr::null_mut(),
+                0,
             )
         };
-        assert_ne!(port, 0);
+        assert_eq!(again, port);
+        // the hub: Nextendo's push feed, nothing held yet
+        assert!(unsafe { mmk_hub_status(&mut status) });
+        assert_eq!(
+            (status.feed_state, status.service, status.pack),
+            (mmk_server::hub::FeedState::Push as i32, [0; 4], [0; 4])
+        );
+        let store = STORE.get().unwrap();
+        assert_eq!(
+            store.hub().pack_use(),
+            mmk_server::hub::PackUse::Never,
+            "the config's pack use"
+        );
+        assert!(store.hub().pack.is_none(), "no pack folder: no pack");
         let token = unsafe { CStr::from_ptr(tok.as_ptr()) }
             .to_str()
             .unwrap()
@@ -307,5 +365,12 @@ mod tests {
         c.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 200"), "{out}");
         assert!(out.contains("\"Player\""), "{out}");
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(c, "GET /api/hub HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+        assert!(out.contains("\"feed\":\"nextendo\""), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

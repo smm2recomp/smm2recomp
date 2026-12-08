@@ -4,16 +4,16 @@
 //! state of a pull source from its recent answers (ok / slow / down, with separate thresholds for
 //! listings and course files).
 //!
-//! WP0 skeleton: the types and constants are the contract; the function bodies are stubs (WP2
-//! fills them in), and the `#[ignore]`d tests below say what they must do (`cargo test -p
-//! mmk-modes supply -- --ignored`).
+//! The server applies them (`mmk_server::endless`, `mmk_server::upstream::Chain`); the pick rules
+//! take a candidate's tiers from [`tiers`] ([`crate::endless::Candidate::tiers`]).
 
 use crate::endless::Difficulty;
 
 /// Where a held course came from (`Meta.source` in the server's index).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Source {
     /// The device's own: uploads, and courses held before 0.7.20.
+    #[default]
     Local,
     /// TGRCode's archive (`courses=tgrcode`).
     TgrCode,
@@ -108,14 +108,44 @@ pub enum Fit {
 ///   band, pack band, service wide, pack wide, unrated.
 /// - `PackUse::Never`: pack courses are None.
 pub fn tier(
-    _from_pack: bool,
-    _fit: Fit,
-    _d: Difficulty,
-    _feed: FeedState,
-    _pack_use: PackUse,
+    from_pack: bool,
+    fit: Fit,
+    d: Difficulty,
+    feed: FeedState,
+    pack_use: PackUse,
 ) -> Option<u8> {
-    None // (TODO WP2)
+    if from_pack && pack_use == PackUse::Never {
+        return None;
+    }
+    // (the pack goes before the service's widened band where the service has few rated courses -
+    // Expert, Super Expert - or isn't answering)
+    let pack_early = matches!(d, Difficulty::Expert | Difficulty::SuperExpert)
+        || !matches!(feed, FeedState::Ok | FeedState::Push);
+    Some(match (fit, from_pack, pack_early) {
+        (Fit::Band, false, _) => 0,
+        (Fit::Wide, false, false) => 1,
+        (Fit::Band, true, false) => 2,
+        (Fit::Band, true, true) => 1,
+        (Fit::Wide, false, true) => 2,
+        (Fit::Wide, true, _) => 3,
+        (Fit::Unrated, _, _) => 4,
+    })
 }
+
+/// A course's tier for each [`Fit`] (indexed `Fit as usize`: band, wide, unrated), as the pick
+/// rules take it ([`crate::endless::Candidate::tiers`]).
+pub fn tiers(
+    from_pack: bool,
+    d: Difficulty,
+    feed: FeedState,
+    pack_use: PackUse,
+) -> [Option<u8>; 3] {
+    [Fit::Band, Fit::Wide, Fit::Unrated].map(|f| tier(from_pack, f, d, feed, pack_use))
+}
+
+/// The tiers of a course with no supply order (an offline library, a server with no hub): band,
+/// wide, unrated, as the pick rules have always gone.
+pub const PLAIN_TIERS: [Option<u8>; 3] = [Some(0), Some(1), Some(4)];
 
 /// Held, unplayed courses per difficulty below which the hub asks its feed for more
 /// (`Job::Short(d)`) and the pack is counted on: 20 (12 for Super Expert).
@@ -127,8 +157,8 @@ pub fn low_water(d: Difficulty) -> usize {
 }
 
 /// The stock of a difficulty is short.
-pub fn short(_held_unplayed: usize, _d: Difficulty) -> bool {
-    false // (TODO WP2)
+pub fn short(held_unplayed: usize, d: Difficulty) -> bool {
+    held_unplayed < low_water(d)
 }
 
 /// A listing answer (a search, a list page) slower than this counts as slow.
@@ -170,6 +200,8 @@ pub struct FeedHealth {
     pub first_fail_s: Option<u64>,
     pub down_until_s: Option<u64>,
     pub slow: bool,
+    /// When the state last changed (`GET /api/hub` `since`), in the caller's clock.
+    pub since_s: u64,
 }
 
 impl FeedHealth {
@@ -184,19 +216,68 @@ impl FeedHealth {
     }
 
     /// Note an answer.
-    pub fn note(&mut self, _now_s: u64, _answer: Answer) {
-        // (TODO WP2)
+    pub fn note(&mut self, now_s: u64, answer: Answer) {
+        let before = self.state(now_s);
+        match answer {
+            Answer::Failed => {
+                self.ok_run = 0;
+                self.fail_run += 1;
+                let first = *self.first_fail_s.get_or_insert(now_s);
+                if self.fail_run >= DOWN_AFTER_FAILS || now_s.saturating_sub(first) >= DOWN_AFTER_S
+                {
+                    // (asked again once, as a probe, after DOWN_FOR_S; a failed probe starts the
+                    // wait again)
+                    self.down_until_s = Some(now_s + DOWN_FOR_S);
+                }
+            }
+            Answer::Busy | Answer::Ok { .. } => {
+                self.fail_run = 0;
+                self.first_fail_s = None;
+                self.down_until_s = None;
+                let slow = match answer {
+                    Answer::Ok { ms, file } => ms > if file { SLOW_FILE_MS } else { SLOW_LIST_MS },
+                    _ => true,
+                };
+                if slow {
+                    self.ok_run = 0;
+                    self.slow_run += 1;
+                    if self.slow_run >= SLOW_AFTER {
+                        self.slow = true;
+                    }
+                } else {
+                    self.slow_run = 0;
+                    self.ok_run += 1;
+                    if self.ok_run >= OK_AFTER {
+                        self.slow = false;
+                    }
+                }
+            }
+        }
+        if self.state(now_s) != before {
+            self.since_s = now_s;
+        }
     }
 
     /// The state now.
     pub fn state(&self, _now_s: u64) -> FeedState {
-        FeedState::None // (TODO WP2)
+        if !self.has_feed {
+            FeedState::None
+        } else if self.push {
+            FeedState::Push
+        } else if self.down_until_s.is_some() {
+            // (Down until an answer comes: the probe after DOWN_FOR_S decides)
+            FeedState::Down
+        } else if self.slow {
+            FeedState::Slow
+        } else {
+            FeedState::Ok
+        }
     }
 
     /// The source may be asked now (false while Down, until [`DOWN_FOR_S`] have passed: then
     /// once, as a probe).
-    pub fn may_ask(&self, _now_s: u64) -> bool {
-        true // (TODO WP2)
+    pub fn may_ask(&self, now_s: u64) -> bool {
+        self.has_feed && !self.push && self.down_until_s.is_none_or(|t| now_s > t)
     }
 }
 
@@ -222,7 +303,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: tier order"]
     fn tier_easy_normal_service_first() {
         for d in [Easy, Normal] {
             for feed in [F::Ok, F::Push] {
@@ -237,7 +317,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: tier order"]
     fn tier_pack_fills_hard_bands_and_failing_feeds() {
         let cases = [
             (Expert, F::Ok),
@@ -257,7 +336,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: tier order"]
     fn tier_never_keeps_the_pack_out() {
         for d in [Easy, Normal, Expert, SuperExpert] {
             for feed in [F::None, F::Ok, F::Slow, F::Down, F::Push] {
@@ -276,7 +354,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: low water"]
     fn short_below_low_water() {
         assert!(short(19, Easy));
         assert!(!short(20, Easy));
@@ -285,7 +362,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: feed health"]
     fn health_slow_needs_two_in_a_row_and_files_have_their_own_threshold() {
         let mut h = FeedHealth::new(true, false);
         assert_eq!(h.state(0), F::Ok);
@@ -333,7 +409,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: feed health"]
     fn health_down_after_three_failures_then_a_probe() {
         let mut h = FeedHealth::new(true, false);
         for t in 0..3 {
@@ -358,7 +433,29 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "WP2: feed health"]
+    fn health_says_since_when() {
+        let mut h = FeedHealth::new(true, false);
+        h.note(
+            10,
+            Answer::Ok {
+                ms: 100,
+                file: false,
+            },
+        );
+        assert_eq!(h.since_s, 0, "no change");
+        for t in 20..23 {
+            h.note(t, Answer::Failed);
+        }
+        assert_eq!((h.state(22), h.since_s), (F::Down, 22));
+        h.note(400, Answer::Busy);
+        assert_eq!(
+            (h.state(400), h.since_s),
+            (F::Ok, 400),
+            "one busy answer: not slow yet"
+        );
+    }
+
+    #[test]
     fn health_none_and_push() {
         assert_eq!(FeedHealth::new(false, false).state(0), F::None);
         let mut h = FeedHealth::new(true, true);

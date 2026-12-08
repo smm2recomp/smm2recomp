@@ -1126,6 +1126,12 @@ pub struct Candidate {
     pub hint: Option<Difficulty>,
     /// Broken or banned: never drawn.
     pub broken: bool,
+    /// Where the course came from (0.7.20's course supply, `recomp/docs/course-supply.md`).
+    pub source: crate::supply::Source,
+    /// The course's tier per fit (band, widened, unrated: [`crate::supply::tiers`]); lower is
+    /// drawn first, None never. None: [`crate::supply::PLAIN_TIERS`] (the band, then wider, then
+    /// unrated, as before the supply's order).
+    pub tiers: Option<[Option<u8>; 3]>,
 }
 
 impl Candidate {
@@ -1159,38 +1165,12 @@ pub fn pick(
     count: usize,
     rng: &mut Rng,
 ) -> Picked {
-    let eligible: Vec<usize> = candidates
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| !c.broken && !excluded.contains(c.id.as_str()))
-        .filter(|(_, c)| player.is_empty() || c.owner != player)
-        .map(|(i, _)| i)
-        .collect();
-    let tiers: Vec<Vec<Option<Difficulty>>> = (0..4)
-        .map(|k| d.neighbours(k).into_iter().map(Some).collect())
-        .chain(std::iter::once(vec![None]))
-        .collect();
-    for (k, tier) in tiers.iter().enumerate() {
-        let mut pool: Vec<usize> = eligible
-            .iter()
-            .copied()
-            .filter(|&i| tier.contains(&candidates[i].band()))
-            .collect();
-        if pool.is_empty() {
-            continue;
-        }
-        let n = pool.len();
-        for i in 0..n.min(count) {
-            let j = i + rng.below((n - i) as u32) as usize;
-            pool.swap(i, j);
-        }
-        pool.truncate(count);
-        return Picked {
-            indices: pool,
-            widened: k > 0,
-        };
-    }
-    Picked::default()
+    // (the level: the distance from the band, 4 unrated)
+    let level = |c: &Candidate| match c.band() {
+        Some(b) => (0..4).find(|&k| d.neighbours(k).contains(&b)).unwrap_or(3),
+        None => 4,
+    };
+    pick_by_level(candidates, excluded, player, count, rng, level)
 }
 
 /// The 100 Mario pick rule: like [`pick`], but by SMM1's fail-rate bands (`hundred::Difficulty::
@@ -1204,45 +1184,76 @@ pub fn pick_hundred(
     count: usize,
     rng: &mut Rng,
 ) -> Picked {
-    let (lo, hi) = crate::hundred::Difficulty::ALL[d.index()].band();
-    let fail = |c: &Candidate| -> Option<u64> {
-        (c.attempts >= MIN_RATED_ATTEMPTS)
-            .then(|| 100 - (c.clears * 100 / c.attempts.max(1)).min(100))
+    let level = |c: &Candidate| match hundred_fit(c, d) {
+        crate::supply::Fit::Band => 0,
+        crate::supply::Fit::Wide => 1,
+        crate::supply::Fit::Unrated => 4,
     };
-    let eligible: Vec<usize> = candidates
+    pick_by_level(candidates, excluded, player, count, rng, level)
+}
+
+/// How a course fits a difficulty under SMM1's fail-rate bands ([`pick_hundred`]'s): in the band,
+/// rated but outside it, or unrated (fewer than [`MIN_RATED_ATTEMPTS`]).
+pub fn hundred_fit(c: &Candidate, d: Difficulty) -> crate::supply::Fit {
+    let (lo, hi) = crate::hundred::Difficulty::ALL[d.index()].band();
+    if c.attempts < MIN_RATED_ATTEMPTS {
+        return crate::supply::Fit::Unrated;
+    }
+    let fail = 100 - (c.clears * 100 / c.attempts.max(1)).min(100);
+    if fail >= lo as u64 && fail <= hi as u64 {
+        crate::supply::Fit::Band
+    } else {
+        crate::supply::Fit::Wide
+    }
+}
+
+/// The draw both rules share: the eligible courses (not broken, not excluded, not the player's)
+/// grouped by (tier, level), where `level` is the rule's distance from the band (0 in it, 4
+/// unrated) and the tier the course's own for that fit ([`Candidate::tiers`]: the supply's order
+/// of sources); the lowest group with any courses is drawn from at random. A draw outside the
+/// band says so ([`Picked::widened`]).
+fn pick_by_level(
+    candidates: &[Candidate],
+    excluded: &HashSet<&str>,
+    player: &str,
+    count: usize,
+    rng: &mut Rng,
+    level: impl Fn(&Candidate) -> usize,
+) -> Picked {
+    let keyed: Vec<((u8, usize), usize)> = candidates
         .iter()
         .enumerate()
         .filter(|(_, c)| !c.broken && !excluded.contains(c.id.as_str()))
         .filter(|(_, c)| player.is_empty() || c.owner != player)
-        .map(|(i, _)| i)
+        .filter_map(|(i, c)| {
+            let k = level(c);
+            let fit = match k {
+                0 => 0,
+                4 => 2,
+                _ => 1,
+            };
+            let tier = c.tiers.unwrap_or(crate::supply::PLAIN_TIERS)[fit]?;
+            Some(((tier, k), i))
+        })
         .collect();
-    type Tier<'a> = Box<dyn Fn(&Candidate) -> bool + 'a>;
-    let tiers: [Tier; 3] = [
-        Box::new(|c| fail(c).is_some_and(|f| f >= lo as u64 && f <= hi as u64)),
-        Box::new(|c| fail(c).is_some()),
-        Box::new(|c| fail(c).is_none()),
-    ];
-    for (k, tier) in tiers.iter().enumerate() {
-        let mut pool: Vec<usize> = eligible
-            .iter()
-            .copied()
-            .filter(|&i| tier(&candidates[i]))
-            .collect();
-        if pool.is_empty() {
-            continue;
-        }
-        let n = pool.len();
-        for i in 0..n.min(count) {
-            let j = i + rng.below((n - i) as u32) as usize;
-            pool.swap(i, j);
-        }
-        pool.truncate(count);
-        return Picked {
-            indices: pool,
-            widened: k > 0,
-        };
+    let Some(best) = keyed.iter().map(|(key, _)| *key).min() else {
+        return Picked::default();
+    };
+    let mut pool: Vec<usize> = keyed
+        .iter()
+        .filter(|(key, _)| *key == best)
+        .map(|(_, i)| *i)
+        .collect();
+    let n = pool.len();
+    for i in 0..n.min(count) {
+        let j = i + rng.below((n - i) as u32) as usize;
+        pool.swap(i, j);
     }
-    Picked::default()
+    pool.truncate(count);
+    Picked {
+        indices: pool,
+        widened: best.1 > 0,
+    }
 }
 
 /// A pick rule ([`pick`] or [`pick_hundred`]).
@@ -1978,6 +1989,101 @@ mod tests {
             attempts,
             ..Candidate::default()
         }
+    }
+
+    /// A course of the service or the pack, with the supply's tiers for `d` and `feed`.
+    fn tiered(
+        id: &str,
+        clears: u64,
+        pack: bool,
+        d: Difficulty,
+        feed: crate::supply::FeedState,
+        pack_use: crate::supply::PackUse,
+    ) -> Candidate {
+        Candidate {
+            source: if pack {
+                crate::supply::Source::Archive
+            } else {
+                crate::supply::Source::Ocw
+            },
+            tiers: Some(crate::supply::tiers(pack, d, feed, pack_use)),
+            ..cand(id, clears, 100)
+        }
+    }
+
+    #[test]
+    fn the_pick_deals_by_the_supply_tiers() {
+        use crate::supply::{FeedState as F, PackUse};
+        let draw = |cands: &[Candidate], d: Difficulty, rule: PickRule| -> (Vec<String>, bool) {
+            let p = rule(cands, d, &HashSet::new(), "", 3, &mut Rng::new(5));
+            (
+                p.indices.iter().map(|&i| cands[i].id.clone()).collect(),
+                p.widened,
+            )
+        };
+        let fb = PackUse::Fallback;
+        // Easy, the feed ok: the service's band, then its widened band, then the pack's band
+        let set = |feed| {
+            vec![
+                tiered("svc_wide", 20, false, Difficulty::Easy, feed, fb), // (fail 80: outside SMM1's Easy band)
+                tiered("pack_band", 90, true, Difficulty::Easy, feed, fb),
+            ]
+        };
+        assert_eq!(
+            draw(&set(F::Ok), Difficulty::Easy, pick_hundred),
+            (vec!["svc_wide".into()], true)
+        );
+        assert_eq!(
+            draw(&set(F::Push), Difficulty::Easy, pick_hundred).0,
+            ["svc_wide"]
+        );
+        // the feed slow, down or none: the pack's band before the service's widened one
+        for feed in [F::Slow, F::Down, F::None] {
+            assert_eq!(
+                draw(&set(feed), Difficulty::Easy, pick_hundred),
+                (vec!["pack_band".into()], false),
+                "{feed:?}"
+            );
+        }
+        // in the band, the service's first, always
+        let mut both = set(F::Down);
+        both.push(tiered("svc_band", 90, false, Difficulty::Easy, F::Down, fb));
+        assert_eq!(draw(&both, Difficulty::Easy, pick_hundred).0, ["svc_band"]);
+        // Expert with the feed ok: the pack's band before the service's widened one (SMM2's bands too)
+        let hard = vec![
+            tiered("svc_wide", 60, false, Difficulty::Expert, F::Ok, fb),
+            tiered("pack_band", 10, true, Difficulty::Expert, F::Ok, fb),
+        ];
+        assert_eq!(
+            draw(&hard, Difficulty::Expert, pick_hundred).0,
+            ["pack_band"]
+        );
+        assert_eq!(draw(&hard, Difficulty::Expert, pick).0, ["pack_band"]);
+        // never: no pack course at all, even with nothing else
+        let never = vec![tiered(
+            "pack_band",
+            90,
+            true,
+            Difficulty::Easy,
+            F::Down,
+            PackUse::Never,
+        )];
+        assert_eq!(
+            draw(&never, Difficulty::Easy, pick_hundred),
+            (Vec::new(), false)
+        );
+        // unrated last, whatever the source
+        let unrated = vec![
+            Candidate {
+                attempts: 3,
+                ..tiered("svc_new", 1, false, Difficulty::Easy, F::Ok, fb)
+            },
+            tiered("pack_wide", 20, true, Difficulty::Easy, F::Ok, fb),
+        ];
+        assert_eq!(
+            draw(&unrated, Difficulty::Easy, pick_hundred).0,
+            ["pack_wide"]
+        );
     }
 
     #[test]

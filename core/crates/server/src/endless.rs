@@ -16,6 +16,12 @@
 //!   run counts a play, each miss or clear an attempt, a clear a clear (first clear and the
 //!   account's cleared list too; no record time). A skip counts an attempt only when it ended a
 //!   miss; a broken course counts nothing.
+//! - With a hub (0.7.20, [`crate::hub`]): the pick deals by the supply's tier order (the service's
+//!   courses, then the pack's, as [`mmk_modes::supply::tier`] says for the difficulty and the
+//!   feed's state), never a course of the player's own on the service (`PUT /api/hub/me`), and a
+//!   deal that leaves fewer held, unplayed courses of the difficulty's 100 Mario band than its
+//!   low-water mark asks the fetcher for more ([`Store::hub_stock`]). Each course object says
+//!   where it came from (`source`, `display_code`, `game_id`) and that it is held.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -23,8 +29,9 @@ use std::path::Path;
 
 use mmk_modes::endless::{
     Applied, BATCH, Candidate, Difficulty, EndlessSave, Finished, HistoryEntry, Outcome, Report,
-    Ruleset, RunError, RunStatus, pick, pick_fresh, pick_hundred,
+    Ruleset, RunError, RunStatus, hundred_fit, pick, pick_fresh, pick_hundred,
 };
+use mmk_modes::supply::{self, Fit, Source};
 use serde_json::{Map, Value, json};
 
 use crate::{Inner, Meta, Store, StoreError, now};
@@ -80,6 +87,44 @@ pub struct Batch {
     pub courses: Vec<Meta>,
     pub widened: bool,
     pub run: RunStatus,
+}
+
+/// Held, unplayed courses in a difficulty's 100 Mario band ([`Store::hub_stock`]): the
+/// service's (every source but the pack: the device's own too) and the pack's imported ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stock {
+    pub service: usize,
+    pub pack: usize,
+}
+
+/// A held course as the pick rule sees it; `tiers`: the supply's order (None: plain), `mine`: the
+/// player's own on the service (never drawn).
+fn candidate(
+    m: &Meta,
+    banned: &HashSet<u32>,
+    tiers: Option<(Difficulty, supply::FeedState, supply::PackUse)>,
+    mine: Option<&(Source, String)>,
+) -> Candidate {
+    let own_there =
+        mine.is_some_and(|(s, pid)| m.source == *s && !pid.is_empty() && m.maker_pid == *pid);
+    Candidate {
+        id: m.code.clone(),
+        name: m.name.clone(),
+        maker: m.maker.clone(),
+        owner: m.maker_id.clone(),
+        style: m.style.clone(),
+        theme: m.theme,
+        attempts: m.attempts,
+        clears: m.clears,
+        hint: (m.hint >= 0)
+            .then(|| Difficulty::from_index(m.hint as usize))
+            .flatten(),
+        broken: (m.owner != 0 && banned.contains(&m.owner)) || own_there,
+        source: m.source,
+        tiers: tiers.map(|(d, feed, pack_use)| {
+            supply::tiers(m.source == Source::Archive, d, feed, pack_use)
+        }),
+    }
 }
 
 /// The leaderboard of a ruleset on `d`: `easy` … (Endless best clears) or `hundred_easy` …
@@ -200,6 +245,22 @@ impl Store {
         want: Option<Ruleset>,
         count: usize,
     ) -> Result<Batch, StoreError> {
+        self.deal(who, d, want, count, true)
+    }
+
+    /// [`Self::endless_next`]; `touch`: the difficulty becomes the player's last (not for a
+    /// warm-up, [`Self::hub_warm`]).
+    fn deal(
+        &self,
+        who: &str,
+        d: Difficulty,
+        want: Option<Ruleset>,
+        count: usize,
+        touch: bool,
+    ) -> Result<Batch, StoreError> {
+        let hub = self.hub();
+        let tiers = hub.tiered().then(|| (d, hub.feed_state(), hub.pack_use()));
+        let me_there = hub.me();
         let mut g = self.inner.lock().unwrap();
         let seed = g.next_seed();
         let Inner {
@@ -211,7 +272,9 @@ impl Store {
             ..
         } = &mut *g;
         let save = endless_runs.get_mut(who).ok_or(StoreError::NotFound)?;
-        save.last = Some(d);
+        if touch {
+            save.last = Some(d);
+        }
         // courses to avoid, the first let back in first: the ones the player cleared anywhere (Course World, Played
         // Levels, an earlier run) that weren't dealt lately, then the ones dealt in earlier runs, oldest first (#83)
         let mine: &[String] = cleared.get(who).map(Vec::as_slice).unwrap_or_default();
@@ -239,18 +302,7 @@ impl Store {
                 .collect();
             let cands: Vec<Candidate> = courses
                 .iter()
-                .map(|m| Candidate {
-                    id: m.code.clone(),
-                    name: m.name.clone(),
-                    maker: m.maker.clone(),
-                    owner: m.maker_id.clone(),
-                    style: m.style.clone(),
-                    theme: m.theme,
-                    attempts: m.attempts,
-                    clears: m.clears,
-                    hint: None,
-                    broken: m.owner != 0 && banned.contains(&m.owner),
-                })
+                .map(|m| candidate(m, &banned, tiers, me_there.as_ref()))
                 .collect();
             let rule: mmk_modes::endless::PickRule = match rec.status.ruleset {
                 Ruleset::Smm2 => pick,
@@ -301,18 +353,7 @@ impl Store {
                 let castles: Vec<Candidate> = courses
                     .iter()
                     .filter(|m| m.theme == CASTLE && !taken.contains(&m.code))
-                    .map(|m| Candidate {
-                        id: m.code.clone(),
-                        name: m.name.clone(),
-                        maker: m.maker.clone(),
-                        owner: m.maker_id.clone(),
-                        style: m.style.clone(),
-                        theme: m.theme,
-                        attempts: m.attempts,
-                        clears: m.clears,
-                        hint: None,
-                        broken: m.owner != 0 && banned.contains(&m.owner),
-                    })
+                    .map(|m| candidate(m, &banned, tiers, me_there.as_ref()))
                     .collect();
                 // (one the player hasn't cleared, if there is one)
                 let not_mine: HashSet<&str> = mine.iter().map(String::as_str).collect();
@@ -338,10 +379,18 @@ impl Store {
             .collect();
         let run = rec.status;
         save.note_recent(dealt.iter().map(String::as_str));
+        // (dealt: used now, so the cache keeps it longest)
+        let t = now();
+        for c in &dealt {
+            if let Some(&i) = by_code.get(c) {
+                courses[i].used = t;
+            }
+        }
         self.save_endless(&g)?;
         drop(g);
-        if widened {
-            self.short_of(d); // (the bands ran dry: an upstream source fetches more)
+        // the bands ran dry, or the stock is below its low-water mark: the fetcher brings more
+        if widened || (refilled && hub.tiered() && supply::short(self.stock_total(d), d)) {
+            self.short_of(d);
         }
         Ok(Batch {
             courses: list,
@@ -475,6 +524,80 @@ impl Store {
             .ok_or(StoreError::NotFound)?;
         Ok(rec.history.iter().cloned().collect())
     }
+
+    /// Held courses in `d`'s 100 Mario band (SMM1's fail-rate band: [`hundred_fit`]) that no
+    /// player has played or been dealt lately: the hub's stock (course-supply.md, "Stock and feed
+    /// states").
+    pub fn hub_stock(&self, d: Difficulty) -> Stock {
+        let g = self.inner.lock().unwrap();
+        let seen: HashSet<&str> = g
+            .played
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .chain(
+                g.endless_runs
+                    .values()
+                    .flat_map(|s| s.recent.iter().map(String::as_str)),
+            )
+            .collect();
+        let mut out = Stock::default();
+        for m in &g.courses {
+            if seen.contains(m.code.as_str()) {
+                continue;
+            }
+            let c = Candidate {
+                attempts: m.attempts,
+                clears: m.clears,
+                ..Candidate::default()
+            };
+            if hundred_fit(&c, d) != Fit::Band {
+                continue;
+            }
+            if m.source == Source::Archive {
+                out.pack += 1;
+            } else {
+                out.service += 1;
+            }
+        }
+        out
+    }
+
+    fn stock_total(&self, d: Difficulty) -> usize {
+        let s = self.hub_stock(d);
+        s.service + s.pack
+    }
+
+    /// Challenge Modes opened (`POST /api/hub/warm`): the stock of `d` topped up when it is short,
+    /// and the player's run of `ruleset` on `d`, if one can go on, has its next batch drawn now
+    /// (held courses only), so its first course is there at once. Returns the courses held ahead:
+    /// the run's queue, or with no run the stock.
+    pub fn hub_warm(&self, who: &str, d: Difficulty, ruleset: Ruleset) -> usize {
+        let stock = self.stock_total(d);
+        if supply::short(stock, d) {
+            self.short_of(d);
+        }
+        let can_go_on = {
+            let g = self.inner.lock().unwrap();
+            g.endless_runs
+                .get(who)
+                .and_then(|s| s.run_of(ruleset, d))
+                .is_some_and(|r| r.status.can_continue())
+        };
+        if !can_go_on {
+            return stock;
+        }
+        match self.deal(who, d, Some(ruleset), BATCH, false) {
+            Ok(_) => {
+                let g = self.inner.lock().unwrap();
+                g.endless_runs
+                    .get(who)
+                    .and_then(|s| s.run_of(ruleset, d))
+                    .map_or(0, |r| r.queue.len())
+            }
+            Err(_) => stock,
+        }
+    }
 }
 
 type Response = (u16, &'static str, Vec<u8>);
@@ -565,7 +688,11 @@ pub(crate) fn route(
                     200,
                     json!({
                         "difficulty": name,
-                        "courses": b.courses.iter().map(Meta::to_json).collect::<Vec<_>>(),
+                        "courses": b.courses.iter().map(|m| {
+                            let mut v = m.to_json();
+                            v["held"] = json!(true);
+                            v
+                        }).collect::<Vec<_>>(),
                         "widened": b.widened,
                         "run": b.run.to_json(),
                     }),

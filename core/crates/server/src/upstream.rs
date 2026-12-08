@@ -36,6 +36,13 @@
 //! names about ten random recent worlds, so it grows over time; several answers while it is small),
 //! and a world a client asks for that the store doesn't hold is fetched ahead of everything else
 //! (its details and map; its courses are then listed, fetched when a client asks for their data).
+//!
+//! The hub (0.7.20, [`crate::hub`]) starts the fetcher with a [`Chain`]: its feed (TGRCode, OCW's
+//! public API, or none: Nextendo's courses are pushed, not pulled) and then the course pack. The
+//! feed's answers make its state ([`FeedHealth`]: ok, slow, down; listings and course files have
+//! their own slow thresholds); while it is slow or down, or for Expert and Super Expert, the pack
+//! fills a short difficulty first, and for Easy and Normal only once the feed has none to give
+//! (the tier order, OWNER_DECISIONS 3). The pack is local: its requests are not paced.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -45,6 +52,7 @@ use std::time::{Duration, Instant};
 use mmk_formats::smm2::crypto::{self, BCD_SIZE};
 use mmk_formats::smm2::{COURSE_SIZE, KeyTable, keyfind};
 use mmk_modes::endless::Difficulty;
+use mmk_modes::supply::{self, Answer, FeedHealth, FeedState, PackUse};
 use serde_json::Value;
 
 use crate::lists::{Kind, Listed};
@@ -104,6 +112,54 @@ pub trait Source: Send {
     /// One Super World by its ID: the record with its map (`unk1`, base64), courses and ninjis.
     fn super_world(&mut self, _id: &str) -> Result<Value, SourceError> {
         Err(SourceError::Failed("no super worlds".into()))
+    }
+    /// How many courses of difficulty `d` the source can still give, if it knows (the course
+    /// pack: its courses not dealt yet; `GET /api/hub` `stock.<d>.pack`).
+    fn stock(&mut self, _d: Difficulty) -> Option<usize> {
+        None
+    }
+}
+
+/// No feed (Nextendo's courses are pushed into the hub; `courses=local` has none): asked nothing.
+struct NoFeed;
+
+impl Source for NoFeed {
+    fn endless(&mut self, _d: Difficulty, _count: usize) -> Result<Vec<Value>, SourceError> {
+        Err(SourceError::Failed("no feed".into()))
+    }
+    fn course(&mut self, _code: &str) -> Result<Vec<u8>, SourceError> {
+        Err(SourceError::Failed("no feed".into()))
+    }
+}
+
+/// The hub's pull sources in order (course-supply.md, "Architecture per service"): the feed, then
+/// the course pack. `Chain(tgrcode, pack)`, `Chain(ocw, pack)`, `Chain(none, pack)`.
+pub struct Chain {
+    /// The feed and which source it is (TGRCode's API, OCW's); None: no feed to ask (Nextendo's
+    /// push, or `courses=local`).
+    pub primary: Option<(supply::Source, Box<dyn Source>)>,
+    /// The course pack ([`crate::pack::Archive`]), when the player has one.
+    pub pack: Option<Box<dyn Source>>,
+    pub pack_use: PackUse,
+    /// The feed's state, shared with the hub (`GET /api/hub`).
+    pub health: Arc<Mutex<FeedHealth>>,
+    /// The pack's courses not dealt yet per difficulty, as it last said ([`Source::stock`]).
+    pub pack_stock: Arc<Mutex<[Option<usize>; 4]>>,
+    /// The feed also gives Course World's lists, thumbnails and Super Worlds (TGRCode's does).
+    pub extras: bool,
+}
+
+impl Chain {
+    /// TGRCode's (or a stand-in's) API alone, as before 0.7.20.
+    pub fn primary(source: Box<dyn Source>) -> Self {
+        Self {
+            primary: Some((supply::Source::TgrCode, source)),
+            pack: None,
+            pack_use: PackUse::Fallback,
+            health: Arc::new(Mutex::new(FeedHealth::new(true, false))),
+            pack_stock: Default::default(),
+            extras: true,
+        }
     }
 }
 
@@ -277,15 +333,16 @@ pub enum Keys {
     Find(Vec<Vec<u8>>),
 }
 
-/// The course key table and how a downloaded file becomes a course body: shared by the fetcher
-/// and the client lane (whichever downloads first finds the table).
-struct Decoder {
+/// The course key table and how a downloaded file becomes a course body: shared by the fetcher,
+/// the client lane and the hub's `PUT /api/remote/...` (whichever downloads first finds the
+/// table).
+pub struct Decoder {
     keys: Keys,
     table: Option<KeyTable>,
 }
 
 impl Decoder {
-    fn new(keys: Keys) -> Self {
+    pub fn new(keys: Keys) -> Self {
         let table = match &keys {
             Keys::Table(t) => Some(**t),
             Keys::Find(_) => None,
@@ -293,8 +350,8 @@ impl Decoder {
         Self { keys, table }
     }
 
-    /// The plain course body of a downloaded file.
-    fn body(&mut self, raw: &[u8]) -> Option<Vec<u8>> {
+    /// The plain course body of a downloaded file (the game's encrypted file, or the body).
+    pub fn body(&mut self, raw: &[u8]) -> Option<Vec<u8>> {
         if raw.len() == COURSE_SIZE {
             return Some(raw.to_vec());
         }
@@ -396,6 +453,37 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// The options for the hub's feed (`None`: no feed, only the pack): TGRCode's as they were;
+    /// OCW's public API one request every [`crate::ocw::INTERVAL_S`] s, no lists; with no feed,
+    /// nothing to pace (the pack is on the device).
+    pub fn for_feed(feed: Option<supply::Source>) -> Self {
+        let d = Self::default();
+        match feed {
+            Some(supply::Source::TgrCode) => d,
+            Some(supply::Source::Ocw) => Self {
+                interval: Duration::from_secs(crate::ocw::INTERVAL_S),
+                thumbnail_interval: Duration::from_secs(crate::ocw::INTERVAL_S),
+                lists: false,
+                ..d
+            },
+            _ => Self {
+                interval: Duration::ZERO,
+                thumbnail_interval: Duration::ZERO,
+                backoff: Duration::from_secs(1),
+                cooldown: Duration::from_secs(5),
+                lists: false,
+                ..d
+            },
+        }
+    }
+
+    /// The pause between two requests: the feed's own (the pack's requests are not paced).
+    pub fn interval(&self) -> Duration {
+        self.interval
+    }
+}
+
 /// What the fetcher is told.
 enum Job {
     /// A difficulty is short of courses (a run asks).
@@ -409,6 +497,25 @@ enum Job {
 
 /// Start the fetcher for `store` (a thread; it lives as long as the process).
 pub fn start(store: Arc<Store>, source: Box<dyn Source>, keys: Keys, opts: Options) {
+    start_chain(
+        store,
+        Chain::primary(source),
+        Arc::new(Mutex::new(Decoder::new(keys))),
+        opts,
+    );
+}
+
+/// Start the fetcher for `store` over a [`Chain`] (the hub's; `decoder` shared with its
+/// `PUT /api/remote/...`). Course World's lists, thumbnails and Super Worlds come from the feed
+/// only when it has them ([`Chain::extras`]).
+pub fn start_chain(
+    store: Arc<Store>,
+    chain: Chain,
+    decoder: Arc<Mutex<Decoder>>,
+    mut opts: Options,
+) {
+    let extras = chain.extras && chain.primary.is_some();
+    opts.lists &= extras;
     let (tx, rx) = mpsc::channel::<Job>();
     if opts.prime {
         for d in Difficulty::ALL {
@@ -417,13 +524,30 @@ pub fn start(store: Arc<Store>, source: Box<dyn Source>, keys: Keys, opts: Optio
     }
     let tx = Arc::new(Mutex::new(tx));
     let short = tx.clone();
-    let lane_source = source.another();
-    let mut f = Fetcher::new(source, keys, opts);
+    let mut f = Fetcher::with_chain(chain, decoder, opts);
+    let lane_source = f.source.another();
     let run_waits = f.run_waits.clone();
     store.on_short(move |d| {
         run_waits.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = short.lock().unwrap().send(Job::Short(d));
     });
+    if !extras {
+        // (no pictures, lists or Super Worlds to fetch: only the Endless and 100 Mario stock)
+        std::thread::spawn(move || {
+            f.note_pack_stock();
+            while let Ok(job) = rx.recv() {
+                match job {
+                    Job::Short(d) | Job::Prime(d) => {
+                        f.run_waits
+                            .store(false, std::sync::atomic::Ordering::SeqCst);
+                        f.wanted(&store, d);
+                    }
+                    Job::Wake => {}
+                }
+            }
+        });
+        return;
+    }
     let lists = f.opts.lists;
     let queue = f.wanted_thumbnails.clone();
     let wake = tx.clone();
@@ -743,13 +867,36 @@ struct Fetcher {
     /// A list's first fill is running (it goes before pictures: the page shows only the courses
     /// held meanwhile).
     filling: bool,
+    /// Which source the feed is, and whether there is one ([`Chain::primary`]; none: `source` is
+    /// [`NoFeed`]).
+    kind: supply::Source,
+    has_feed: bool,
+    /// The course pack after the feed ([`Chain::pack`]), its use, and what it last said it has.
+    pack: Option<Box<dyn Source>>,
+    pack_use: PackUse,
+    pack_stock: Arc<Mutex<[Option<usize>; 4]>>,
+    /// The feed's state from its answers to the Endless searches and course files.
+    health: Arc<Mutex<FeedHealth>>,
 }
 
 impl Fetcher {
+    #[cfg(test)]
     fn new(source: Box<dyn Source>, keys: Keys, opts: Options) -> Self {
+        Self::with_chain(
+            Chain::primary(source),
+            Arc::new(Mutex::new(Decoder::new(keys))),
+            opts,
+        )
+    }
+
+    fn with_chain(chain: Chain, decoder: Arc<Mutex<Decoder>>, opts: Options) -> Self {
+        let has_feed = chain.primary.is_some();
+        let (kind, source) = chain
+            .primary
+            .unwrap_or((supply::Source::Local, Box::new(NoFeed)));
         Self {
             source,
-            decoder: Arc::new(Mutex::new(Decoder::new(keys))),
+            decoder,
             opts,
             searched: [None; 4],
             last_request: None,
@@ -771,6 +918,12 @@ impl Fetcher {
             priming: false,
             run_waits: Default::default(),
             filling: false,
+            kind,
+            has_feed,
+            pack: chain.pack,
+            pack_use: chain.pack_use,
+            pack_stock: chain.pack_stock,
+            health: chain.health,
         }
     }
 
@@ -800,6 +953,18 @@ impl Fetcher {
         interval: Duration,
         req: impl FnOnce(&mut dyn Source) -> Result<T, SourceError>,
     ) -> Result<T, SourceError> {
+        self.request_as(interval, None, req)
+    }
+
+    /// [`Self::request`]; `note`: the answer counts for the feed's state ([`FeedHealth`];
+    /// `Some(true)`: a course file, `Some(false)`: a listing - they have their own slow
+    /// thresholds).
+    fn request_as<T>(
+        &mut self,
+        interval: Duration,
+        note: Option<bool>,
+        req: impl FnOnce(&mut dyn Source) -> Result<T, SourceError>,
+    ) -> Result<T, SourceError> {
         let left = self
             .turn(interval)
             .saturating_duration_since(Instant::now());
@@ -807,7 +972,29 @@ impl Fetcher {
             std::thread::sleep(left);
         }
         self.last_request = Some(Instant::now());
+        let t0 = Instant::now();
         let r = req(&mut *self.source);
+        if let Some(file) = note {
+            let answer = match &r {
+                Ok(_) => Answer::Ok {
+                    ms: t0.elapsed().as_millis() as u64,
+                    file,
+                },
+                Err(SourceError::Busy(_)) => Answer::Busy,
+                Err(SourceError::Failed(_)) => Answer::Failed,
+            };
+            let mut h = self.health.lock().unwrap();
+            let before = h.state(crate::hub::clock_s());
+            h.note(crate::hub::clock_s(), answer);
+            let after = h.state(crate::hub::clock_s());
+            if after != before {
+                eprintln!(
+                    "[upstream] the feed is {} (was {})",
+                    after.name(),
+                    before.name()
+                );
+            }
+        }
         match &r {
             Err(SourceError::Busy(after)) => {
                 let pause = match after {
@@ -1330,6 +1517,7 @@ impl Fetcher {
     fn call<T>(
         &mut self,
         store: &Store,
+        note: Option<bool>,
         mut req: impl FnMut(&mut dyn Source) -> Result<T, SourceError>,
     ) -> Result<T, SourceError> {
         for attempt in 0..=self.opts.retries {
@@ -1349,27 +1537,73 @@ impl Fetcher {
                 self.warm_listed(store);
             }
             self.wait_turn(store, self.opts.interval);
-            match self.request(self.opts.interval, &mut req) {
-                Err(SourceError::Busy(_)) if attempt < self.opts.retries => {}
+            match self.request_as(self.opts.interval, note, &mut req) {
+                // (a feed that has gone slow or down: the pack fills meanwhile, so no more waits)
+                Err(SourceError::Busy(_))
+                    if attempt < self.opts.retries
+                        && !(note.is_some() && self.pack_first_now()) => {}
                 r => return r,
             }
         }
         unreachable!()
     }
 
-    /// `d` is short: one search, then the courses not held yet. Returns how many were imported.
+    /// `d` is short: the feed searched ([`Self::fill_from_feed`]) and the pack
+    /// ([`Self::fill_from_pack`]) in the tier order's turn: the pack first while the feed is slow,
+    /// down or none, and for Expert and Super Expert; for Easy and Normal only when the feed
+    /// brought nothing. Returns how many were imported.
     fn wanted(&mut self, store: &Store, d: Difficulty) -> usize {
+        let first = self.pack_first(d);
+        let mut added = 0;
+        if first {
+            added += self.fill_from_pack(store, d);
+        }
+        let fed = self.fill_from_feed(store, d);
+        added += fed.unwrap_or(0);
+        // (the feed out: it was asked and brought nothing new; no feed to ask is out too)
+        let out = match fed {
+            Some(n) => n == 0,
+            None => !self.has_feed,
+        };
+        if !first && out {
+            added += self.fill_from_pack(store, d);
+        }
+        added
+    }
+
+    /// The feed's state now.
+    fn feed_state(&self) -> FeedState {
+        self.health.lock().unwrap().state(crate::hub::clock_s())
+    }
+
+    /// The feed is slow, down or none: the pack goes first for every difficulty.
+    fn pack_first_now(&self) -> bool {
+        self.pack.is_some() && !matches!(self.feed_state(), FeedState::Ok | FeedState::Push)
+    }
+
+    /// The pack goes before the feed for `d` (the tier order: [`supply::tier`]).
+    fn pack_first(&self, d: Difficulty) -> bool {
+        matches!(d, Difficulty::Expert | Difficulty::SuperExpert) || self.pack_first_now()
+    }
+
+    /// The feed searched for `d` (one search per `cooldown`; while it is down only the probe after
+    /// its pause), then the courses not held yet. None: not asked (no feed, the cooldown, down).
+    fn fill_from_feed(&mut self, store: &Store, d: Difficulty) -> Option<usize> {
+        if !self.has_feed || !self.health.lock().unwrap().may_ask(crate::hub::clock_s()) {
+            return None;
+        }
         if self.searched[d.index()].is_some_and(|t| t.elapsed() < self.opts.cooldown) {
-            return 0;
+            return None;
         }
         self.searched[d.index()] = Some(Instant::now());
         let batch = self.opts.batch;
+        let kind = self.kind;
         // searches until the difficulty's pool target is seen, while the source answers full batches with
         // courses not seen yet
         let mut records: Vec<Value> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         while seen.len() < self.opts.pool[d.index()] {
-            let round = match self.call(store, |s| s.endless(d, batch)) {
+            let round = match self.call(store, Some(false), |s| s.endless(d, batch)) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!(
@@ -1394,12 +1628,16 @@ impl Fetcher {
         }
         let mut added = 0;
         for r in &records {
-            let Some(meta) = meta_of(r) else { continue };
-            if store.get(&meta.code).is_some() {
+            let Some(mut meta) = meta_of(r) else { continue };
+            meta.source = kind;
+            if store.held_from(kind, meta.data_id).is_some() {
                 continue;
             }
+            if !self.health.lock().unwrap().may_ask(crate::hub::clock_s()) {
+                break; // (down meanwhile: the pack fills)
+            }
             let code = meta.code.replace('-', "");
-            let raw = match self.call(store, |s| s.course(&code)) {
+            let raw = match self.call(store, Some(true), |s| s.course(&code)) {
                 Ok(b) => b,
                 Err(e) => {
                     eprintln!("[upstream] {}: {e}", meta.code);
@@ -1425,7 +1663,72 @@ impl Fetcher {
             records.len(),
             store.upstream_count()
         );
+        Some(added)
+    }
+
+    /// The pack's courses for `d` (not paced: it is on the device), as many as the held stock of
+    /// `d` is short of its low-water mark ([`supply::low_water`]): each imported into the cache
+    /// as it is about to be dealt, never the pack whole. None with `course_pack_use=never`.
+    fn fill_from_pack(&mut self, store: &Store, d: Difficulty) -> usize {
+        if self.pack.is_none() || self.pack_use == PackUse::Never {
+            return 0;
+        }
+        let stock = store.hub_stock(d);
+        let need = supply::low_water(d).saturating_sub(stock.service + stock.pack);
+        let mut added = 0;
+        if need > 0 {
+            let pack = self.pack.as_mut().unwrap();
+            let records = match pack.endless(d, need) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("[upstream] the course pack, {}: {e}", d.name());
+                    Vec::new()
+                }
+            };
+            for r in &records {
+                let Some(mut meta) = meta_of(r) else { continue };
+                meta.source = supply::Source::Archive;
+                if store
+                    .held_from(supply::Source::Archive, meta.data_id)
+                    .is_some()
+                {
+                    continue;
+                }
+                let raw = match pack.course(&meta.code.replace('-', "")) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        eprintln!("[upstream] the course pack, {}: {e}", meta.code);
+                        continue;
+                    }
+                };
+                let Some(body) = self.decoder.lock().unwrap().body(&raw) else {
+                    eprintln!("[upstream] the course pack, {}: not a course", meta.code);
+                    continue;
+                };
+                match store.import(&body, meta) {
+                    Ok(_) => added += 1,
+                    Err(e) => eprintln!("[upstream] import: {e:?}"),
+                }
+            }
+            if added > 0 {
+                eprintln!(
+                    "[upstream] {}: {added} from the course pack (the feed is {})",
+                    d.name(),
+                    self.feed_state().name()
+                );
+            }
+        }
+        self.note_pack_stock();
         added
+    }
+
+    /// What the pack says it still has, per difficulty (`GET /api/hub`).
+    fn note_pack_stock(&mut self) {
+        let Some(pack) = self.pack.as_mut() else {
+            return;
+        };
+        let stock = Difficulty::ALL.map(|d| pack.stock(d));
+        *self.pack_stock.lock().unwrap() = stock;
     }
 
     /// The plain course body of a downloaded file.
@@ -1490,6 +1793,15 @@ fn meta_of(v: &Value) -> Option<Meta> {
         upstream: true,
         based_on: String::new(),
         based_on_maker: String::new(),
+        source: v["source"]
+            .as_str()
+            .and_then(supply::Source::from_name)
+            .unwrap_or(supply::Source::TgrCode),
+        src_id: v["data_id"].as_u64()? as u32,
+        display_code: String::new(),
+        maker_pid: s(&v["uploader"]["pid"]),
+        hint: -1,
+        used: 0,
     })
 }
 
@@ -2705,5 +3017,243 @@ mod tests {
         }
         assert_eq!(store.upstream_count(), 2);
         assert_eq!(searches.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}
+
+/// The hub's [`Chain`]: the feed, then the pack, by the tier order and the feed's state.
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+    use mmk_formats::course_id::smm2_data_id_to_code;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "mmk-chain-{name}-{}-{}",
+            std::process::id(),
+            crate::now()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// Courses with this fail rate (%), one record each, and their plain bodies.
+    fn records(
+        ids: std::ops::Range<u32>,
+        fail: u64,
+    ) -> (Vec<Value>, std::collections::HashMap<String, Vec<u8>>) {
+        let body = mmk_formats::smm2::Course::blank("M1").to_bytes().unwrap();
+        let mut files = std::collections::HashMap::new();
+        let recs = ids
+            .map(|id| {
+                let code = smm2_data_id_to_code(id, false).replace('-', "");
+                files.insert(code.clone(), body.clone());
+                json!({"course_id": code, "data_id": id, "attempts": 100, "clears": 100 - fail,
+                       "uploader": {"name": "M"}})
+            })
+            .collect();
+        (recs, files)
+    }
+
+    /// A feed (or a pack) that answers its records, or fails while `fail` is set; counts requests.
+    #[derive(Clone)]
+    struct Stub {
+        records: Vec<Value>,
+        files: std::collections::HashMap<String, Vec<u8>>,
+        fail: Arc<AtomicBool>,
+        asked: Arc<AtomicUsize>,
+        dealt: Arc<Mutex<HashSet<String>>>,
+    }
+
+    impl Stub {
+        fn new(ids: std::ops::Range<u32>, fail: u64) -> Self {
+            let (records, files) = records(ids, fail);
+            Self {
+                records,
+                files,
+                fail: Default::default(),
+                asked: Default::default(),
+                dealt: Default::default(),
+            }
+        }
+    }
+
+    impl Source for Stub {
+        fn endless(&mut self, _d: Difficulty, count: usize) -> Result<Vec<Value>, SourceError> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if self.fail.load(Ordering::SeqCst) {
+                return Err(SourceError::Failed("HTTP 502".into()));
+            }
+            let dealt = self.dealt.lock().unwrap();
+            Ok(self
+                .records
+                .iter()
+                .filter(|r| !dealt.contains(r["course_id"].as_str().unwrap()))
+                .take(count)
+                .cloned()
+                .collect())
+        }
+        fn course(&mut self, code: &str) -> Result<Vec<u8>, SourceError> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if self.fail.load(Ordering::SeqCst) {
+                return Err(SourceError::Failed("HTTP 502".into()));
+            }
+            self.dealt.lock().unwrap().insert(code.to_string());
+            self.files
+                .get(code)
+                .cloned()
+                .ok_or_else(|| SourceError::Failed("HTTP 404".into()))
+        }
+        fn stock(&mut self, _d: Difficulty) -> Option<usize> {
+            Some(self.records.len() - self.dealt.lock().unwrap().len())
+        }
+    }
+
+    fn opts() -> Options {
+        Options {
+            cooldown: Duration::ZERO,
+            retries: 0,
+            prime: false,
+            ..Options::for_feed(None)
+        }
+    }
+
+    fn fetcher(feed: &Stub, pack: &Stub, pack_use: PackUse) -> Fetcher {
+        let chain = Chain {
+            primary: Some((supply::Source::Ocw, Box::new(feed.clone()))),
+            pack: Some(Box::new(pack.clone())),
+            pack_use,
+            health: Arc::new(Mutex::new(FeedHealth::new(true, false))),
+            pack_stock: Default::default(),
+            extras: false,
+        };
+        Fetcher::with_chain(
+            chain,
+            Arc::new(Mutex::new(Decoder::new(Keys::Find(Vec::new())))),
+            opts(),
+        )
+    }
+
+    fn held(store: &Store) -> (usize, usize) {
+        (
+            store.count_of(supply::Source::Ocw),
+            store.count_of(supply::Source::Archive),
+        )
+    }
+
+    #[test]
+    fn easy_takes_the_feeds_courses_and_the_pack_only_once_the_feed_is_out() {
+        let dir = tmp("easy");
+        let store = Store::open(&dir).unwrap();
+        let feed = Stub::new(1_000_000_001..1_000_000_004, 10);
+        let pack = Stub::new(3_000_004..3_000_040, 10);
+        let mut f = fetcher(&feed, &pack, PackUse::Fallback);
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 3);
+        assert_eq!(held(&store), (3, 0), "the feed answered: no pack");
+        // the feed has nothing new: the pack tops the stock up to the low-water mark
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 17);
+        assert_eq!(held(&store), (3, 17));
+        assert_eq!(store.hub_stock(Difficulty::Easy).pack, 17);
+        assert_eq!(*f.pack_stock.lock().unwrap(), [Some(19); 4]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failing_feed_goes_down_the_pack_fills_and_a_probe_brings_it_back() {
+        let dir = tmp("down");
+        let store = Store::open(&dir).unwrap();
+        let feed = Stub::new(1_000_000_001..1_000_000_004, 10);
+        let pack = Stub::new(3_000_004..3_000_040, 10);
+        feed.fail.store(true, Ordering::SeqCst);
+        let mut f = fetcher(&feed, &pack, PackUse::Fallback);
+        assert_eq!(
+            f.wanted(&store, Difficulty::Easy),
+            20,
+            "failed: the feed is out"
+        );
+        assert_eq!(held(&store), (0, 20));
+        for _ in 0..2 {
+            f.wanted(&store, Difficulty::Easy);
+        }
+        assert_eq!(f.feed_state(), FeedState::Down);
+        assert_eq!(feed.asked.load(Ordering::SeqCst), 3);
+        // down: nothing asked (the stock is full: the pack has nothing to add)
+        f.wanted(&store, Difficulty::Easy);
+        assert_eq!(feed.asked.load(Ordering::SeqCst), 3, "not asked while down");
+        // the pause over, one probe; the feed answers again: ok
+        feed.fail.store(false, Ordering::SeqCst);
+        f.health.lock().unwrap().down_until_s = Some(0);
+        while crate::hub::clock_s() == 0 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 3);
+        assert_eq!(f.feed_state(), FeedState::Ok);
+        assert_eq!(held(&store), (3, 20));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slow_feed_and_the_hard_difficulties_have_the_pack_first() {
+        let dir = tmp("slow");
+        let store = Store::open(&dir).unwrap();
+        let feed = Stub::new(1_000_000_001..1_000_000_004, 10);
+        let pack = Stub::new(3_000_004..3_000_040, 10);
+        let mut f = fetcher(&feed, &pack, PackUse::Fallback);
+        for _ in 0..supply::SLOW_AFTER {
+            f.health.lock().unwrap().note(
+                crate::hub::clock_s(),
+                Answer::Ok {
+                    ms: supply::SLOW_LIST_MS + 1,
+                    file: false,
+                },
+            );
+        }
+        assert_eq!(f.feed_state(), FeedState::Slow);
+        // slow: the pack first, then the feed's (its answers in time count towards ok)
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 23);
+        assert_eq!(held(&store), (3, 20));
+        // Expert with the feed answering: the pack first too
+        let dir2 = tmp("expert");
+        let store = Store::open(&dir2).unwrap();
+        let feed = Stub::new(1_000_000_101..1_000_000_103, 80);
+        let pack = Stub::new(3_000_104..3_000_140, 80);
+        let mut f = fetcher(&feed, &pack, PackUse::Fallback);
+        assert_eq!(f.feed_state(), FeedState::Ok);
+        assert_eq!(f.wanted(&store, Difficulty::Expert), 22);
+        assert_eq!(held(&store), (2, 20));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn never_keeps_the_pack_out_whatever_the_feed_does() {
+        let dir = tmp("never");
+        let store = Store::open(&dir).unwrap();
+        let feed = Stub::new(1_000_000_001..1_000_000_004, 10);
+        let pack = Stub::new(3_000_004..3_000_040, 10);
+        feed.fail.store(true, Ordering::SeqCst);
+        let mut f = fetcher(&feed, &pack, PackUse::Never);
+        for _ in 0..4 {
+            assert_eq!(f.wanted(&store, Difficulty::Easy), 0);
+        }
+        assert_eq!(f.feed_state(), FeedState::Down);
+        assert_eq!(pack.asked.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slow_course_file_has_its_own_threshold() {
+        let mut h = FeedHealth::new(true, false);
+        for t in 0..3 {
+            h.note(
+                t,
+                Answer::Ok {
+                    ms: supply::SLOW_LIST_MS + 1,
+                    file: true,
+                },
+            );
+        }
+        assert_eq!(h.state(3), FeedState::Ok, "a file in 8-20 s is in time");
     }
 }
