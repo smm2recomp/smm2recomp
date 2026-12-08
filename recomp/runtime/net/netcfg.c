@@ -344,8 +344,8 @@ bool net_tls_pin(uint8_t out[32]) {
 int net_backend_options(const NetBackendOption **out) {
 #define OPTS(nextendo_available)                                                                                      \
     {{NET_BACKEND_OURS, "ours", "Our server",                                                                         \
-      "Course World answered by the mod from its course source: TGRCode's archive, your own course server "          \
-      "(server=), or this device's own courses until you choose (Online service, above). No Network Play.", true},   \
+      "Course World answered by the mod from its course source: your own course server (server=), or this "         \
+      "device's own courses until you choose (Online service, above). No Network Play.", true},                      \
      {NET_BACKEND_LOCAL_NEX, "local-nex", "Local test server",                                       \
       "The game's own online code talks to a NEX test server on this computer or your local network "                \
       "(tools/nex_test_server). For development; Course World needs our server.", false},                             \
