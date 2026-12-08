@@ -98,8 +98,8 @@ Useful options, as environment variables:
 - `LARECOMP_WINDOW=1280x720` for a window instead of fullscreen.
 - `LARECOMP_GPU=<index>` to pick a graphics card. The log lists them.
 - `SMM2_SEED=4` for the same title course on every start.
-- `RECOMP_BUILD_JOBS=<n>` to recompile with fewer compiler jobs (a slower machine, or less memory: each takes up to
-  about 1 GB).
+- `RECOMP_BUILD_JOBS=<n>` to recompile with this many compiler jobs. By default it is one per core, as the memory free
+  at the start allows (1 GB each, 6 GB kept aside for the generator and the one big file).
 
 ## Build it yourself (cross-compile from macOS or Linux)
 

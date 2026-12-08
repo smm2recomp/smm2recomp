@@ -12,8 +12,12 @@ extern "C" {
 typedef struct {
     // now and then, from the calling thread: how far the whole build is (0..1) and what it's doing
     void (*progress)(double fraction, const char *step);
-    int jobs;  // compiler processes at once (>= 1)
+    int jobs;  // compiler processes at once (>= 1; gamebuild_default_jobs)
 } GameBuildOpts;
+
+// Compiler processes at once for this machine: one per core, as the memory free now allows; RECOMP_BUILD_JOBS=<n> sets
+// it (runtime/build_jobs.h). Logs what it went by.
+int gamebuild_default_jobs(void);
 
 // Builds it (a few minutes). false: why says what went wrong (details in the log).
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *opts, char *why, size_t why_size);

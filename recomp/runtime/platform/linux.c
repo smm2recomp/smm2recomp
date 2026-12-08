@@ -450,3 +450,18 @@ uint64_t plat_memory_used(uint64_t *left) {
     if (f) fclose(f);
     return ok ? resident * (uint64_t)sysconf(_SC_PAGESIZE) : 0;
 }
+
+uint64_t plat_memory_available(void) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[256];
+    unsigned long long kb, avail = 0, free_kb = 0, cached = 0;
+    bool have = false;
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "MemAvailable: %llu kB", &kb) == 1) avail = kb, have = true;
+        else if (sscanf(line, "MemFree: %llu kB", &kb) == 1) free_kb = kb;
+        else if (sscanf(line, "Cached: %llu kB", &kb) == 1) cached = kb;
+    }
+    fclose(f);
+    return (have ? avail : free_kb + cached) * 1024ull;  // (MemAvailable: Linux 3.14 and later)
+}

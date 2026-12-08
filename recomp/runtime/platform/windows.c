@@ -457,3 +457,9 @@ uint64_t plat_memory_used(uint64_t *left) {
     PROCESS_MEMORY_COUNTERS pmc;
     return K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc) ? (uint64_t)pmc.WorkingSetSize : 0;
 }
+
+uint64_t plat_memory_available(void) {
+    MEMORYSTATUSEX m = {.dwLength = sizeof m};
+    if (!GlobalMemoryStatusEx(&m)) return 0;
+    return m.ullAvailPhys < m.ullAvailPageFile ? m.ullAvailPhys : m.ullAvailPageFile;
+}

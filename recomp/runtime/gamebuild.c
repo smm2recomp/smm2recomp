@@ -10,6 +10,9 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <SDL3/SDL_cpuinfo.h>
+
+#include "build_jobs.h"
 #include "gamelib.h"
 #include "paths.h"
 #include "platform.h"
@@ -368,6 +371,16 @@ static PlatProc start_compile(const Tools *t, const Unit *u, const char *const *
 }
 
 // ------------------------------------------------------------------ the build
+int gamebuild_default_jobs(void) {
+    int cores = SDL_GetNumLogicalCPUCores();
+    long long total_mb = SDL_GetSystemRAM(), free_mb = (long long)(plat_memory_available() >> 20);
+    const char *env = getenv("RECOMP_BUILD_JOBS");
+    int jobs = build_jobs_for(cores, total_mb, free_mb, env);
+    LOG("[gamebuild] %d job%s: %d cores, %lld MB of memory, %lld MB free%s\n", jobs, jobs == 1 ? "" : "s", cores,
+        total_mb, free_mb, env && atoi(env) > 0 ? " (RECOMP_BUILD_JOBS)" : "");
+    return jobs;
+}
+
 bool gamebuild_compile(const char *game_dir, const char *work, const char *const *cc, const char *const *cflags,
                        const GameBuildOpts *o, char ***objs, char *why, size_t why_size) {
     uint64_t t0 = plat_now_ns();

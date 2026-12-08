@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
 #if TARGET_OS_IPHONE
@@ -352,4 +353,17 @@ uint64_t plat_memory_used(uint64_t *left) {
     task_vm_info_data_t vm;
     mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
     return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &n) == KERN_SUCCESS ? vm.phys_footprint : 0;
+}
+
+uint64_t plat_memory_available(void) {
+    uint64_t total = 0;
+    int level = 0;
+    size_t sz = sizeof total, lsz = sizeof level;
+    if (sysctlbyname("hw.memsize", &total, &sz, NULL, 0) != 0) return 0;
+    if (sysctlbyname("kern.memorystatus_level", &level, &lsz, NULL, 0) == 0 && level > 0 && level <= 100)
+        return total / 100 * (uint64_t)level;
+    vm_statistics64_data_t vm;  // (no level: free, inactive, speculative and purgeable pages)
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &n) != KERN_SUCCESS) return 0;
+    return ((uint64_t)vm.free_count + vm.inactive_count + vm.speculative_count + vm.purgeable_count) * vm_page_size;
 }

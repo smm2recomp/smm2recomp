@@ -37,6 +37,11 @@ uint64_t plat_now_ns(void);                // monotonic
 // shows and iOS's memory limit judges; Linux / Android: resident; Windows: the working set); *left: what iOS still
 // allows before it ends the app (0 elsewhere). 0: not known.
 uint64_t plat_memory_used(uint64_t *left);
+// The system's memory free for new programs now, in bytes (the game code build's compilers: runtime/build_jobs.h). macOS
+// / iOS: the kernel's memory level (memory_pressure's "free percentage", which counts what can be compressed or
+// dropped) of the total; Linux / Android: MemAvailable; Windows: the available physical memory or the commit left
+// (RAM + page file, what an allocation fails on), whichever is less. 0: not known.
+uint64_t plat_memory_available(void);
 void plat_sleep_until_ns(uint64_t t);      // precise wait for plat_now_ns() >= t
 void plat_thread_realtime(uint64_t period_ns);  // periodic timing thread (vsync): don't coalesce its timers
 

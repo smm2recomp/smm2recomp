@@ -115,19 +115,6 @@ bool iosbuild_available(char *why, size_t n) {
     return true;
 }
 
-// compilers at once: one per core, as memory allows (a compiler takes up to ~1 GB, the generators ~4 GB together: as
-// the setup screen's build); RECOMP_BUILD_JOBS=<n> sets it
-static int build_jobs(void) {
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    unsigned long long mem = 0;
-    size_t sz = sizeof mem;
-    sysctlbyname("hw.memsize", &mem, &sz, NULL, 0);
-    long ram_gb = (long)(mem >> 30), jobs = cores < ram_gb - 6 ? cores : ram_gb - 6;
-    const char *e = getenv("RECOMP_BUILD_JOBS");
-    if (e && atoi(e) > 0) jobs = atoi(e);
-    return jobs > 1 ? (int)jobs : 1;
-}
-
 void iosbuild_default_out(char *out, size_t n) {
     char kit[1100], v[64] = "";
     if (kit_dir(kit, sizeof kit)) kit_field(kit, "version", v, sizeof v);
@@ -357,7 +344,7 @@ bool iosbuild_run(const char *data_root, const IosBuildOpts *o, char *why, size_
     snprintf(p, sizeof p, "%s/Payload", g_work);
     bool ok = mkdir(g_work, 0755) == 0 && mkdir(obj, 0755) == 0 && mkdir(p, 0755) == 0 && mkdir(app, 0755) == 0;
     if (!ok) snprintf(why, n, "can't make %s (%s)", g_work, strerror(errno));
-    int jobs = build_jobs();
+    int jobs = gamebuild_default_jobs();  // (as the setup screen's build: runtime/build_jobs.h)
     LOG("[iosbuild] kit %s, compiler %s, SDK %s, %d jobs, game files %s, to %s\n", kit, clang, sdk, jobs,
         o->game_files ? "in" : "out", o->out);
 
