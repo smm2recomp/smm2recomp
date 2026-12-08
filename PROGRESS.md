@@ -8,6 +8,15 @@
   "todo" (`build/test_hybrid --todo`, `build/test_supply_rules --todo`) or `#[ignore]` (`cargo test -- --ignored`).
   Next, not in 0.7.20: Nextendo in-flow searches and downloads, Nextendo SMM2 Endless preload, Android's built-in
   server, the SMM2 Endless entry fallback. DECISIONS.md 2026-12-08 "Course supply for 0.7.20".
+- **Course supply WP2, the hub pool (2026-12-08, branch feat/courses-wp2):** the built-in server's side is done in
+  Rust: other sources' courses kept compressed in `server/cache/` (own uploads stay `.bin`; a 0.7.19 store's upstream
+  files move there when first read), `Meta.source` / `src_id` / `display_code`, aliases from 0xC000_0000, the upload
+  counter kept to the own range, the cache's cap (3,000 per Nextendo / OCW / pack, least recently used out, never a
+  queued course), the pick's tier order, the low-water refill, `Chain(feed, pack)` with the feed's ok / slow / down
+  state (slow: 8 s listings, 20 s files), `/api/hub`, warm, `me`, candidates and pushed files, `mmk_embed_start2` and
+  `mmk_hub_status`. Tested by `cargo test` (a whole 100 Mario run from a synthetic pack ends on a castle); the owner's
+  store opened from a copy changed nothing until read. Not seen in the game yet (WP1's split mode and WP3's pack
+  are needed for it). DECISIONS.md 2026-12-08 "The hub pool".
 - **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked

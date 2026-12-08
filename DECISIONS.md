@@ -2416,3 +2416,27 @@ optional fallback, without hosting courses himself.
 **Would change:** a service offering a "random courses by difficulty" endpoint (then the feed asks it), Hugging Face
 refusing the viewer for this use (then the pack needs another path), or the owner wanting Nextendo's own requests in
 100 Mario (the in-flow searches, next after 0.7.20).
+
+## 2026-12-08 — The hub pool (course supply WP2): what fills a short difficulty, and when
+
+**Decision:** the built-in server's course supply, as `recomp/docs/course-supply.md` fixes it, with these choices
+where the contract leaves them open. A difficulty is short when its held, unplayed courses of the 100 Mario band
+(SMM1's fail-rate band; played or dealt lately by any player doesn't count) are below the low-water mark (20, Super
+Expert 12); a run's start, a deal that leaves it short, a widened deal and Challenge Modes' warm-up ask the fetcher
+for more. The fetcher asks the feed (paced as before: TGRCode one request every 6 s, OCW every 3 s) and the pack
+(on the device: not paced) in the tier order's turn: the pack first for Expert and Super Expert and for every
+difficulty while the feed is slow, down or none; for Easy and Normal only when the feed was asked and brought
+nothing new. The pack gives only what the stock is short of, each course imported into the cache as it is about to
+be dealt. Only the feed's Endless searches and course files count for its state (pictures and lists don't), and a
+busy feed
+isn't retried once it is slow and the pack can fill. TGRCode's and the pack's courses carry Nintendo's own IDs, so the
+same ID from both is one course (never an alias). A course's last use (for the cache's least-recently-used order)
+is saved with the index's next write, not on every read. The hub makes `server/cache/` at its start, so the app can
+keep it out of the iOS backup before anything is cached.
+**Why:** the owner's decision 3 (the pack fills Expert and Super Expert, Easy and Normal only when the service is
+down, slow, not chosen or out) needs a rule for "out" and for how much to fill; filling only the shortfall keeps the
+pack's courses fresh for later runs and the cache small. Counting pictures or a list against the feed would mark
+OCW down for courses it has (it has no pictures for the hub).
+**Would change:** a service with rated hard courses in numbers (then the pack could wait for Expert too), or
+players finding the pack's courses repeated (then a bigger fill or a per-run share).
+
