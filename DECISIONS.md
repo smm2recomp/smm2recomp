@@ -2468,18 +2468,29 @@ pack needs far fewer requests), or rate-limit answers seen from players (then a 
 **Decision:** the hub's OpenCourse World source (`core/crates/server/src/ocw.rs`, WP4 of the course supply) reads
 only OCW's public `/api/latest/courses` and `/level_data/<data id>`, with no account and no token. The list is
 walked forward a page of 100 at a time only when a difficulty asks for courses the catalogue doesn't have (at most 5
-pages a search), resumes where it stopped after a restart (`ocw-catalogue.json` / `.jsonl` in the folder the hub
-gives: its `cache/`, which iOS doesn't back up), and starts again from the newest 12 hours after it reached the end.
-Kept: `endless`, not deleted, a data ID of 1,000,000,000 or more, an upload time. Bands use the pick's own rule on
-clears and tries; a course with fewer than 20 tries is given only when the band has nothing rated left and the whole
-list has been walked. One request at a time, at least 3 s from start to start, a 429 / 503's Retry-After waited out;
-a page may take 30 s and a file 60 s before they count as failed (what is "slow" stays the hub's: 8 s / 20 s).
+pages a search) and resumes where it stopped after a restart (`ocw-catalogue.json` / `.jsonl` in the folder the hub
+gives: its `cache/`, which iOS doesn't back up). The first walk goes to the end of the list. 12 hours after a walk
+**ended** (not began: a walk moves only while searches come short and can take days), the head of the list is walked
+again, and that walk stops at the first page with a course held before it began (new uploads come first). 7 days
+after the last whole walk ended, the whole list is walked again, and at its end the courses it didn't see leave (OCW
+deletes softly, leaves deleted courses out of its list and still serves their files, so only their absence shows).
+Kept: `endless`, not deleted, a data ID of 1,000,000,000 or more, an upload time; a held course a page shows taken
+out of Endless leaves at once. Bands use the pick's own rule on clears and tries; a course with fewer than 20 tries
+is given only when the band has nothing rated left and a whole walk has reached the end once (from then on, rewalks
+included). Each course is held as a small struct (numbers and one string; measured: about 24 MB at 70,000 courses
+against about 200 MB as JSON values) and the catalogue file is read back a line at a time, since on iOS the server
+runs in the game's process. One request at a time, at least 3 s from start to start; a 429 / 503 starts a pause (its
+Retry-After, at most 120 s as the hub caps it; without one 5 s, doubled), and a request asked for during it answers
+busy at once with what is left, sending nothing and not sleeping on the hub's one fetcher thread. A page may take
+30 s and a file 60 s before they count as failed (what is "slow" stays the hub's: 8 s / 20 s).
 `/api` is always asked for over HTTPS (production serves it on 443 only); with an `ip` in ocw-config.json every
 request connects there (its port too, if named) with the domain as Host and TLS name. A file OCW answers 404 for
 leaves the catalogue.
 **Why:** OCW has no random-by-difficulty or count endpoint, and its list is newest first, so pages shift as courses
 are uploaded; walking on demand keeps the load on OCW to what 100 Mario actually needs (OWNER_DECISIONS 5: public
-endpoints, paced, cached). Unrated courses would cost a file request each and are dealt last anyway.
+endpoints, paced, cached). A rewalk of the whole list every 12 hours would have cost about 700 requests and 80-140 MB a
+cycle while the hard bands stay short; the head walk costs a page or a few, the weekly whole walk is what finding
+deleted courses takes. Unrated courses would cost a file request each and are dealt last anyway.
 **Would change:** OCW adding a random-courses-by-difficulty endpoint (then `endless` asks it and the walk goes), or
 OCW's team asking for a different pace.
 

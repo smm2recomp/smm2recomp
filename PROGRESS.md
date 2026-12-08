@@ -29,8 +29,10 @@
 
 - **OCW feed for 100 Mario (2026-12-08, branch feat/courses-wp4, WP4):** `core/crates/server/src/ocw.rs` is the
   `Ocw` source: OCW's public `/api/latest/courses` walked a page at a time into a catalogue kept on disk (shifting
-  pages deduped, the newest stats kept, not-for-Endless / dump / stats-only rows dropped), banded by clears / tries,
-  files from `/level_data/<data id>`, one request at a time at least 3 s apart, Retry-After honoured, `/api` always
+  pages deduped, the newest stats kept, not-for-Endless / dump / stats-only rows dropped; the head rewalked 12 h after
+  a walk ends, the whole list weekly, dropping what OCW no longer lists; each course a small struct, about 24 MB at
+  70,000), banded by clears / tries, files from `/level_data/<data id>`, one request at a time at least 3 s apart,
+  Retry-After honoured (capped at 120 s, never slept on the hub's thread), `/api` always
   over HTTPS, ocw-config.json's `ip` connected to with the domain's name, no token. Tested against a local stand-in
   shaped like ocw-server's `orm/course.go` only (`cargo test -p mmk-server ocw`); never run against OCW's server.
   Not wired yet: the hub starts it for `ocw:<base>` in WP2 (`Ocw::new(base, ip).with_catalogue(<server>/cache)`).
