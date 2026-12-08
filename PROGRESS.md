@@ -1,15 +1,15 @@
 # Progress
 
 ## PAUSED 2026-10-25 after v0.5.5 (owner's call); resume from here
-- **100 Mario Endless menu fixes (2026-12-08, branch fix/endless, not merged):** PR #73 merged locally (#67: after
+- **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked
   tab on SMM2's menu left it drawn as chosen and the menu deaf; now the menu stays on its tab and keeps answering,
   and with SMM2's menu (no SMM1 screens) every difficulty is open (DECISIONS 2026-12-08). Tested in play against a
-  local course server (report: `/Volumes/SSD/Games/nxnative/ZEL_build/review/smm2/fix/endless/REPORT.md`). Open: with
+  local course server. Open: with
   a 100 Mario run of that difficulty already started (0 clears), the switch then New Game continued the run instead.
 
-- **First-start "Online service" page (2026-12-08, branch `fix/online-setup`, #131 / #124):** TGRCode answered 502 for
+- **First-start "Online service" page (2026-12-08, on main, not released; #131 / #124):** TGRCode answered 502 for
   days and was the default course source everywhere, so a new player's Course World was empty. Now a page at the first
   start (overlay menu; mouse, keyboard, controller, touch) picks Nextendo Network (recommended; Course World from
   Nextendo, `course_world=backend`), OpenCourse World, TGRCode's archive (live up / down state) or the player's own

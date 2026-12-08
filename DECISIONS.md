@@ -2253,7 +2253,7 @@ difficulty one off, runs the current tab's handler (so the game sees a difficult
 locked tab's button off (its Off animation) and the current one on at once (button vfunc +0x140) [obs]. The log says
 which run opens it: "Super Expert is locked: needs a completed Expert run (Easy stays)".
 **Why:** #77 (2026-12): on SMM2's menu a locked tab press left the locked tab drawn as chosen and the menu deaf to
-every later press (reproduced on main, fixed in play, `fix/endless/REPORT.md`). Even fixed, SMM2's menu has nothing
+every later press (reproduced on main, fixed in play). Even fixed, SMM2's menu has nothing
 to show a lock with (no greyed state, no message on screen), so a tab that does nothing reads as broken; SMM1's
 own select never showed a locked tier. Both reporters ran without the SMM1 screens.
 **Would change:** the owner wanting SMM1's unlock game on SMM2's menu too (then: a greyed or "Invalid" look for the
