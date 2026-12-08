@@ -9,7 +9,7 @@
   local course server. With a 100 Mario run of that difficulty already started (0 clears), the switch then New Game
   continued that run: the menu's history rings still held SMM2's run (a switch rewrote only the run records), so the
   menu showed Continue; now the rings follow the mode too (`endless_history.h`, `make test-endless-history`), and New
-  Game starts a new run (tested in play: `/Volumes/SSD/Games/nxnative/ZEL_build/review/smm2/fix/endless2/runs/`).
+  Game starts a new run (tested in play).
 
 - **First-start "Online service" page (2026-12-08, on main, not released; #131 / #124):** TGRCode answered 502 for
   days and was the default course source everywhere, so a new player's Course World was empty. Now a page at the first
