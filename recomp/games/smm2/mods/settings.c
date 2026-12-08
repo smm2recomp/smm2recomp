@@ -213,7 +213,7 @@ bool net_pretend_online(void) { return mod_answers_login() || (getenv("RECOMP_PR
 // off: SMM2's own Endless Challenge, against our server under SMM2's rules); costumes, mid-air shell jumps and
 // overlapping pipes will follow.
 typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;
-static bool t_hundred = true, t_tgrcode, t_tgrcode_was, t_preload = true;
+static bool t_hundred = true, t_preload = true;
 static bool t_costumes;  // (mods/costume.c)
 bool costumes_setting(void);
 void costumes_set_setting(bool on);
@@ -253,16 +253,13 @@ static int mod_toggles(const GameModToggle **out) {
          "SMM1's rules and screens; B there leads on to SMM2's own Endless Challenge. Off: the button opens SMM2's "
          "own Endless Challenge only. Both play courses from your course server.",
          &t_hundred, true},
-        {"Courses: TGRCode (off: my server)",
-         "On: courses come from TGRCode's archive of SMM2 courses, through a course server built into the game "
-         "(no account needed; with Nextendo Network only where Course World is the mod's). Off: the course server "
-         "set in smm2mods.ini (server=, token=), or this device's own courses when none is set. The Online tab's "
-         "Online service page chooses among all of them. Takes effect at the next start.",
-         &t_tgrcode, false},
+        // (the course source is the Online tab's "Choose a service" page's, online_setup.c. A "Courses: TGRCode (off:
+        // my server)" switch was here until TGRCode was hidden, DECISIONS.md 2026-12-08; courses=tgrcode in
+        // smm2mods.ini still works)
         {"Preload the next course",
          "While a course of the Endless Challenge or 100 Mario Challenge is played, the next courses are "
-         "downloaded in the background, so a skip or a clear goes on without the wait. Works with your server, "
-         "TGRCode and OpenCourse World. Takes effect at once.",
+         "downloaded in the background, so a skip or a clear goes on without the wait. Works with your own "
+         "course server and OpenCourse World. Takes effect at once.",
          &t_preload, true},
         // (the backend, incl. OpenCourse World, is the Online section's: runtime/ui/online_rows.mm. OCW's domain
         // and token are its own rows: mods/ocw.c game_mod_rows)
@@ -276,7 +273,6 @@ static int mod_toggles(const GameModToggle **out) {
     mod_settings_load();
     if (!g_mod.hundred && net_backend_setting() == NET_BACKEND_OURS) { *out = NULL; return 0; }
     t_hundred = !strcmp(g_mod.ruleset, "hundred");
-    t_tgrcode = t_tgrcode_was = !strcmp(g_mod.courses, "tgrcode");
     t_costumes = costumes_setting();
     t_preload = g_mod.preload;
     *out = toggles;
@@ -287,16 +283,6 @@ static void mod_toggles_changed(void) {
     snprintf(g_mod.ruleset, sizeof g_mod.ruleset, "%s", t_hundred ? "hundred" : "smm2");
     mod_ini_set("ruleset", g_mod.ruleset);
     LOG("[mod] 100 Mario Challenge (SMM1) %s\n", t_hundred ? "on" : "off");
-    // (only when the switch itself moved: courses=local reads as "off" too, and must not turn into "server" by
-    // itself. Off: our server where one is set, this device's own courses where none is. The server in use stays until
-    // the next start.)
-    if (t_tgrcode != t_tgrcode_was) {
-        bool own = mod_server_named();
-        const char *courses = t_tgrcode ? "tgrcode" : own ? "server" : "local";
-        mod_ini_set("courses", courses);
-        t_tgrcode_was = t_tgrcode;
-        LOG("[mod] courses from %s at the next start\n", t_tgrcode ? "TGRCode" : own ? "your server" : "this device");
-    }
     if (t_preload != g_mod.preload) {
         g_mod.preload = t_preload;
         mod_ini_set("preload", t_preload ? "1" : "0");
@@ -341,7 +327,7 @@ static const struct { const char *name; const char *labels[8]; } GROUPS[] = {
       "Fire Flower wall climb"}},
     {"SMM1 Course Maker", {"Overlapping pipes"}},
     {"Look and sound", {"SMW goal wipe", "Full death fanfare", "SMM1 title letters"}},
-    {"Courses", {"Courses:", "Preload the next course", "No word filter", "Play courses the game calls broken"}},
+    {"Courses", {"Preload the next course", "No word filter", "Play courses the game calls broken"}},
 };
 static int group_of(const char *label) {
     for (size_t g = 0; g < sizeof GROUPS / sizeof *GROUPS; g++)
