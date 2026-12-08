@@ -2594,3 +2594,22 @@ check keeps a download from filling a phone.
 **Would change:** OpenCourse World becoming unreliable (then Nextendo first again: the enum order), the pack's real
 size per course differing a lot from 2.9 KB (the ring's MB follow the measured figure anyway), or players wanting the
 pack started from the first-start page only by an explicit button.
+
+## 2026-12-08 — Course supply integrated: one pack per hub, 100 Mario's locks in split, a loopback OCW stand-in for tests
+
+**Decision:** joining the work packages: the hub opens the course pack once (`pack::start` in `hub::start_feed`), the
+same `Pack` that `/api/pack` and the C API (`mmk_pack_*`) find, and chains its `Archive` behind the feed; the
+Archive's `Source::stock` is the pack's courses not dealt yet, which `/api/hub` and `mmk_hub_status` report. OCW's
+catalogue is kept in `server/cache/` (no iOS backup). The built-in server gets `course_pack_use=` from smm2mods.ini.
+OCW's GetObject from the preload's cache (WP6a) uses split's own rule for "the service's request" (`answers_course`)
+instead of "not in 100 Mario's rules", so after a 100 Mario visit Course World's OCW downloads can come from the cache
+too. In split mode 100 Mario's difficulty locks apply on the Endless tabs (they were left to the world mode only). A
+pack size grown inside one unit of 1,000 courses looks again at the pages it skipped because their band had its share.
+`MMK_OCW_TEST_BASE=http://127.0.0.1:<port>` (loopback only) points the hub's OCW feed at a local stand-in.
+**Why:** WP2 and WP3 each built their half of the pack's wiring (WP2 opened its own `Pack`, WP3 attached another for
+the routes), so the hub's reader and the download would have been two objects on one folder. The locks: WP1 noted that
+`tab_handler` still checked the world mode only. The growth: a 300-course pack grown to 1,000 (through `/api/pack`)
+stayed "ready" at 313, its band pages marked done. The stand-in: real OCW is HTTPS only (B14), so a game run against a
+local OCW needs a way in that real players can't reach by accident.
+**Would change:** a second hub per process (the pack is found by store), or OCW's public API on plain HTTP for
+self-hosted servers (then a setting instead of the test variable).

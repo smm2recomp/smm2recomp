@@ -8,6 +8,18 @@
   "todo" (`build/test_hybrid --todo`, `build/test_supply_rules --todo`) or `#[ignore]` (`cargo test -- --ignored`).
   Next, not in 0.7.20: Nextendo in-flow searches and downloads, Nextendo SMM2 Endless preload, Android's built-in
   server, the SMM2 Endless entry fallback. DECISIONS.md 2026-12-08 "Course supply for 0.7.20".
+- **Course supply integrated (2026-12-08, branch feat/courses):** WP2, WP3, WP4, WP1, WP6a and WP7 brought in as
+  linear history, then joined: the hub opens the course pack once (`pack::start` from `hub::start_feed`; its Archive is
+  the hub's source and reports its stock to `/api/hub`), OCW's catalogue sits in `server/cache/`, the pack's use comes
+  from smm2mods.ini, OCW's GetObject from the cache follows split's own routing, 100 Mario's difficulty locks apply in
+  split too, a size grown inside one 1,000-course unit fetches the pages it skipped. Mac game runs (test data folder):
+  the first-start page with OCW pre-selected; courses=local with a real 313-course pack downloaded through `/api/pack`
+  (4 min, 1.3 MB) - 100 Mario and SMM2's Endless skips all preloaded (1-2 ms), the first course after a restart too;
+  local-nex split against `tools/nex_test_server` (the leak list held: the service saw only status, play info and
+  GetUsers own; both Challenge Modes headers; SMM2's Endless native); OCW split against a local stand-in for OCW's
+  public API (`MMK_OCW_TEST_BASE`): 100 Mario from OCW's list, Expert / Super Expert from the pack, the feed down
+  (502, stall) -> the pack and its notice; migration inis (Nextendo / OCW split with the one-time notice, courses=tgrcode
+  kept, ruleset=smm2 without 100 Mario). Not run: real Nextendo / OCW, the iPad, Windows / Linux / iOS (compiled only).
 - **Course supply WP2, the hub pool (2026-12-08, branch feat/courses-wp2):** the built-in server's side is done in
   Rust: other sources' courses kept compressed in `server/cache/` (own uploads stay `.bin`; a 0.7.19 store's upstream
   files move there when first read), `Meta.source` / `src_id` / `display_code`, aliases from 0xC000_0000, the upload
