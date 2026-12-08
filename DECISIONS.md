@@ -2516,3 +2516,26 @@ off (`mod_hundred_offered` is false; the split's part is never entered).
 the player's account; the leak list keeps every request of the service's own modes going to the service.
 **Would change:** Nextendo in-flow searches (after 0.7.20: then 79 / 70 for hub courses would go to Nextendo by
 design), or a service that wants 100 Mario's runs.
+
+## 2026-12-08 — Split routing fix-ups: the 100 Mario part is inside Challenge Modes only; a failed SMM2 Endless read is an error there; `ruleset=smm2` has no split
+
+**Decision:** three changes to "Split routing (WP1)" after review. (1) A request is in the 100 Mario part
+(`hy_hundred_part`) only while Challenge Modes is on 100 Mario **and** the player is inside it, from Course World's
+Endless Activate (or the menu's first Disp) until its menu's Disappear towards Course World (`bridge.c`
+`hundred_in_challenge`). `mod_hundred_rules()` alone stays true all through Course World after a 100 Mario visit (the
+mode the next visit opens on), so a hub course (it keeps the service's own data id) opened from a Course World list
+had its download, play result, like and comments answered by the hub, and the service never got them. (2) The
+service's GetEndlessModeStatus / GetEndlessModePlayInfo failing in split: on SMM2's Endless the request fails, the
+game's own error as before 0.7.20 (`hy_native_read_fails`); "no run" there would offer New Game, whose Init (the
+service's in that part) resets the player's real run on the service. On 100 Mario the failure is still ignored (the
+hub's part goes on), SMM2's runs are then unknown, shown as none, and a New Game on SMM2's Endless is refused
+without a request (`hy_init_blocked`) until a read succeeds. (3) `ruleset=smm2` turns the split's part off
+(`hy_mode_ruleset` in `settings.c` `mode()`): before, `mod_part()` ignored the ruleset, so such a player's status went
+through the mod (and started the built-in server), and harvest and the service player id hand-over ran, for a player
+who never plays 100 Mario. The Mods tab's switch turns it on at once (the hub starts on the first request).
+**Why:** review of the WP1 branch: each was a leak or a lost run (the contract's own warning that an Init resets the
+player's real run, and its "split mode then answers nothing" for `ruleset=smm2`). The contract
+(`recomp/docs/course-supply.md`) says `hundred_part = mod_hundred_rules()` and "a native error is ignored": both are
+to be read as above.
+**Would change:** a way to read SMM2's runs again from the switch (then a failed read could be retried there instead
+of refusing New Game).

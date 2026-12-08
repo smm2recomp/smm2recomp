@@ -1370,15 +1370,22 @@ part of Challenge Modes, which the mod answers from the built-in server (`[mod] 
 |---|---|
 | Course World, Network Play, GetApplicationConfig, GetUsers (own) | the service, not merged (its SMM2 Endless bests stay its own) |
 | SMM2's Endless Challenge (the player switched to it: ZL / ZR, the header) | the service: its runs, searches, downloads |
-| Endless status / play info (108, 115) | the service's first; the mod puts the 100 Mario part's run over it |
+| Endless status / play info (108, 115) | the service's first; the mod puts the 100 Mario part's run over it. The service's read failing: on SMM2's Endless the game's own error (as before 0.7.20); on 100 Mario ignored, SMM2's runs then unknown and a New Game there refused (nothing sent) until a read succeeds |
 | The 100 Mario run (109-114, 116, the Endless search) | the mod, from the built-in server, while the player is in the 100 Mario part |
-| A course's file, comments, rating, play result, maker (GetUsers) | the mod only for a course the hub dealt this session; any other: the service |
+| A course's file, comments, rating, play result, maker (GetUsers) | the mod only for a course the hub dealt this session, while the player is in the 100 Mario part; any other, and every one in Course World: the service |
+
+"In the 100 Mario part" means Challenge Modes is on 100 Mario and the player is inside it: from Course World's
+Endless Activate to its menu leaving for Course World (`bridge.c` `hundred_in_challenge`, `hy_hundred_part`). The
+remembered mode alone would stay 100 Mario all through Course World, where a hub course opened from a list is the
+service's (its clear, like and comments go there).
 
 The service's player id (from its GetUsers own) is handed to the built-in server once, never logged, so the
 player's own courses are not dealt. What the game itself downloads or lists in split on Nextendo / OCW is copied to
 the built-in server (harvest; no extra request to the service). The built-in server not starting (a build without
 it, Android in 0.7.20) turns the split's part off for the session: Challenge Modes are the service's.
-`ruleset=smm2` keeps 100 Mario off. DECISIONS.md 2026-12-08 "Split routing (WP1)".
+`ruleset=smm2` keeps 100 Mario off, and with it everything of the split (`hy_mode_ruleset`: no status of the mod's,
+no built-in server, no harvest); the Mods tab's switch turns it on at once. DECISIONS.md 2026-12-08 "Split routing
+(WP1)" and "Split routing fix-ups".
 
 ### Settings (all in smm2mods.ini, or the environment)
 
