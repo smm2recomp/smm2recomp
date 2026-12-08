@@ -2425,8 +2425,11 @@ where the contract leaves them open. A difficulty is short when its held, unplay
 Expert 12); a run's start, a deal that leaves it short, a widened deal and Challenge Modes' warm-up ask the fetcher
 for more. The fetcher asks the feed (paced as before: TGRCode one request every 6 s, OCW every 3 s) and the pack
 (on the device: not paced) in the tier order's turn: the pack first for Expert and Super Expert and for every
-difficulty while the feed is slow, down or none; for Easy and Normal only when the feed was asked and brought
-nothing new. The pack gives only what the stock is short of, each course imported into the cache as it is about to
+difficulty while the feed is slow, down or none; for Easy and Normal after the feed (or while it waits out its
+search cooldown), for what the feed's band courses still leave short of the low-water mark. The pick deals the
+service's band and widened courses before the pack's, so the pack's band courses come before the unrated ones (OCW's
+are mostly unrated) instead of waiting for a feed that brings nothing at all. The pack gives only what the stock is
+short of, each course imported into the cache as it is about to
 be dealt. Only the feed's Endless searches and course files count for its state (pictures and lists don't), and a
 busy feed
 isn't retried once it is slow and the pack can fill. TGRCode's and the pack's courses carry Nintendo's own IDs, so the
@@ -2434,7 +2437,8 @@ same ID from both is one course (never an alias). A course's last use (for the c
 is saved with the index's next write, not on every read. The hub makes `server/cache/` at its start, so the app can
 keep it out of the iOS backup before anything is cached.
 **Why:** the owner's decision 3 (the pack fills Expert and Super Expert, Easy and Normal only when the service is
-down, slow, not chosen or out) needs a rule for "out" and for how much to fill; filling only the shortfall keeps the
+down, slow, not chosen or out) needs a rule for "out" and for how much to fill: out is the service having no band
+courses left to deal (the tier order keeps its courses first), not its search answering nothing; filling only the shortfall keeps the
 pack's courses fresh for later runs and the cache small. Counting pictures or a list against the feed would mark
 OCW down for courses it has (it has no pictures for the hub).
 **Would change:** a service with rated hard courses in numbers (then the pack could wait for Expert too), or

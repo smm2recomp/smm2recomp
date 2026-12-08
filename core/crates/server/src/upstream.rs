@@ -1550,22 +1550,20 @@ impl Fetcher {
 
     /// `d` is short: the feed searched ([`Self::fill_from_feed`]) and the pack
     /// ([`Self::fill_from_pack`]) in the tier order's turn: the pack first while the feed is slow,
-    /// down or none, and for Expert and Super Expert; for Easy and Normal only when the feed
-    /// brought nothing. Returns how many were imported.
+    /// down or none, and for Expert and Super Expert; for Easy and Normal after the feed, for
+    /// whatever its band courses still leave short (the pick deals the service's band and widened
+    /// courses before the pack's: [`supply::tier`]). Returns how many were imported.
     fn wanted(&mut self, store: &Store, d: Difficulty) -> usize {
         let first = self.pack_first(d);
         let mut added = 0;
         if first {
             added += self.fill_from_pack(store, d);
         }
-        let fed = self.fill_from_feed(store, d);
-        added += fed.unwrap_or(0);
-        // (the feed out: it was asked and brought nothing new; no feed to ask is out too)
-        let out = match fed {
-            Some(n) => n == 0,
-            None => !self.has_feed,
-        };
-        if !first && out {
+        added += self.fill_from_feed(store, d).unwrap_or(0);
+        // (not only when the feed brought nothing: a feed answering with unrated courses, or one
+        // in its search cooldown, would otherwise keep the pack's band courses behind the
+        // unrated tier for good)
+        if !first {
             added += self.fill_from_pack(store, d);
         }
         added
@@ -3143,19 +3141,61 @@ mod chain_tests {
     }
 
     #[test]
-    fn easy_takes_the_feeds_courses_and_the_pack_only_once_the_feed_is_out() {
+    fn easy_takes_the_feeds_courses_first_and_the_pack_tops_up_what_they_leave_short() {
         let dir = tmp("easy");
         let store = Store::open(&dir).unwrap();
         let feed = Stub::new(1_000_000_001..1_000_000_004, 10);
         let pack = Stub::new(3_000_004..3_000_040, 10);
         let mut f = fetcher(&feed, &pack, PackUse::Fallback);
-        assert_eq!(f.wanted(&store, Difficulty::Easy), 3);
-        assert_eq!(held(&store), (3, 0), "the feed answered: no pack");
-        // the feed has nothing new: the pack tops the stock up to the low-water mark
-        assert_eq!(f.wanted(&store, Difficulty::Easy), 17);
+        // the feed's 3 band courses, then the pack's 17 up to the low-water mark (dealt after the
+        // service's: the tier order)
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 20);
         assert_eq!(held(&store), (3, 17));
         assert_eq!(store.hub_stock(Difficulty::Easy).pack, 17);
         assert_eq!(*f.pack_stock.lock().unwrap(), [Some(19); 4]);
+        // the stock full: the feed asked again, the pack nothing
+        let asked = pack.asked.load(Ordering::SeqCst);
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 0);
+        assert_eq!(pack.asked.load(Ordering::SeqCst), asked);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_feed_of_unrated_courses_or_in_its_cooldown_still_has_the_pack_fill_the_band() {
+        let dir = tmp("unrated");
+        let store = Store::open(&dir).unwrap();
+        // OCW's usual: courses under MIN_RATED_ATTEMPTS (unrated, never in the band)
+        let mut feed = Stub::new(1_000_000_001..1_000_000_011, 10);
+        for r in &mut feed.records {
+            r["attempts"] = json!(3);
+            r["clears"] = json!(1);
+        }
+        let pack = Stub::new(3_000_004..3_000_060, 10);
+        let mut f = fetcher(&feed, &pack, PackUse::Fallback);
+        assert_eq!(f.feed_state(), FeedState::Ok);
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 30);
+        assert_eq!(
+            held(&store),
+            (10, 20),
+            "10 new unrated: the pack fills the band anyway"
+        );
+        // a run deals 5 of the pack's; the feed in its cooldown (not asked): the pack tops up again
+        f.opts.cooldown = Duration::from_secs(3600);
+        let held_pack = (3_000_004..3_000_060)
+            .filter_map(|id| store.held_from(supply::Source::Archive, id))
+            .take(5);
+        for m in held_pack {
+            store.note_played("p", &m.code).unwrap();
+        }
+        assert_eq!(store.hub_stock(Difficulty::Easy).pack, 15);
+        let asked = feed.asked.load(Ordering::SeqCst);
+        assert_eq!(f.wanted(&store, Difficulty::Easy), 5);
+        assert_eq!(
+            feed.asked.load(Ordering::SeqCst),
+            asked,
+            "the cooldown: feed not asked"
+        );
+        assert_eq!(store.hub_stock(Difficulty::Easy).pack, 20);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
