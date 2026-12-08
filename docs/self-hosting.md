@@ -48,7 +48,7 @@ Files are rewritten atomically (written to a temporary file, then renamed).
 
 ## Playing against it
 
-In the game: the menu (F1, or the menu button on a touch screen), **Online**, **Online service**, then **My own
+In the game: the menu (F1, or the menu button on a touch screen), **Online**, **Choose a service**, then **My own
 course server**: its address (`http://host:8640`) and your account's token (`mmk register <name> --server ...`
 prints it). "Use My own course server" saves them (`backend=ours`, `hundred=1`, `courses=server`, `server=`, `token=`
 in `smm2mods.ini`); they take effect when the app starts again. The same page comes up by itself at the first start.
@@ -62,8 +62,9 @@ difficulty runs short, the server fetches a batch for that difficulty, decrypts 
 their attempts and clears) next to your own. It needs the course key table from your own game: `--exe` with your
 SMM2 `main` (the table is found in it with the first download) or `--keys` with a table file. Requests are slow on
 purpose (it's someone else's free service) and back off when it's busy; when it's down, runs play what you hold.
-It is not always up: in December 2026 its archive answered HTTP 502 for days, so the game no longer uses it unless the
-player picks it (DECISIONS.md 2026-12-08).
+It is not always up: in December 2026 its archive answered HTTP 502 for days, so the game no longer offers it
+(DECISIONS.md 2026-12-08, "TGRCode hidden"); a server you run can still use it, and so can the game's built-in server
+with `courses=tgrcode` in `smm2mods.ini`.
 
     mmk server --dir /srv/smcraft --upstream tgrcode --exe ~/smm-work/extracted/smm2-v303-exefs/main
 

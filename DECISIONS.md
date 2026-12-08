@@ -2372,3 +2372,24 @@ the only path; making the player choose, with the state of each option in view, 
 **Would change:** TGRCode back and reliable for months (it could be the recommended choice again), Nextendo's Course
 World failing in ways the fallback doesn't catch (then hybrid with a working course source), or the owner wanting no
 page (then the default would be `local` and a notice alone).
+
+## 2026-12-08 — TGRCode hidden: no choice, switch or text offers it; a setup that uses it keeps working
+
+**Decision:** the owner's, later the same day as the Online service page: players are no longer offered TGRCode
+anywhere. The page's choices are Nextendo Network (recommended), OpenCourse World and My own course server, with
+"Keep what I have" for a player from before the page - and now also for one whose setup is TGRCode (chosen on the
+page in the hours it was there, or `courses=tgrcode` set by hand or by the old Mods tab switch), so the page doesn't
+read as if they had nothing. Its line says what they keep, and with TGRCode adds "It isn't answering right now, so
+Course World may find no new courses." (unless its check has just found it answering; the old implicit default,
+`courses=` unset, isn't checked). Keep still writes `courses=tgrcode` for a player whose old default it was. The Mods
+tab's "Courses: TGRCode (off: my server)" switch is gone; the descriptions that named TGRCode as an option (Our
+server's, Nextendo's on the page, Preload's, the Online tab's row, the online-error hint) no longer do. Nothing asks
+tgrcode.com anything unless TGRCode is the course source in use (`courses=tgrcode` / `RECOMP_MOD_COURSES=tgrcode`);
+then its failure notice says it isn't answering and points to Online, Choose a service, with nothing about waiting
+for it. `courses=tgrcode`, `RECOMP_MOD_COURSES=tgrcode` and `RECOMP_EMBED_SERVER=tgrcode` work exactly as before,
+and the choice's code stays (`OS_TGRCODE`, after `OS_PAGE_COUNT` in `online_rules.h`).
+**Why:** TGRCode's archive (tgrcode.com/mm2, a third-party service) has answered HTTP 502 for days. Offering a
+service that doesn't answer, even with a live "not responding" state, invites players into an empty Course World.
+Hiding rather than removing keeps the players who set it up working and lets it come back cheaply.
+**Would change:** TGRCode answering reliably again (then `OS_TGRCODE` moves back before `OS_PAGE_COUNT`, the probe
+for the page comes back, and the descriptions name it again).

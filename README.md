@@ -11,8 +11,7 @@ On top of the original game it adds:
   start card and ending, next to SMM2's own Endless Challenge
 - **Course World without Nintendo's servers**, from the online service you pick at the first start:
   [Nextendo Network](https://nextendo.network)'s community servers (Course World and Network Play, with a free account),
-  [OpenCourse World](https://opencourse.world/), [TGRCode](https://tgrcode.com/mm2)'s public archive, or a
-  self-hostable open-source course server of your own
+  [OpenCourse World](https://opencourse.world/), or a self-hostable open-source course server of your own
 - **SMM1 features as mods**, each with its own switch: Mystery Mushroom costumes, Lanky Mario (the Weird
   Mushroom), mid-air shell jumps, overlapping pipes, and "Try it now" buttons to try them in a course
 - **Co-op in Endless and 100 Mario**, **Super Worlds** in Course World, and **editing any course** you
@@ -65,10 +64,9 @@ checks it, recompiles the game code on your computer, and then runs it.
    recompiles the game code with the bundled compiler: a few minutes to half an hour. Then the
    game starts, and later starts go straight to it.
 5. **Choose an online service.** At the first start a page asks where Course World, the Endless Challenge and Network
-   Play come from: Nextendo Network (recommended; sign in on the page), OpenCourse World (its domain and your token),
-   TGRCode's archive (shows whether it is answering right now) or your own course server. "Later" asks again at the
-   next start; until you choose, Course World has only the courses already on your device. You can change it any
-   time in the menu: **Online**, **Online service**.
+   Play come from: Nextendo Network (recommended; sign in on the page), OpenCourse World (its domain and your token)
+   or your own course server. "Later" asks again at the next start; until you choose, Course World has only the
+   courses already on your device. You can change it any time in the menu: **Online**, **Choose a service**.
 
 **If something goes wrong,** please open an [issue](https://github.com/smm2recomp/smm2recomp/issues)
 and attach the log files from the program's data folder: `smm2recomp.log` (the program) and
@@ -106,9 +104,9 @@ which you sign and install yourself ([docs/ios.md](docs/ios.md)). Android is bui
   a touch screen: the menu button in a corner), then the **Mods** tab. Its pages: **Built-in** (this program's own,
   like the SMM1 ones, which need Super Mario Maker (Wii U) chosen at setup), **Installed** and **GameBanana** (see
   [Mods](#mods)), and **Online**.
-- **Course World is empty, or a notice says the course source isn't answering.** Open the menu, **Online**, **Online
-  service** and pick another service. TGRCode's archive has had outages (it answered HTTP 502 for days in December
-  2026); the page shows whether it is answering right now.
+- **Course World is empty, or a notice says the course source isn't answering.** Open the menu, **Online**, **Choose a
+  service** and pick another service. (TGRCode's archive, the default course source until December 2026, answered
+  HTTP 502 for days; the game no longer offers it. A setup that already uses it keeps it.)
 - **Anything else:** open an [issue](https://github.com/smm2recomp/smm2recomp/issues) with `smm2recomp.log` (and
   `smm2recomp.previous.log` after a crash) from the data folder above.
 
@@ -226,10 +224,9 @@ is pushed and attaches them to the release; details in [recomp/README.md](recomp
 
 Course World, the Endless Challenge and the 100 Mario Challenge talk to a self-hostable
 open-source server instead of Nintendo's. The server holds accounts, courses, leaderboards and
-challenge runs, and can also pull courses from TGRCode's archive. A copy is built into the app: the
-"TGRCode archive" choice of the Online service page uses it (and, before any choice, it holds only this device's own
-courses), so those need no setup. To use a server of your own, choose "My own course server" on that page and enter
-its address and your token.
+challenge runs, and can also pull courses from TGRCode's archive (`--upstream tgrcode`). A copy is built into the app:
+before any choice it holds only this device's own courses, and it needs no setup. To use a server of your own, choose
+"My own course server" on the Online service page and enter its address and your token.
 
 To run your own:
 

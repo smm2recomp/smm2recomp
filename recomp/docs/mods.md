@@ -29,7 +29,7 @@ Environment variables, or `smm2mods.ini` (`key=value` lines) in the data folder 
 | `RECOMP_MOD_SERVER=<url>` | `server=` | the course server, plain `http://` (default `http://127.0.0.1:8080`) |
 | `RECOMP_MOD_TOKEN=<token>` | `token=` | your account's token on that server (see below); keep it private |
 | `RECOMP_MOD_RULESET=hundred\|smm2` | `ruleset=` | `hundred` (default): 100 Mario is offered: Course World's Endless Challenge button opens SMM1's 100 Mario Challenge, and B on its difficulty select leads on to SMM2's own Endless Challenge (both in one build; SMM2's rules there until the player leaves that menu); `smm2`: the button opens SMM2's own Endless Challenge only |
-| `RECOMP_MOD_COURSES=server\|tgrcode\|local` | `courses=` | `server`: the server above; `tgrcode`: a course server built into the app on a loopback port, with a local account, fed from TGRCode's archive of SMM2 courses (needs the course key table: the mod writes it once from your game into `mods-generated/course_table.bin`, private); `local`: that built-in server with only the courses it holds (nothing is fetched). Both built-in ones fall back to `server=` when the build has no built-in server. **Unset: `local`** (until 2026-12-08 TGRCode was the default, on every platform; it answered HTTP 502 for days and every new player's Course World was empty: #131, DECISIONS.md 2026-12-08); the first-start Online service page (below) sets it. Any other value: `server`. Also in the Mods tab ("Courses: TGRCode (off: my server)"; off is `server` when `server=` is set, else `local`) |
+| `RECOMP_MOD_COURSES=server\|tgrcode\|local` | `courses=` | `server`: the server above; `tgrcode`: a course server built into the app on a loopback port, with a local account, fed from TGRCode's archive of SMM2 courses (needs the course key table: the mod writes it once from your game into `mods-generated/course_table.bin`, private); `local`: that built-in server with only the courses it holds (nothing is fetched). Both built-in ones fall back to `server=` when the build has no built-in server. **Unset: `local`** (until 2026-12-08 TGRCode was the default, on every platform; it answered HTTP 502 for days and every new player's Course World was empty: #131, DECISIONS.md 2026-12-08); the first-start Online service page (below) sets it. Any other value: `server`. `tgrcode` is hidden (DECISIONS.md 2026-12-08, "TGRCode hidden"): nothing in the menu offers it any more (the page's choice and the Mods tab's "Courses: TGRCode (off: my server)" switch are gone), but `courses=tgrcode` or `RECOMP_MOD_COURSES=tgrcode` works as before |
 | `RECOMP_MOD_COURSE_WORLD=mod\|backend` | `course_world=` | only with another online backend than `ours` (below): `mod`: **hybrid**, the mod answers Course World, the Endless Challenge and 100 Mario while the game's own NEX client logs in to the backend; `backend`: all of Course World from the backend, the mod's online overrides off. Unset with `nextendo`: `backend`, unless `courses=` is set (then hybrid, as a player who set a course source had it before 2026-12-08). With `local-nex` only `mod` turns hybrid on |
 | `RECOMP_MOD_TIMEOUT_MS=<n>` | `timeout_ms=` | per request (default 8000) |
 | `RECOMP_MOD_LOG=1` | `log=1` | log every request and answer |
@@ -44,15 +44,15 @@ Then: Play -> Course World -> Endless Challenge.
 fills it in and saves the choice; the rules are plain C in `games/smm2/mods/online_rules.c` (tests:
 `tools/test_online_setup.c`, `make test-online-setup`). Option rows, so the mouse, the keyboard, a controller and touch
 all work it. It opens by itself about two seconds into a start while `online_setup=` in `smm2mods.ini` is absent or
-`later`, and from the Online tab's first row ("Online service", "Choose a service") at any time.
+`later`, and from the Online tab's first row ("Online service", "Choose a service") at any time. That row shows the
+service in use, "TGRCode's archive" included (which the page no longer offers).
 
 | Choice | Writes to smm2mods.ini |
 |---|---|
 | Nextendo Network (recommended), with the sign-in on the page | `backend=nextendo`, `course_world=backend`, `online_setup=nextendo` (chosen before signing in: saved, and the backend is set once the account is there) |
 | OpenCourse World, its domain and token on the page (the OCW rows of the Online tab) | `backend=ocw`, `online_setup=ocw` |
-| TGRCode archive, with whether it answers right now (below) | `backend=ours`, `hundred=1`, `courses=tgrcode`, `online_setup=tgrcode` |
 | My own course server, its address and token on the page | `backend=ours`, `hundred=1`, `courses=server`, `server=`, `token=` (only fields that aren't empty), `online_setup=server` |
-| Keep what I have (only a player from before the page: an smm2mods.ini without `online_setup=`) | what the old defaults meant: `courses=tgrcode` where `courses=` was unset; with `backend=nextendo` and neither `course_world=` nor `courses=` set also `course_world=mod` (that was hybrid); then `online_setup=kept` |
+| Keep what I have (a player from before the page: an smm2mods.ini without `online_setup=`; or one whose setup is TGRCode, which the page doesn't offer) | what the old defaults meant: `courses=tgrcode` where `courses=` was unset; with `backend=nextendo` and neither `course_world=` nor `courses=` set also `course_world=mod` (that was hybrid); then `online_setup=kept`. Its line says what is kept; with TGRCode also "It isn't answering right now, so Course World may find no new courses." unless its check (below) has just found it answering |
 | Later (also closing the menu with the page up) | a new player: `online_setup=later` (it shows at the next start); a player from before the page: nothing (Keep stays offered) |
 | Don't ask again | a new player: `online_setup=never` (Course World has only this device's courses until a service is chosen in the Online tab; the button says so); a player from before the page: what "Keep what I have" writes, with `online_setup=never` (they keep what they have, rather than the new defaults for good) |
 
@@ -63,14 +63,19 @@ says so. The page never opens in a scripted run (`LARECOMP_INPUT`, `LARECOMP_HOS
 `RECOMP_MOD_COURSES`). `RECOMP_ONLINE_SETUP=1` always opens it, `0` never, `ask` by the ini's answer alone (a test of
 the page itself with `LARECOMP_HOST_INPUT`).
 
-**TGRCode's state.** While the page is up a host thread asks TGRCode for one Endless course
+**TGRCode, hidden** (owner, 2026-12-08: its archive answered HTTP 502 for days). The page offered "TGRCode archive"
+for a few hours that day; it no longer does, and nothing asks tgrcode.com anything unless TGRCode is the course
+source in use (`courses=tgrcode` in the ini, or `RECOMP_MOD_COURSES=tgrcode`; `os_probe_tgrcode`). Then, while the
+page is up and as the mod's requests go to the built-in server, a host thread asks TGRCode for one Endless course
 (`GET https://tgrcode.com/mm2/search_endless_mode?count=1&difficulty=e`, 6 s timeout; `RECOMP_TGRCODE_PROBE_URL`
-for another address), again once the answer is two minutes old: 2xx or 429 (busy) is "Answering right now", anything
-else "Not responding right now (HTTP 502)" in red. Logged as `[mod] TGRCode's archive: answering / not answering`.
+for another address), again once the answer is two minutes old: 2xx or 429 (busy) is answering, anything else not.
+Logged as `[mod] TGRCode's archive: answering / not answering`. The code of the choice stays (`OS_TGRCODE` in
+`online_rules.h`, after the page's choices), so it can come back.
 
 **When the course source fails** (`course_source_note`, from every request of the mod, `server.c`): a notice in the
-menu's notice line for 12 s, at most once every 5 minutes (`[mod] notice: ...` in the log): TGRCode, when a request
-fails and the probe then finds it down; your own server, on no answer or HTTP 5xx; no service chosen yet (`local`),
+menu's notice line for 12 s, at most once every 5 minutes (`[mod] notice: ...` in the log): TGRCode, after a request
+while its check finds it down ("TGRCode's course archive isn't answering (HTTP 502), so Course World and the
+Endless Challenge find no new courses. To choose another service, open the menu (F1), Online, Choose a service."); your own server, on no answer or HTTP 5xx; no service chosen yet (`local`),
 once, saying Course World has only this device's courses and where to choose. A notice posted while the menu is open
 is not posted at all (the menu has no notice line); the next failure after the menu closes says it.
 

@@ -20,6 +20,15 @@
   page, Nextendo, TGRCode (by touch), Keep and Later write the ini, the next start doesn't show it, a copy of a real player's ini shows it once with
   Keep. Not seen: iOS / Windows / Linux runs, a live Nextendo login through the page, the login-failure fallback with
   `course_world=backend`. DECISIONS.md 2026-12-08, `recomp/docs/mods.md` ("The Online service page").
+- **TGRCode hidden (2026-12-08, branch fix/hide-tgr, not merged):** the owner's call, later the same day. The page's
+  choices are Nextendo Network, OpenCourse World and My own course server (plus Keep / Later / Don't ask again);
+  nothing asks tgrcode.com anything unless `courses=tgrcode` (or `RECOMP_MOD_COURSES=tgrcode`) is in use. The Mods
+  tab's "Courses: TGRCode (off: my server)" switch is gone; no description offers TGRCode. A player who has TGRCode
+  (set, or the old default) gets "Keep what I have", which says it isn't answering and still writes
+  `courses=tgrcode`; the Online tab names it. Its failure notice points to Online, Choose a service. The code stays
+  (`OS_TGRCODE` after the page's choices). Tests: `make test-online-setup` (new `tgrcode_hidden` case). Seen on the
+  Mac: a fresh folder's page with the three services. Not seen in game: Keep's TGRCode line, the TGRCode notice.
+  DECISIONS.md "TGRCode hidden".
 - **SMM1 title letters (2026-11-04, on main, not released; Mac only, no iPad):** the owner's request, a mod off by
   default ("SMM1 title letters", Look and sound; needs the SMM1 dump). On SMM2's title screen each logo letter does
   what SMM1's did: its SMM1 animation over SMM2's letter, SMM1's sounds, and SUPER five Super Stars, M "Super Wario
