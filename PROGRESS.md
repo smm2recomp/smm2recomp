@@ -6,8 +6,10 @@
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked
   tab on SMM2's menu left it drawn as chosen and the menu deaf; now the menu stays on its tab and keeps answering,
   and with SMM2's menu (no SMM1 screens) every difficulty is open (DECISIONS 2026-12-08). Tested in play against a
-  local course server. Open: with
-  a 100 Mario run of that difficulty already started (0 clears), the switch then New Game continued the run instead.
+  local course server. With a 100 Mario run of that difficulty already started (0 clears), the switch then New Game
+  continued that run: the menu's history rings still held SMM2's run (a switch rewrote only the run records), so the
+  menu showed Continue; now the rings follow the mode too (`endless_history.h`, `make test-endless-history`), and New
+  Game starts a new run (tested in play: `/Volumes/SSD/Games/nxnative/ZEL_build/review/smm2/fix/endless2/runs/`).
 
 - **First-start "Online service" page (2026-12-08, on main, not released; #131 / #124):** TGRCode answered 502 for
   days and was the default course source everywhere, so a new player's Course World was empty. Now a page at the first

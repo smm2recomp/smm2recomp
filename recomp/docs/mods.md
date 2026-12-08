@@ -659,8 +659,12 @@ machine; its exec is the scene's virtual at vtable+0x390, main+0x1bba050) is hel
 flow gets `hundred_flow_pause()`; `hundred_play_resume()` leaves it as the menu's close does (state 1),
 `hundred_play_retry()` as Start Over (state 0x13), `hundred_run_save_quit()` as the confirm window's Yes (state
 0x12, the suspend). **Next course data:** when a course starts, the one after it is downloaded in the background
-(`/next?count=2`, its `/data`), so the next course-in doesn't wait on the server. **Continue:** the run record's state byte (+4 = 1) makes the menu
-offer Continue (and show the run on its map); `hundred_run_start(d, true)` presses it. **Course on screen:**
+(`/next?count=2`, its `/data`), so the next course-in doesn't wait on the server. **Continue:** the run record's state byte (+4 = 1) with its lives and an entry in
+the difficulty's history ring makes the menu offer Continue (and show the run on its map) [obs main+0x1a26e9c];
+`hundred_run_start(d, true)` presses it. The menu reads the UI cache's rings, which the game fills only when the play
+info is answered, so a Challenge Modes switch puts the other mode's history in them along with its records (both
+modes' histories are fetched with the play info; `endless_history.h`): before, a switch from SMM2's Endless with a
+cleared course left that entry in the ring, and a 100 Mario run with no clear got SMM2's Continue (#67). **Course on screen:**
 `hundred_flow_course_started()` comes on the first frame of the play scene's play state (state 1, vtable+0x350,
 main+0x1bb9440) after a course start or a retry. **Next course:** the head of the server's queue is read after New
 Game, each clear / skip and on Continue, so `hundred_run_status().current` names the next course before the game
