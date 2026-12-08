@@ -26,6 +26,14 @@
   Tested against a local stand-in for the viewer; one real 203-course fetch: 142 s, 5.1 KB per course on disk.
   Waiting on WP2 to call `pack::start` from `mmk_embed_start2` and chain `pack.archive()`. course-supply.md "WP3 as
   built".
+
+- **OCW feed for 100 Mario (2026-12-08, branch feat/courses-wp4, WP4):** `core/crates/server/src/ocw.rs` is the
+  `Ocw` source: OCW's public `/api/latest/courses` walked a page at a time into a catalogue kept on disk (shifting
+  pages deduped, the newest stats kept, not-for-Endless / dump / stats-only rows dropped), banded by clears / tries,
+  files from `/level_data/<data id>`, one request at a time at least 3 s apart, Retry-After honoured, `/api` always
+  over HTTPS, ocw-config.json's `ip` connected to with the domain's name, no token. Tested against a local stand-in
+  shaped like ocw-server's `orm/course.go` only (`cargo test -p mmk-server ocw`); never run against OCW's server.
+  Not wired yet: the hub starts it for `ocw:<base>` in WP2 (`Ocw::new(base, ip).with_catalogue(<server>/cache)`).
 - **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked

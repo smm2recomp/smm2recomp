@@ -2462,3 +2462,24 @@ anonymous limit (500 calls per 5 minutes). A real 203-course pack measured 5,095
 kept are bigger than the dataset's average.
 **Would change:** Hugging Face indexing the whole dataset for `/filter` (then `/filter` alone mixes the years and a
 pack needs far fewer requests), or rate-limit answers seen from players (then a slower pace).
+
+## 2026-12-08 — OCW feed: a catalogue walked on demand, OCW's own uploads only, nothing unrated before the end
+
+**Decision:** the hub's OpenCourse World source (`core/crates/server/src/ocw.rs`, WP4 of the course supply) reads
+only OCW's public `/api/latest/courses` and `/level_data/<data id>`, with no account and no token. The list is
+walked forward a page of 100 at a time only when a difficulty asks for courses the catalogue doesn't have (at most 5
+pages a search), resumes where it stopped after a restart (`ocw-catalogue.json` / `.jsonl` in the folder the hub
+gives: its `cache/`, which iOS doesn't back up), and starts again from the newest 12 hours after it reached the end.
+Kept: `endless`, not deleted, a data ID of 1,000,000,000 or more, an upload time. Bands use the pick's own rule on
+clears and tries; a course with fewer than 20 tries is given only when the band has nothing rated left and the whole
+list has been walked. One request at a time, at least 3 s from start to start, a 429 / 503's Retry-After waited out;
+a page may take 30 s and a file 60 s before they count as failed (what is "slow" stays the hub's: 8 s / 20 s).
+`/api` is always asked for over HTTPS (production serves it on 443 only); with an `ip` in ocw-config.json every
+request connects there (its port too, if named) with the domain as Host and TLS name. A file OCW answers 404 for
+leaves the catalogue.
+**Why:** OCW has no random-by-difficulty or count endpoint, and its list is newest first, so pages shift as courses
+are uploaded; walking on demand keeps the load on OCW to what 100 Mario actually needs (OWNER_DECISIONS 5: public
+endpoints, paced, cached). Unrated courses would cost a file request each and are dealt last anyway.
+**Would change:** OCW adding a random-courses-by-difficulty endpoint (then `endless` asks it and the walk goes), or
+OCW's team asking for a different pace.
+
