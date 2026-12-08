@@ -10,8 +10,12 @@ On the Switch one WebSocket server is both the authentication server (PRUDP port
   - Utility.GetIntegerSettings / GetStringSettings: empty;
   - DataStore (SMM2): RegisterUser, GetUsers (a user with a default Mii), SyncUserProfile, UpdateLastLoginTime,
     GetMiiClothes, PostActivityQuest, GetUserNameNgType, GetNewNotification, LoginCheck, UpdateLastLoginInfo,
-    GetEventCourseStatus.
-Every other request is logged with its parameters and answered Core::NotImplemented.
+    GetEventCourseStatus;
+  - DataStore (SMM2), the Endless Challenge and course downloads (endless.py): GetEndlessModeStatus (108) ..
+    GetEndlessModeRank (116), SearchCoursesEndlessMode (79), GetCourses (70), ReportFromBugDetection (142),
+    PrepareGetObject (25) with its file over the same port.
+Every request is logged by name ("RMC request DataStore.<method>"); every other one with its parameters, answered
+Core::NotImplemented.
 """
 
 from __future__ import annotations
@@ -24,7 +28,9 @@ import struct
 import time
 from collections.abc import Callable
 
-from . import kerberos, matchmaking, mii, prudp, rmc
+from pathlib import Path
+
+from . import endless, kerberos, matchmaking, mii, prudp, rmc
 
 CORE_NOT_IMPLEMENTED = 0x80010002
 SECURE_PID = 257049437023956657  # Quazal Rendez-Vous on Switch servers [public: kinnay's wiki, special accounts]
@@ -77,7 +83,8 @@ def token_of(req: rmc.Request) -> str | None:
 class Server:
     """State shared by every connection: this server's key, the account key (to check tokens), the handlers."""
 
-    def __init__(self, log: Callable[[str], None], account_key: bytes | list[bytes] | None, name: str = "Player") -> None:
+    def __init__(self, log: Callable[[str], None], account_key: bytes | list[bytes] | None, name: str = "Player",
+                 courses: Path | None = None) -> None:
         self.log, self.account_key = log, account_key
         self.users: dict[int, dict] = {}  # PID -> {"name", "mii", "country", "region"} (registered this run)
         self.default_name = name
@@ -132,6 +139,9 @@ class Server:
             (0x73, 125): self.new_notification,
             (0x73, 154): self.event_course_status,
         }
+        self.host = "localhost"  # (the name the last connection asked for: PrepareGetObject's URLs point here)
+        self.endless = endless.Endless(log, courses)
+        self.handlers.update(self.endless.handlers(lambda: self.host))
 
     # -- authentication
     def ticket_for(self, pid: int) -> tuple[bytes, str]:

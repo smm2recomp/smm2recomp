@@ -57,7 +57,7 @@ async def serve(args: argparse.Namespace) -> None:
 
     ctx.sni_callback = on_sni
     folders = [folder] + [Path(f) for f in (args.accounts.split(",") if args.accounts else [])]
-    server = nex.Server(log, account_keys(folders), args.name)
+    server = nex.Server(log, account_keys(folders), args.name, Path(args.courses) if args.courses else None)
     for kv in args.config or []:
         k, v = kv.split("=")
         server.config[int(k)] = int(v)
@@ -79,6 +79,15 @@ async def serve(args: argparse.Namespace) -> None:
                 shown = v if k not in ("authorization", "cookie") else f"<{len(v)} chars, masked>"
                 log(f"conn {conn}   {k}: {shown}")
             log.raw(conn, "C>S", "http", head)
+            if sslobj and sni.get(id(sslobj)):
+                server.host = sni[id(sslobj)]
+            body = server.endless.file(path) if method == "GET" else None
+            if body is not None:  # (a course file: PrepareGetObject's URL)
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\n"
+                             b"Connection: close\r\n\r\n" % len(body) + body)
+                await writer.drain()
+                log(f"conn {conn} course file {path}: {len(body)} bytes")
+                return
             if headers.get("upgrade", "").lower() != "websocket":
                 writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 await writer.drain()
@@ -157,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--accounts", help="more data folders' net/ (comma-separated) whose account keys check tokens")
     ap.add_argument("--config", action="append", help="an application config value k=v (GetIntegerSettings(0))")
     ap.add_argument("--name", default="Player", help="the player's name until the game registers one")
+    ap.add_argument("--courses", help="a folder of course files (<data id>.bcd, 0x5C000 bytes) PrepareGetObject hands out")
     ap.add_argument("--log", help="also append the log here")
     ap.add_argument("--capture", help="append every message (hex) here")
     args = ap.parse_args(argv)

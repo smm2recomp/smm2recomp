@@ -119,5 +119,85 @@ class Codecs(unittest.TestCase):
         self.assertEqual(sum(len(p.payload) for p in out[1:]), 3000 + 14)
 
 
+class EndlessAnswers(unittest.TestCase):
+    """The Endless Challenge's requests (endless.py): a run as the game's own requests make it, and every one named in
+    the log (the split mode's leak test reads which methods came)"""
+
+    def setUp(self):
+        self.lines: list[str] = []
+        self.server = nex.Server(self.lines.append, None)
+        self.conn = nex.Connection(self.server, 1, 31, 2)
+        self.conn.pid = 1234
+
+    def call(self, method: int, params: bytes = b"") -> bytes:
+        return self.server.handlers[(0x73, method)](self.conn, rmc.Request(0x73, 1, method, params))
+
+    @staticmethod
+    def param(content: bytes) -> bytes:
+        return struct.pack("<BI", 0, len(content)) + content
+
+    def status(self) -> list[tuple[int, int, int]]:  # (mode, lives, clears) per difficulty
+        r = rmc.Reader(self.call(108))
+        r.struct_header()
+        configs = []
+        for _ in range(r.u32()):
+            r.u8()
+            r.struct_header()
+            mode, _coins, _score, _t4, _t5, lives, _start = struct.unpack("<BBIQQBB", r.take(24))
+            configs.append((mode, lives))
+        states = []
+        for _ in range(r.u32()):
+            r.u8()
+            r.struct_header()
+            states.append(struct.unpack("<BI", r.take(5)))
+        self.assertEqual(r.left(), 0)
+        return [(m, lv, st[1]) for (m, lv), st in zip(configs, states)]
+
+    def test_no_run_then_a_run(self):
+        self.assertEqual(self.status(), [(0, 5, 0), (0, 5, 0), (0, 15, 0), (0, 30, 0)])
+        self.call(109, self.param(b"\x02"))  # New Game, Expert
+        self.call(110, self.param(b"\x02" + struct.pack("<Q", 3000004)))
+        self.call(111, self.param(b"\x02" + struct.pack("<QBBIBB", 3000004, 14, 7, 1234, 0, 0)))
+        self.assertEqual(self.status()[2], (2, 14, 1))
+        info = rmc.Reader(self.call(115))
+        info.struct_header()
+        counts = []
+        for _ in range(info.u32()):
+            info.u8()
+            n = info.u32()
+            for _ in range(n):
+                info.struct_header()
+                info.take(15)
+            counts.append(n)
+        self.assertEqual(counts, [0, 0, 1, 0])
+        self.call(114, self.param(b"\x02"))  # game over
+        self.assertEqual(self.status()[2], (0, 15, 0))
+
+    def test_every_endless_method_is_answered_and_counted(self):
+        for m, params in [(79, self.param(struct.pack("<IIB", 0, 10, 1))), (70, b""), (112, self.param(b"\x01" + bytes(10))),
+                          (113, self.param(b"\x01")), (116, b"\x01"), (142, self.param(struct.pack("<Q", 5)))]:
+            self.call(m, params)
+        self.assertEqual(sorted(self.server.endless.calls), [70, 79, 112, 113, 116, 142])
+        self.assertTrue(any("SearchCoursesEndlessMode" in ln for ln in self.lines))
+        self.assertEqual(rmc.Request(0x73, 1, 110, b"").name, "DataStore.StartEndlessModeCourse")
+        self.assertEqual(rmc.Request(0x73, 1, 142, b"").name, "DataStore.ReportFromBugDetection")
+
+    def test_prepare_get_object_and_the_file(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "3000004.bcd").write_bytes(bytes(0x5C000))
+            server = nex.Server(self.lines.append, None, courses=Path(d))
+            server.host = "nex.example"
+            r = rmc.Reader(server.handlers[(0x73, 25)](self.conn, rmc.Request(0x73, 1, 25, self.param(
+                struct.pack("<QI", 3000004, 0)))))
+            r.struct_header()
+            self.assertEqual(r.string(), "https://nex.example/nex_test/course/3000004")
+            self.assertEqual((r.u32(), r.u32(), r.u32(), r.u64()), (0, 0x5C000, 0, 3000004))
+            self.assertEqual(len(server.endless.file("/nex_test/course/3000004")), 0x5C000)
+            self.assertIsNone(server.endless.file("/nex_test/course/5"))
+            self.assertIsNone(server.endless.file("/nex_test/course/../x"))
+
+
 if __name__ == "__main__":
     unittest.main()
