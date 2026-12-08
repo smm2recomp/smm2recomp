@@ -2241,3 +2241,20 @@ end; no new hook points, no change to the game library.
 **Would change:** a mode where one of these writes lands in the wrong state (each is logged: "[quick-retry] ..."), or
 the owner wanting the lives card seen.
 
+
+## 2026-12-08 — 100 Mario on SMM2's Endless menu: every difficulty open; a locked tab press keeps the menu working (#77)
+
+**Decision:** SMM1's unlock rule (Expert after a completed Normal run, Super Expert after a completed Expert run;
+`hundred_unlocks.h`, a harder completed run opens the ones under it too) applies only with SMM1's screens, whose
+select shows the open tabs alone. With the SMM1 screens off (no SMM1 dump: SMM2's own Endless menu, four tabs) every
+difficulty is open. Where a tab is still locked (SMM1's screens on and the SMM2 menu reached, or a future default),
+a press on it no longer runs the handler of the tab it is on (v0.7.6's fix): the mod sets the menu's current
+difficulty one off, runs the current tab's handler (so the game sees a difficulty change and redraws), and turns the
+locked tab's button off (its Off animation) and the current one on at once (button vfunc +0x140) [obs]. The log says
+which run opens it: "Super Expert is locked: needs a completed Expert run (Easy stays)".
+**Why:** #77 (2026-12): on SMM2's menu a locked tab press left the locked tab drawn as chosen and the menu deaf to
+every later press (reproduced on main, fixed in play, `fix/endless/REPORT.md`). Even fixed, SMM2's menu has nothing
+to show a lock with (no greyed state, no message on screen), so a tab that does nothing reads as broken; SMM1's
+own select never showed a locked tier. Both reporters ran without the SMM1 screens.
+**Would change:** the owner wanting SMM1's unlock game on SMM2's menu too (then: a greyed or "Invalid" look for the
+locked tabs and an on-screen message), or SMM2's menu getting a way to show a lock.

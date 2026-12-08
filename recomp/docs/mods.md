@@ -693,7 +693,8 @@ every difficulty draws from all of them.
 - `RECOMP_MOD_AUTOPLAY=jump` plays each course (right + run + jump) and skips it with the test input after
   `RECOMP_MOD_AUTOPLAY_SKIP` seconds; under `RECOMP_MOD_FLOW_TEST` the test presses the result screen's Next
   after a clear (a real player's run side presses nothing there).
-  `RECOMP_MOD_UNLOCK_ALL=1` opens Expert and Super Expert without winning the runs before.
+  `RECOMP_MOD_UNLOCK_ALL=1` opens Expert and Super Expert without winning the runs before. SMM1's unlocks apply
+  only with SMM1's screens; on SMM2's own Endless menu (no SMM1 dump) every difficulty is open (#77).
 - A Super Expert run (6 clears) takes about 6-12 minutes of game time; Easy (8) about 10. Expected log lines
   (`grep '\[mod\]' run.log`): `New Game: super_expert, hundred rules, 100 lives`, `course start <code>`,
   `clear <code> ... clears n`, `... -- 100 Mario Challenge complete!`, `bridge: run finished`.
