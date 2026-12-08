@@ -17,6 +17,15 @@
   `mmk_hub_status`. Tested by `cargo test` (a whole 100 Mario run from a synthetic pack ends on a castle); the owner's
   store opened from a copy changed nothing until read. Not seen in the game yet (WP1's split mode and WP3's pack
   are needed for it). DECISIONS.md 2026-12-08 "The hub pool".
+
+- **Course supply WP3, the course pack (2026-12-08, branch feat/courses-wp3):** `core/crates/server/src/pack.rs`
+  builds the pack on the device from Hugging Face's viewer (`/rows` at seeded offsets for every year, `/filter` per
+  band and for castles where `/rows` leaves a band short), paced 2 s, resumable (killed mid-download: it goes on,
+  nothing done is fetched again), with pause / resume / grow / shrink / delete (courses in a live run's queue kept),
+  checked pieces (a damaged one refused whole and fetched again), the `Archive` source, `/api/pack` and `mmk_pack_*`.
+  Tested against a local stand-in for the viewer; one real 203-course fetch: 142 s, 5.1 KB per course on disk.
+  Waiting on WP2 to call `pack::start` from `mmk_embed_start2` and chain `pack.archive()`. course-supply.md "WP3 as
+  built".
 - **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked

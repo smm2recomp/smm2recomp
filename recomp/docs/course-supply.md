@@ -451,6 +451,29 @@ it is changed here first.
   Retry-After, a 5xx pause, a corrupt piece), the `/rows` fallback.
 - **Accept:** a real 1,000-course pack fetched from Hugging Face on the Mac (about 12 requests at the pacing above),
   its MB per 1,000 recorded here, then deleted.
+- **As built (2026-12-08, branch feat/courses-wp3):** where it differs from I3 above, this wins.
+  - Years mixed (the owner's resolution): the plan is made of units of 1,000 courses, each 8 `/rows` pages at
+    seeded offsets over the whole dataset (2019-2022, every check made on the device), then 3 `/filter` pages per
+    band, then one castle page per band. A page whose band has its share (want / 7 by the end of its unit; castles:
+    an eighth of the band) is marked done with no request, so `/filter` (2019 only) fills what `/rows` left short:
+    in the real pack below 185 of 203 courses came from `/rows`. A bigger size adds units, a smaller one drops them
+    from the end (their pieces deleted).
+  - Pace: 2 s from start to start (the owner: at most one call per 2 s per device), not 3.
+  - `pack.json` `totals` has 15 numbers (7 bands, 7 bands' castles, the dataset's rows); each page has `unit`; also
+    `filter_off`, `fallback_next`, `run` (the download goes on at the next start), `started`. Pieces are named after
+    their page (`r-<offset>.mmkp`, `f<band>-<offset>`, `c<band>-<offset>`, `x...` for a `/rows` stand-in).
+  - Fallback: three `/filter` refusals (4xx) in a row, or three 5xx answers followed by a `/rows` page that works,
+    switch the `/filter` pages to `/rows` pages for good (a 5xx-only outage of everything just pauses).
+  - `Pack::delete` returns `Deleted {removed, kept, dropped}`; `pack::delete_with_store` drops the store's copies of
+    dealt pack courses except those in an active run's queue. The hub starts the pack with
+    `pack::start(&store, pack_dir, pack_use)` (opens it, attaches it for `/api/pack` and `mmk_pack_*`, resumes a
+    download that was going) and adds `pack.archive()` to its sources; `Pack::stock(hundred)` gives `GET /api/hub`'s
+    `pack` stock. `Archive::endless` deals by 100 Mario's fail-rate bands (`hundred`, the default; Normal: 35-74,
+    then Easy's) or SMM2's, with at least one castle in a batch of two or more.
+  - Measured (a real 203-course pack, 2026-12-08): 40 requests in 142 s (14 totals, 13 pages, 13 maker lookups),
+    about 6 MB downloaded, **5,095 bytes on disk per course** (4,726 of zlib course, median 3,029, plus 367 of
+    index): about 5.1 MB per 1,000, not 2.9 (`BYTES_PER_COURSE_EST` is 5,100 now). Projected for 10,000: about
+    500 requests, 25-30 minutes, about 110 MB downloaded, 51 MB on disk.
 
 ### WP4: OCW feed (Rust)
 

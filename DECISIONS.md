@@ -2444,3 +2444,18 @@ OCW down for courses it has (it has no pictures for the hub).
 **Would change:** a service with rated hard courses in numbers (then the pack could wait for Expert too), or
 players finding the pack's courses repeated (then a bigger fill or a per-run share).
 
+## 2026-12-08 — The course pack mixes the years with `/rows`, at a 2 s pace
+
+**Decision:** the pack (WP3, `core/crates/server/src/pack.rs`) is planned in units of 1,000 courses: 8 pages of the
+dataset viewer's `/rows` at seeded random offsets over the whole dataset (courses from 2019 to 2022, every check made
+on the device), then `/filter` pages per clear-rate band and castle pages, each skipped without a request once its
+band has its share (a seventh of the size; castles an eighth of the band). Requests are paced 2 s from start to start
+(the contract said 3). Three `/filter` refusals in a row, or 5xx answers that a `/rows` page then gets past, move
+the rest of the pack to `/rows`. `BYTES_PER_COURSE_EST` is 5,100 (measured) instead of 2,900.
+**Why:** the owner's resolution: `/filter` only indexes the dataset's first ten days (2019), so a pack from it alone
+would be all 2019 courses; `/rows` alone can't fill the scarce bands (3-5 % clear rate is about one row in sixty) or
+the castles each run ends on without thousands of requests. 2 s keeps one device under a third of Hugging Face's
+anonymous limit (500 calls per 5 minutes). A real 203-course pack measured 5,095 bytes per course: the rated courses
+kept are bigger than the dataset's average.
+**Would change:** Hugging Face indexing the whole dataset for `/filter` (then `/filter` alone mixes the years and a
+pack needs far fewer requests), or rate-limit answers seen from players (then a slower pace).
