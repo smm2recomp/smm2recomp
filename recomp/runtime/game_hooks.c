@@ -68,6 +68,10 @@ WEAK bool game_course_pack(GameCoursePack *out) { (void)out; return false; }
 WEAK void game_course_pack_set(int size, int use) { (void)size, (void)use; }
 WEAK void game_course_pack_download(bool start) { (void)start; }
 WEAK void game_course_pack_delete(void) {}
+// ... and its card on the setup screen (runtime/game_rows.h): none
+WEAK GameSetupCard *game_setup_card(void) { return NULL; }
+WEAK int game_setup_card_rows(int choice, const GameModRow **out) { (void)choice; *out = NULL; return 0; }
+WEAK void game_setup_card_save(void) {}
 
 // ---- once per frame on the game's main thread (runtime/hle/input.c), and per presented frame (renderers)
 WEAK void warp_game_tick(Cpu *c) { (void)c; }

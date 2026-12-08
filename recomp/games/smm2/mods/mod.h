@@ -49,6 +49,11 @@ typedef struct {
 } ModSettings;
 extern ModSettings g_mod;
 void mod_settings_load(void);   // once (idempotent)
+bool mod_settings_loaded(void); // ... it has run in this process (the game has started at least once)
+// A setting just written to smm2mods.ini from outside the game's menus (the setup screen's card, setup_card.c), also
+// in the settings in memory once they are loaded (back on the setup screen after the game ran: mod_settings_load
+// doesn't read the ini again). backend= is netcfg's, read again at each boot.
+void mod_settings_note(const char *key, const char *val);
 void mod_server_ready(void);    // before the first request: with courses=tgrcode / local, start the built-in server
 const char *mod_builtin_feed(void);  // ... the courses it started with ("tgrcode", "local"; "" not started)
 bool mod_courses_used(void);    // a request has gone to the course source this session

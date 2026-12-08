@@ -1,7 +1,8 @@
 // Tests for games/smm2/mods/online_rules.c (with hybrid.c): the first-start "Online service" page's rules - what
 // courses= resolves to, when the page shows, who is offered "Keep what I have", what each choice writes into
 // smm2mods.ini, which choice the settings amount to, and the notice when the backend set isn't used this session; and
-// that TGRCode, hidden (DECISIONS.md "TGRCode hidden"), is none of the page's choices yet stays what a player has.
+// that TGRCode, hidden (DECISIONS.md "TGRCode hidden"), is none of the page's choices yet stays what a player has;
+// and the setup screen's card (what it opens with, what it writes).
 // `make test-online-setup`.
 // Usage: test_online_setup [case...]   (no case: all of them)
 #include <stdbool.h>
@@ -311,11 +312,92 @@ static void ocw_first(void) {
           "Nextendo writes \"%s\"", joined(w, n));
 }
 
+// The setup screen's card: the choice it opens with is the player's own (a new player: OpenCourse World)
+static void card_pick(void) {
+    static const struct { bool ini; const char *setup; int current; int want; } rows[] = {
+        {false, NULL, -1, OS_OCW},                      // a new player: the recommended one
+        {true, "ocw", OS_OCW, OS_OCW},                  // answered: what is in use
+        {true, "nextendo", OS_NEXTENDO, OS_NEXTENDO},
+        {true, "server", OS_SERVER, OS_SERVER},
+        {true, "tgrcode", OS_TGRCODE, OS_CARD_KEEP},    // TGRCode (hidden): none of the choices, kept
+        {true, "kept", -1, OS_CARD_KEEP},
+        {true, "never", -1, OS_CARD_KEEP},
+        {true, "never", OS_OCW, OS_OCW},
+        {true, "later", -1, OS_CARD_LATER},             // "Later" on the page: still to decide
+        {true, "later", OS_NEXTENDO, OS_CARD_LATER},    // (Nextendo chosen here before its sign-in)
+        {true, NULL, -1, OS_CARD_KEEP},                 // a player from before the page: "Keep what I have"
+        {true, "", OS_OCW, OS_CARD_KEEP},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        int got = os_card_pick(rows[i].ini, rows[i].setup, rows[i].current);
+        CHECK(got == rows[i].want, "os_card_pick(%d, \"%s\", %d) = %d, want %d", rows[i].ini,
+              rows[i].setup ? rows[i].setup : "(null)", rows[i].current, got, rows[i].want);
+    }
+}
+
+// ... and what it writes: what the page would, nothing a returning player didn't change, and never a smm2mods.ini
+// that would make a new player look like one from before the page
+static void card_writes(void) {
+    static const struct {
+        int pick, initial;
+        bool ini;
+        const char *setup;
+        bool ready, nx, other;
+        const char *want;
+    } rows[] = {
+        // a new player (no smm2mods.ini), OpenCourse World pre-selected
+        {OS_OCW, OS_OCW, false, NULL, true, false, false, "backend=ocw online_setup=ocw"},
+        {OS_OCW, OS_OCW, false, NULL, false, false, false, ""},  // no domain / token: the page asks at the start
+        {OS_OCW, OS_OCW, false, NULL, false, false, true, "online_setup=later"},  // ... with other settings written
+        {OS_NEXTENDO, OS_OCW, false, NULL, true, false, false, "backend=nextendo course_world=backend online_setup=later"},
+        {OS_NEXTENDO, OS_OCW, false, NULL, true, true, false,
+         "backend=nextendo course_world=backend online_setup=nextendo"},  // (signed in already: nothing to ask)
+        {OS_SERVER, OS_OCW, false, NULL, true, false, false, "backend=ours hundred=1 courses=server online_setup=server"},
+        {OS_CARD_LATER, OS_OCW, false, NULL, true, false, false, ""},
+        {OS_CARD_LATER, OS_OCW, false, NULL, true, false, true, "online_setup=later"},
+        // a returning player: unchanged is nothing, whatever it is
+        {OS_OCW, OS_OCW, true, "ocw", true, false, true, ""},
+        {OS_OCW, OS_OCW, true, "ocw", false, false, true, ""},
+        {OS_NEXTENDO, OS_NEXTENDO, true, "nextendo", true, false, true, ""},
+        {OS_CARD_LATER, OS_CARD_LATER, true, "later", true, false, true, ""},
+        {OS_CARD_KEEP, OS_CARD_KEEP, true, "kept", true, false, true, ""},
+        {OS_CARD_KEEP, OS_CARD_KEEP, true, NULL, true, false, true, ""},  // from before the page: nothing, as before
+        // ... changed: what the page writes
+        {OS_OCW, OS_NEXTENDO, true, "nextendo", true, false, false, "backend=ocw online_setup=ocw"},
+        {OS_NEXTENDO, OS_OCW, true, "ocw", true, false, false, "backend=nextendo course_world=backend online_setup=later"},
+        {OS_OCW, OS_CARD_LATER, true, "later", true, false, false, "backend=ocw online_setup=ocw"},
+        {OS_OCW, OS_CARD_KEEP, true, NULL, true, false, false, "backend=ocw online_setup=ocw"},
+        {OS_CARD_LATER, OS_OCW, true, "ocw", true, false, false, "online_setup=later"},  // the page shows again
+        {OS_OCW, OS_NEXTENDO, true, "nextendo", false, false, false, "online_setup=later"},  // OCW without its token
+        {OS_CARD_LATER, OS_CARD_KEEP, true, NULL, true, false, true, ""},  // from before the page: keeps "Keep"
+        {OS_OCW, OS_CARD_KEEP, true, NULL, false, false, true, ""},
+        {OS_OCW, OS_CARD_LATER, true, "later", false, false, true, ""},   // still "later"
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        OsWrite w[OS_MAX_WRITES];
+        int n = os_card_writes(rows[i].pick, rows[i].initial, rows[i].ini, rows[i].setup, rows[i].ready, rows[i].nx,
+                               rows[i].other, w);
+        CHECK(!strcmp(joined(w, n), rows[i].want), "row %zu: os_card_writes(%d, %d, ini %d, \"%s\", ready %d, nx %d, "
+              "other %d) writes \"%s\", want \"%s\"", i, rows[i].pick, rows[i].initial, rows[i].ini,
+              rows[i].setup ? rows[i].setup : "(null)", rows[i].ready, rows[i].nx, rows[i].other, joined(w, n),
+              rows[i].want);
+        // what is written never shows the page to a player who answered on the card, and never shows "Keep what I
+        // have" to a new one
+        const char *setup = rows[i].setup;
+        for (int k = 0; k < n; k++)
+            if (!strcmp(w[k].key, "online_setup")) setup = w[k].val;
+        bool ini = rows[i].ini || n > 0 || rows[i].other;
+        if (!rows[i].ini) CHECK(!os_existing_player(ini, setup), "row %zu: a new player taken for an old one", i);
+        bool chose = rows[i].pick >= 0 && n > 0 && rows[i].pick != OS_NEXTENDO && (rows[i].pick != OS_OCW || rows[i].ready);
+        if (chose) CHECK(!os_page_due(setup, false, false, NULL), "row %zu: the page shows after a choice", i);
+    }
+}
+
 static const struct { const char *name; void (*fn)(void); } cases[] = {
     {"courses_default", courses_default}, {"page_due", page_due},         {"existing_player", existing_player},
     {"choice_writes", choice_writes},     {"keep_writes", keep_writes},   {"later_writes", later_writes},
     {"current", current},                 {"fallback_notice", fallback_notice}, {"tgrcode_hidden", tgrcode_hidden},
-    {"ocw_first", ocw_first},
+    {"ocw_first", ocw_first},          {"card_pick", card_pick},       {"card_writes", card_writes},
 };
 
 int main(int argc, char **argv) {

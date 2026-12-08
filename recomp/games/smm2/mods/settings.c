@@ -72,10 +72,12 @@ static void set(const char *key, const char *val) {
     else if (!strcmp(key, "split_notice")) snprintf(g_mod.split_notice, sizeof g_mod.split_notice, "%s", val);
 }
 
+static int settings_done;
+bool mod_settings_loaded(void) { return settings_done; }
+
 void mod_settings_load(void) {
-    static int done;
-    if (done) return;
-    done = 1;
+    if (settings_done) return;
+    settings_done = 1;
     snprintf(g_mod.server, sizeof g_mod.server, "http://127.0.0.1:8080");
     snprintf(g_mod.ruleset, sizeof g_mod.ruleset, "hundred");
     // The mod answers Course World and its login unless the ini says otherwise, on every platform: without an
@@ -144,6 +146,12 @@ void mod_settings_load(void) {
         LOG("[mod] course pack: %s courses, use %s\n", sr_pack_size_value(g_mod.course_pack),
             sr_pack_use_value(g_mod.course_pack_use));
     course_pack_settings_loaded();  // (course_pack.c: its watch - the download goes on after a restart)
+}
+
+void mod_settings_note(const char *key, const char *val) {
+    if (!settings_done || !strcmp(key, "backend")) return;  // (not read yet: the game reads the ini when it starts)
+    if (!strcmp(key, "courses")) mod_switch_courses(val, NULL, NULL);  // (server= / token= noted before it)
+    else set(key, val);
 }
 
 // ---- courses=tgrcode / local: the course server built into the app (core/crates/embed, runtime/net/embed_server.h;

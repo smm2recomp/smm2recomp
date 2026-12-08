@@ -21,10 +21,18 @@
 // The update check asks GitHub for the project's latest release (a background curl, which macOS, Windows 10+ and
 // Linux distributions ship) and only says that there is one, with a link to its page: nothing is downloaded.
 //
+//   4. Online and settings (owner, 2026-12-08): the online service - the game's first-start page's choices, with
+//      OpenCourse World's domain and token - and the main settings (100 Mario, the course pack, full screen...), so a
+//      new player starts with them chosen. The game fills it in and writes it (runtime/game_rows.h GameSetupCard:
+//      games/smm2/mods/setup_card.c) when Set up and play / Play is pressed, only what was changed; the video
+//      settings are the runtime's (smm2.ini), saved as they change, as the menu saves them.
+//
 // Tests: RECOMP_LAUNCHER_AUTO="game=<path>|game=<path>|keys=<file>|firmware=<dir>|smm1=<dir>" fills the page in and
-// presses Set up after a moment (as the player would); RECOMP_LAUNCHER_SHOTS=<dir> saves the window as PNG whenever
-// the screen changes (and every 30 s while a step runs); RECOMP_NO_UPDATE_CHECK=1; RECOMP_UPDATE_TAGS=<tag>: pretend
-// that release exists (no network).
+// presses Set up after a moment (as the player would); in it the card's online=<n | part of a name | later | keep>,
+// row=<label>:<text> (a field of the service picked, e.g. row=Domain:ocw.example), switch=<label>:<0|1>,
+// pack=<size index>; RECOMP_LAUNCHER_SHOTS=<dir> saves the window as PNG whenever the screen changes (and every 30 s
+// while a step runs), with RECOMP_LAUNCHER_SHOW=card / card_end the card's top / end scrolled into view;
+// RECOMP_NO_UPDATE_CHECK=1; RECOMP_UPDATE_TAGS=<tag>: pretend that release exists (no network).
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
@@ -83,6 +91,8 @@ extern "C" bool launcher_has_settings(void) { return false; }
 #include "osk.h"
 
 extern "C" {
+#include "game_rows.h"
+#include "settings.h"
 #include "gamebuild.h"
 #include "gamelib.h"
 #ifdef __APPLE__
@@ -994,6 +1004,173 @@ static void ios_card(bool ready, float s) {
 }
 #endif
 
+// ------------------------------------------------------------------ 4. Online and settings (runtime/game_rows.h)
+// The game's card: what it shows and writes is the game's (game_setup_card_save, at Set up and play / Play); the
+// video settings below it are the runtime's, saved as they change (as the menu's Video tab saves them).
+static void card_heading(const char *t) {
+    ImGui::Spacing();
+    ImGui::TextColored(GOLD, "%s", t);
+}
+
+static bool card_fields_empty(int choice) {
+    const GameModRow *r;
+    int n = game_setup_card_rows(choice, &r);
+    for (int i = 0; i < n; i++)
+        if (r[i].text && !r[i].text[0]) return true;
+    return false;
+}
+
+static void card_fields(int choice, float s) {  // (a choice's own text rows: label, field; a secret one masked)
+    const GameModRow *r;
+    int n = game_setup_card_rows(choice, &r);
+    for (int i = 0; i < n; i++) {
+        if (!r[i].text) continue;
+        ImGui::PushID(i);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(r[i].label);
+        if (r[i].desc && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r[i].desc);
+        ImGui::SameLine(ImGui::GetCursorPosX() + 100 * s);  // (the fields in one column)
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        size_t cap = r[i].max_len > 0 && (size_t)r[i].max_len < r[i].cap ? (size_t)r[i].max_len + 1 : r[i].cap;
+        ui_input_text("##field", r[i].text, cap, r[i].secret ? ImGuiInputTextFlags_Password : 0, r[i].hint, r[i].label);
+        if (r[i].desc && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r[i].desc);
+        ImGui::PopID();
+    }
+}
+
+static void card_choice(GameSetupCard *c, int id, const char *label, const char *line, const char *more, float s) {
+    ImGui::PushID(id + 10);
+    if (ImGui::RadioButton(label, c->pick == id)) c->pick = id;
+    ImGui::PopID();
+    if (c->pick != id) return;
+    ImGui::Indent(34 * s);
+    if (line && *line) wrapped(DIM, "%s", line);
+    if (more && *more) wrapped(ImGui::GetStyle().Colors[ImGuiCol_Text], "%s", more);
+    if (id >= 0) {
+        ImGui::PushID(id + 100);
+        card_fields(id, s);
+        ImGui::PopID();
+    }
+    if (id >= 0 && id == c->link_choice && c->link) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(DIM, "%s", c->link_text ? c->link_text : c->link);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Open")) SDL_OpenURL(c->link);
+        if (card_fields_empty(id)) wrapped(WARN, "Without both, the game asks again when it starts.");
+    }
+    ImGui::Unindent(34 * s);
+}
+
+static void settings_card(float s, SDL_Window *win) {
+    GameSetupCard *c = game_setup_card();
+    if (!c) return;
+    const char *show = getenv("RECOMP_LAUNCHER_SHOW");
+    ImGui::Spacing();
+    if (show && !strcmp(show, "card")) ImGui::SetScrollHereY(0.0f);  // (tests: its top in view for the screenshots)
+    card_begin("##c5", "4", "Online and settings", s);
+    wrapped(DIM, "What the game starts with. You can change all of it later in the game's menu (F1).");
+    if (ImGui::BeginTable("##cols", 2, ImGuiTableFlags_SizingStretchSame, ImVec2(0, 0))) {
+        ImGui::TableSetupColumn("online", ImGuiTableColumnFlags_WidthStretch, 1.15f);
+        ImGui::TableSetupColumn("settings", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        // ---- the online service (the game's first-start page's choices)
+        ImGui::TableNextColumn();
+        card_heading("Online service");
+        if (c->keep) card_choice(c, -2, "Keep what I have", c->kept, "", s);
+        for (int i = 0; i < c->n; i++) card_choice(c, i, c->label[i], c->line[i], c->more ? c->more[i] : "", s);
+        card_choice(c, -1, "Decide when the game starts", c->later, "", s);
+
+        // ---- the game's settings, then the video's
+        ImGui::TableNextColumn();
+        ImGui::Indent(16 * s);
+        card_heading("Game");
+        for (int i = 0; i < c->nswitches; i++) {
+            const GameModRow &r = c->switches[i];
+            if (!r.value) continue;
+            ImGui::PushID(200 + i);
+            ImGui::Checkbox(r.label, r.value);
+            if (r.desc && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.desc);
+            ImGui::PopID();
+        }
+        if (c->nsizes > 0 && c->sizes) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Offline course pack");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            char cur[96];
+            int sel = c->size >= 0 && c->size < c->nsizes ? c->size : 0;
+            snprintf(cur, sizeof cur, "%s", c->sizes[sel]);  // (", suggested" in the list only: the line says it)
+            if (ImGui::BeginCombo("##pack", cur)) {
+                for (int i = 0; i < c->nsizes; i++) {
+                    char item[96];
+                    snprintf(item, sizeof item, "%s%s", c->sizes[i], i && i == c->suggested ? ", suggested" : "");
+                    if (ImGui::Selectable(item, i == sel)) c->size = i;
+                }
+                ImGui::EndCombo();
+            }
+            if (c->pack_line) wrapped(DIM, "%s", c->pack_line);
+        }
+        card_heading("Video");
+        bool fs = g_settings.fullscreen;
+        if (ImGui::Checkbox("Full screen", &fs)) {
+            g_settings.fullscreen = fs;
+            if (!getenv("LARECOMP_WINDOW") && !getenv("LARECOMP_HIDDEN")) SDL_SetWindowFullscreen(win, fs);
+            settings_save();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fills the screen. Also F11 (Cmd+Ctrl+F on a Mac) in the game.");
+#ifndef __APPLE__  // (Vulkan's present mode, as the menu's Video tab: Metal has no such choice)
+        static const char *pacing[] = {"Low latency", "V-Sync"};
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Frame pacing");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        int pr = g_settings.present == PRESENT_VSYNC ? 1 : 0;
+        if (ImGui::Combo("##pacing", &pr, pacing, 2)) {
+            g_settings.present = pr ? PRESENT_VSYNC : PRESENT_LOW_LATENCY;
+            settings_save();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("V-Sync: each frame waits for the display's refresh, the smoothest motion (the default on "
+                              "Windows). Low latency: the newest frame at each refresh, about a frame sooner.");
+#endif
+        ImGui::Unindent(16 * s);
+        ImGui::EndTable();
+    }
+    if (c->note && c->note[0]) wrapped(WARN, "%s", c->note);
+    ImGui::EndChild();
+    if (show && !strcmp(show, "card_end")) ImGui::SetScrollHereY(1.0f);
+}
+
+// The card's part of RECOMP_LAUNCHER_AUTO (tests): online=, row=<label>:<text>, switch=<label>:<0|1>, pack=<index>.
+// Nothing of a value is logged (a row may be a token).
+static void card_auto(const std::string &k, const std::string &v) {
+    GameSetupCard *c = game_setup_card();
+    if (!c) return;
+    if (k == "online") {
+        if (v == "later") c->pick = -1;
+        else if (v == "keep") c->pick = c->keep ? -2 : c->pick;
+        else if (!v.empty() && isdigit((unsigned char)v[0])) c->pick = atoi(v.c_str()) < c->n ? atoi(v.c_str()) : c->pick;
+        else
+            for (int i = 0; i < c->n; i++)
+                if (lower(c->label[i]).find(lower(v)) != std::string::npos) { c->pick = i; break; }
+        LOG("[launcher] test: card online service %d\n", c->pick);
+    } else if (k == "row" || k == "switch") {
+        size_t colon = v.find(':');
+        std::string label = v.substr(0, colon), val = colon == std::string::npos ? "" : v.substr(colon + 1);
+        if (k == "switch") {
+            for (int i = 0; i < c->nswitches; i++)
+                if (c->switches[i].value && label == c->switches[i].label) *c->switches[i].value = atoi(val.c_str()) != 0;
+            return;
+        }
+        const GameModRow *r;
+        int n = c->pick >= 0 ? game_setup_card_rows(c->pick, &r) : 0;
+        for (int i = 0; i < n; i++)
+            if (r[i].text && label == r[i].label) snprintf(r[i].text, r[i].cap, "%s", val.c_str());
+    } else if (k == "pack") {
+        int i = atoi(v.c_str());
+        if (i >= 0 && i < c->nsizes) c->size = i;
+    }
+}
+
 // ------------------------------------------------------------------ the screen
 extern "C" void launcher_run(const char *root) {
     g_root = root;
@@ -1023,6 +1200,7 @@ extern "C" void launcher_run(const char *root) {
             else if (k == "keys") g_cfg.keys = v;
             else if (k == "firmware") g_cfg.firmware = v;
             else if (k == "smm1") g_cfg.smm1 = v;
+            else card_auto(k, v);
             i = e + 1;
         }
     }
@@ -1275,6 +1453,7 @@ extern "C" void launcher_run(const char *root) {
                 if (path_row("SMM1", g_cfg.smm1, "folder with the decrypted title(s)", PICK_SMM1, true, s)) config_save();
                 status_line(sm, 130 * s);
                 ImGui::EndChild();
+                settings_card(s, win);
 #ifdef __APPLE__
                 ios_card(game_files_ok(g_root) && !fonts_needed, s);
 #endif
@@ -1332,6 +1511,7 @@ extern "C" void launcher_run(const char *root) {
                 if (autof && frame == 45 && (can_start || files_ready) && !ios_busy) go = true;  // (test: as if pressed)
                 if (go) {
                     config_save();
+                    game_setup_card_save();  // (the card's choices: only what was changed)
                     g_cancel = false;
                     g_job = 1;
                     pthread_t th;

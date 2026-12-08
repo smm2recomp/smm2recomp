@@ -211,6 +211,23 @@ static void read_fields(void) {
     if (f) fclose(f);
 }
 
+// The choices' names and the sentence under each (online_rules.h OsChoice order), shared with the setup screen's card
+// (setup_card.c), so both say the same
+const char *const os_page_label[OS_PAGE_COUNT] = {
+    [OS_OCW] = "OpenCourse World (recommended)",
+    [OS_NEXTENDO] = "Nextendo Network",
+    [OS_SERVER] = "My own course server",
+};
+const char *const os_page_line[OS_PAGE_COUNT] = {
+    [OS_OCW] = "A community Course World with about 70,000 courses; needs its domain and your token from "
+               "opencourse.world. SMM1's 100 Mario Challenge plays OpenCourse World's courses too; its runs stay on "
+               "this device.",
+    [OS_NEXTENDO] = "Course World, the Endless Challenge and Network Play on Nextendo's community servers, with a free "
+                    "account, and SMM1's 100 Mario Challenge with courses from your own play and the course pack, kept "
+                    "on this device.",
+    [OS_SERVER] = "Advanced: a course server you run yourself (its address and your token).",
+};
+
 static const char *source_words(const char *courses) {
     return !strcmp(courses, "tgrcode") ? "TGRCode's archive" : !strcmp(courses, "server") ? "your course server"
                                                                                           : "this device's own courses";
@@ -239,9 +256,7 @@ bool game_online_setup(GameOnlineSetup *out) {
     // (OpenCourse World first and pre-selected, 0.7.20: online_rules.h OsChoice. TGRCode, hidden, is none of them.)
     static GameOnlineChoice c[OS_PAGE_COUNT];
     c[OS_OCW] = (GameOnlineChoice){
-        "OpenCourse World (recommended)",
-        "A community Course World with about 70,000 courses; needs its domain and your token from opencourse.world. "
-        "SMM1's 100 Mario Challenge plays OpenCourse World's courses too; its runs stay on this device.",
+        os_page_label[OS_OCW], os_page_line[OS_OCW],
         "OpenCourse World answers Course World and SMM2's Endless Challenge through the game's own online code. Enter "
         "the domain and the personal token opencourse.world gives you (below).\n\nChallenge Modes has both: SMM2's "
         "Endless Challenge on OpenCourse World, and SMM1's 100 Mario Challenge with OpenCourse World's courses (read "
@@ -249,9 +264,7 @@ bool game_online_setup(GameOnlineSetup *out) {
         "sent to OpenCourse World.\n\nTakes effect when the game starts again.",
         ocw_status, false, false};
     c[OS_NEXTENDO] = (GameOnlineChoice){
-        "Nextendo Network",
-        "Course World, the Endless Challenge and Network Play on Nextendo's community servers, with a free account, "
-        "and SMM1's 100 Mario Challenge with courses from your own play and the course pack, kept on this device.",
+        os_page_label[OS_NEXTENDO], os_page_line[OS_NEXTENDO],
         "Nextendo Network runs community servers for Super Mario Maker 2: Course World (search, uploads, likes), the "
         "Endless Challenge and Network Play (online co-op and versus) are all theirs. It needs a free Nextendo "
         "account: sign in below (in your browser; the game never sees your password).\n\nChallenge Modes has both: "
@@ -260,8 +273,7 @@ bool game_online_setup(GameOnlineSetup *out) {
         "game makes no requests of its own to Nextendo for it).\n\nTakes effect when the game starts again.",
         nx_status, false, true};
     c[OS_SERVER] = (GameOnlineChoice){
-        "My own course server",
-        "Advanced: a course server you run yourself (its address and your token).",
+        os_page_label[OS_SERVER], os_page_line[OS_SERVER],
         "A course server of your own (mmk server, docs/self-hosting.md): its address (http://...) and your account's "
         "token (mmk register), below. Course World, the Endless Challenge and 100 Mario play its courses (the course "
         "pack isn't used with it). No Network Play.",

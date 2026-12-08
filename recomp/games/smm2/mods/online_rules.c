@@ -120,3 +120,25 @@ bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, 
                  "device's own courses until the next start. To sign in or choose another service, %s.", who, hint);
     return true;
 }
+
+// ---- the setup screen's card (online_rules.h)
+static bool answered(const char *setup) { return setup && *setup && strcmp(setup, "later"); }
+
+int os_card_pick(bool ini_found, const char *setup, int current) {
+    if (answered(setup)) return os_page_current(current) >= 0 ? current : OS_CARD_KEEP;
+    if (setup && !strcmp(setup, "later")) return OS_CARD_LATER;
+    if (os_existing_player(ini_found, setup)) return OS_CARD_KEEP;
+    return os_preselect(false, current);
+}
+
+int os_card_writes(int pick, int initial, bool ini_found, const char *setup, bool ready, bool nx_signed_in,
+                   bool other_writes, OsWrite out[OS_MAX_WRITES]) {
+    if (pick == OS_CARD_KEEP || (pick == initial && ini_found)) return 0;
+    if (pick >= 0 && pick < OS_COUNT && (pick != OS_OCW || ready)) {
+        int n = os_choice_writes((OsChoice)pick, out);
+        if (pick == OS_NEXTENDO && !nx_signed_in && n) out[n - 1].val = "later";  // (the page signs in)
+        return n;
+    }
+    if (answered(setup) || (!ini_found && other_writes)) return put(out, 0, "online_setup", "later");
+    return 0;
+}

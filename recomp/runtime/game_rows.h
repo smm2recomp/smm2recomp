@@ -105,6 +105,34 @@ bool game_course_pack(GameCoursePack *out);     // its state now (false: no pack
 void game_course_pack_set(int size, int use);   // SIZE / USE IT changed (saved at once: course_pack=, course_pack_use=)
 void game_course_pack_download(bool start);     // DOWNLOAD (true) / CANCEL DOWNLOAD (false)
 void game_course_pack_delete(void);             // DELETE: the first press arms, the second deletes
+
+// ---- The setup screen's "Online and settings" card (owner, 2026-12-08: the online service and the main settings
+// chosen before the first start; runtime/ui/launcher.mm draws it). A game's own code fills it in
+// (games/smm2/mods/setup_card.c); runtime/game_hooks.c: none, no card. Its state is the game's: the launcher changes
+// pick, the switches' values, size and the rows' text in place, and nothing is written until game_setup_card_save
+// (Set up and play / Play), which writes only what was changed - a returning player's Play changes nothing. The
+// game may not have started yet: the game reads its settings from its files, never from the running game.
+typedef struct {
+    int n;                        // the online service's choices: the first-start page's (GameOnlineSetup), in order
+    const char *const *label;     // ... their names ("OpenCourse World (recommended)")
+    const char *const *line;      // ... the page's sentence under each
+    const char *const *more;      // ... what the card adds under it ("" nothing): Nextendo's sign-in at the start
+    bool keep;                    // "Keep what I have" (-2) offered: what the player has is none of the choices
+    const char *kept;             // ... its sentence
+    const char *later;            // the sentence under "Decide when the game starts" (-1)
+    int pick;                     // the choice: 0..n-1, -1 decide when the game starts, -2 keep what I have
+    const char *link, *link_text; // a choice's web page (where OpenCourse World's domain and token come from)
+    int link_choice;              // ... which choice's
+    GameModRow *switches;         // switches (value: the game's own bools, which the launcher flips)
+    int nswitches;
+    const char *const *sizes;     // the offline course pack's sizes ("None", "10,000 courses (about 51 MB)"...)
+    int nsizes, size, suggested;  // ... how many (0: no pack in this build), the one chosen, the one to suggest
+    const char *pack_line;        // ... the sentence under it
+    const char *note;             // what the last save refused ("" nothing): a course pack that doesn't fit
+} GameSetupCard;
+GameSetupCard *game_setup_card(void);  // NULL: no card
+int game_setup_card_rows(int choice, const GameModRow **out);  // a choice's own fields (text rows) while it is picked
+void game_setup_card_save(void);
 #ifdef __cplusplus
 }
 #endif

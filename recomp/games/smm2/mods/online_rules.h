@@ -90,3 +90,33 @@ int os_current(int backend_setting, const char *courses, bool courses_set, const
 // archive has stopped answering for days at a time).
 // Returns false (out untouched) when there is nothing to say. hint: where the menu's Online tab is.
 bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, const char *hint, char *out, size_t cap);
+
+// ---- The setup screen's "Online and settings" card (runtime/ui/launcher.mm, before the game starts; owner,
+// 2026-12-08: "have the most useful settings show up ... including setting up OCW from the start"). It offers the
+// page's choices, plus "Decide when the game starts" (OS_CARD_LATER) and, for a player who has something none of them
+// is, "Keep what I have" (OS_CARD_KEEP). A choice there writes what the page would, so the page doesn't show again -
+// except Nextendo Network before its account is signed in (the sign-in is on the page) and "Decide when the game
+// starts".
+#define OS_CARD_LATER (-1)
+#define OS_CARD_KEEP (-2)
+
+// The choice the card opens with: what smm2mods.ini says now (ini_found: it is there; setup: online_setup= as read;
+// current: os_current's answer). Answered: the choice in use, else "Keep what I have" (TGRCode, "kept", "never" with
+// none of the choices); online_setup=later: "Decide when the game starts"; a player from before the page: "Keep what I
+// have" (the page offers it to them first too); a new player (no smm2mods.ini): the recommended one, OpenCourse World.
+int os_card_pick(bool ini_found, const char *setup, int current);
+
+// What the card's choice writes into smm2mods.ini (online_setup= last; 0: nothing), when the player presses Set up
+// and play / Play. pick: the card's choice now; initial: os_card_pick's; ready: the choice's own fields are filled
+// in (OpenCourse World: the domain and the token; the others: true, as on the page); nx_signed_in: a Nextendo
+// account is signed in already; other_writes: the card writes other settings into smm2mods.ini too.
+//   - unchanged with an smm2mods.ini there (a returning player): nothing, whatever it is
+//   - "Keep what I have": nothing
+//   - a choice (ready): what the page writes (os_choice_writes) - Nextendo without an account with online_setup=later,
+//     so the page shows at the start for the sign-in, with Nextendo picked (os_preselect: the one in use)
+//   - "Decide when the game starts", or OpenCourse World without its domain and token: online_setup=later for a
+//     player who had answered (the page shows again); for a new player only when other settings create the
+//     smm2mods.ini (without online_setup= they would be taken for one from before the page, os_existing_player);
+//     nothing for a player from before the page (the page shows, with "Keep what I have", as before)
+int os_card_writes(int pick, int initial, bool ini_found, const char *setup, bool ready, bool nx_signed_in,
+                   bool other_writes, OsWrite out[OS_MAX_WRITES]);

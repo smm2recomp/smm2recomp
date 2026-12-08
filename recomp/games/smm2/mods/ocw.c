@@ -465,22 +465,30 @@ static void config_save(void) {
 // Turning OCW on is the Online section's job (runtime/ui/online_rows.mm: "Online backend", from
 // net_backend_options), not a switch of ours - two ways to choose a backend could disagree.
 static bool rows_read;  // the config has been read into the buffers for the menu
+static char rows_text[sizeof g_ocw.domain + sizeof g_ocw.token + sizeof g_ocw.ip + 2];  // ... what it held (the card)
 
-static int rows_from(GameModRow *out, int room, bool title);
+static void rows_load(void) {
+    if (rows_read) return;
+    rows_read = true;
+    config_load();  // (its complaints ignored: empty fields are fine here)
+    snprintf(rows_text, sizeof rows_text, "%s\n%s\n%s", g_ocw.domain, g_ocw.token, g_ocw.ip);
+}
+
+static int rows_from(GameModRow *out, int room, bool title, bool card);
 int ocw_rows(GameModRow *out, int room) {
     if (net_backend_setting() != NET_BACKEND_OCW) return 0;  // (only with OpenCourse World chosen: owner, 2026-10-30)
-    return rows_from(out, room, true);
+    return rows_from(out, room, true, false);
 }
 // ... the same fields on the first-start Online service page (online_setup.c), whatever is chosen yet, under its
 // OpenCourse World choice (no section title)
-int ocw_setup_rows(GameModRow *out, int room) { return rows_from(out, room, false); }
+int ocw_setup_rows(GameModRow *out, int room) { return rows_from(out, room, false, false); }
 bool ocw_configured(void) {  // (the domain and the token are both set)
-    if (!rows_read) rows_read = true, config_load();
+    rows_load();
     return g_ocw.domain[0] && g_ocw.token[0];
 }
 
-static int rows_from(GameModRow *out, int room, bool title) {
-    if (!rows_read) rows_read = true, config_load();  // (ignores its own complaints: empty fields are fine here)
+static int rows_from(GameModRow *out, int room, bool title, bool card) {
+    rows_load();
     // (named fields, not positions: the row struct is shared and has grown once already)
     static const GameModRow rows[] = {
         {.label = "OpenCourse World"},  // (a section title: no value, no text)
@@ -500,10 +508,33 @@ static int rows_from(GameModRow *out, int room, bool title) {
          .text = g_ocw.token, .cap = sizeof g_ocw.token, .hint = "not set", .secret = true,
          .max_len = OCW_TOKEN_LEN},
     };
+    if (card) {  // (the domain and the token: the address is for a self-hosted OCW, in the menu's rows)
+        if (room < 2) return 0;
+        out[0] = rows[1], out[1] = rows[3];
+        return 2;
+    }
     int first = title ? 0 : 1, n = (int)(sizeof rows / sizeof *rows) - first;
     if (room < n) return 0;
     for (int i = 0; i < n; i++) out[i] = rows[first + i];
     return n;
+}
+
+// The setup screen's card (setup_card.c): the domain and the token, before the game has started - so nothing here
+// asks the network settings (ocw_rows_changed does, for its log line), which would read them before the card has
+// written its choice. Saved when the player presses Set up and play / Play, through the same file.
+int ocw_card_rows(GameModRow *out, int room) { return rows_from(out, room, false, true); }
+bool ocw_card_save(void) {  // (false: nothing changed since the file was read or written)
+    if (!rows_read) return false;  // (its fields were never shown: another service was picked from the start)
+    char now[sizeof rows_text];
+    for (char *p = g_ocw.domain + strlen(g_ocw.domain); p > g_ocw.domain && p[-1] == ' ';) *--p = 0;
+    for (char *p = g_ocw.token + strlen(g_ocw.token); p > g_ocw.token && p[-1] == ' ';) *--p = 0;
+    snprintf(now, sizeof now, "%s\n%s\n%s", g_ocw.domain, g_ocw.token, g_ocw.ip);
+    if (!strcmp(now, rows_text)) return false;
+    config_save();
+    snprintf(rows_text, sizeof rows_text, "%s", now);
+    if (g_ocw.token[0] && strlen(g_ocw.token) != OCW_TOKEN_LEN)
+        LOG("[ocw] the token is %zu characters; OCW's are %d - check it\n", strlen(g_ocw.token), OCW_TOKEN_LEN);
+    return true;
 }
 
 void ocw_rows_changed(void) {
