@@ -15,6 +15,7 @@
 #include "mod.h"
 #include "../../../runtime/net/json.h"
 #include "course_preload.h"
+#include "endless_history.h"
 #include "hundred.h"
 #include "hundred_unlocks.h"
 #include "smm1/smm1_data.h"
@@ -488,27 +489,100 @@ WRAPPER(get_status, 0x14ec2d0) {
     finish(c, no, true, 0);
 }
 
-// (the UI cache: Cache +0x15e598 holds the menu's copy of the records [obs 0x7101520fd0])
+// (the UI cache: Cache +0x15e598 holds the menu's copy of the records [obs 0x7101520fd0], +0x15e5a0 its copy of the
+// history rings, NetObj's layout [obs 0x7101521950])
 #define UI_CACHE MAIN_ADDR(0x2c115e0)
-// A Challenge Modes switch: the run records again as the other mode sees them (the game's and the menu's copies).
+#define UI_HISTORY 0x15e5a0
+
+// ---- the history rings (the map's dots; with a run's record, what makes the menu show Continue: endless_history.h)
+
+// Each mode's histories as last known (index: difficulty, then 1 for 100 Mario's), so a Challenge Modes switch puts
+// the other mode's in the rings at once (#67). Under state_lock.
+static struct endless_history hist[4][2];
+
+// A ring (entries, +8 capacity, +0xc head, +0x10 count; 0x18-byte entries) of NetObj or of the UI cache: 0 if the game
+// hasn't made it
+static uint64_t netobj_ring(uint64_t no, uint32_t d) {
+    uint64_t r = no ? no + NO_HISTORY + (uint64_t)HISTORY_STRIDE * d : 0;
+    return r && g64(r) && g32(r + 8) ? r : 0;
+}
+static uint64_t cache_ring(uint32_t d) {
+    uint64_t cache = g64(UI_CACHE), r = cache ? cache + UI_HISTORY + (uint64_t)HISTORY_STRIDE * d : 0;
+    return r && g64(r) && g32(r + 8) ? r : 0;
+}
+
+static void ring_read(uint64_t ring, struct endless_history *h) {
+    uint32_t cap = g32(ring + 8), head = g32(ring + 0xc), count = g32(ring + 0x10);
+    h->known = true, h->n = 0;
+    for (uint32_t i = count > cap ? count - cap : 0; i < count && h->n < ENDLESS_HISTORY; i++) {
+        uint64_t p = g64(ring) + 0x18ull * ((head + i) % cap);
+        struct endless_entry *e = &h->e[h->n++];
+        e->id = g64(p), e->result = g32(p + 8), e->seq = g32(p + 0xc), e->style = g8(p + 0x10), e->theme = g8(p + 0x11);
+    }
+}
+
+static void ring_write(uint64_t ring, const struct endless_history *h) {
+    uint32_t cap = g32(ring + 8), n = h->known ? h->n : 0, first = n > cap ? n - cap : 0;
+    s64(ring + 0xc, 0);  // head 0, count 0
+    for (uint32_t i = first; i < n; i++) {
+        uint64_t p = g64(ring) + 0x18ull * (i - first);
+        const struct endless_entry *e = &h->e[i];
+        s64(p, e->id), s32(p + 8, e->result), s32(p + 0xc, e->seq), s8(p + 0x10, e->style), s8(p + 0x11, e->theme);
+    }
+    s32(ring + 0x10, n - first);
+}
+
+// The server's answer to /api/endless/<d>/history (404: no run, no history; no answer: not known)
+static void history_parse(Json *j, int st, struct endless_history *h) {
+    Json *list = json_get(j, "history");
+    size_t n = json_len(list), first = n > ENDLESS_HISTORY ? n - ENDLESS_HISTORY : 0;
+    h->known = j != NULL || st == 404, h->n = 0;
+    for (size_t i = first; i < n; i++) {
+        Json *e = json_at(list, i);
+        uint32_t id;
+        if (!code_to_data_id(json_str(json_get(e, "code"), ""), &id)) continue;
+        h->e[h->n++] = (struct endless_entry){
+            .id = id,
+            .result = strcmp(json_str(json_get(e, "result"), ""), "clear") ? 1 : 0,  // 0 clear, 1 skip [inf]
+            .seq = (uint32_t)json_num(json_get(e, "seq"), 0),
+            .style = (uint8_t)style_index(json_str(json_get(e, "style"), "")),
+            .theme = (uint8_t)json_num(json_get(e, "theme"), 0),
+        };
+    }
+}
+
+// A Challenge Modes switch: the run records again as the other mode sees them (the game's and the menu's copies), and
+// the history rings with them: the menu shows Continue from the ring, which the switch didn't change before (#67).
 void endless_apply_mode(void) {
     uint64_t no = netobj(), cache = g64(UI_CACHE);
+    int to = hundred_rules();
     for (uint32_t d = 0; d < 4; d++) {
         if (no && g64(no + NO_RECORDS) && d < g32(no + NO_RECORDS_COUNT)) write_record(record(no, d), d);
         if (cache && g64(cache + 0x15e598) && d < g32(cache + 0x15e590))
             write_record(g64(cache + 0x15e598) + 0x38ull * d, d);
+        uint64_t cr = cache_ring(d), nr = netobj_ring(no, d);
+        struct endless_history shown = {0};
+        if (cr) ring_read(cr, &shown);
+        uint32_t was = shown.n;
+        pthread_mutex_lock(&state_lock);
+        endless_history_switch(hist[d], &shown, to);
+        pthread_mutex_unlock(&state_lock);
+        if (cr) ring_write(cr, &shown);
+        if (nr) ring_write(nr, &shown);
+        if (cr && (was || shown.n))
+            MLOG("history %s: the menu's ring had %u entries (%s's), now %u (%s's)\n", DIFF[d], was,
+                 to ? "SMM2" : "100 Mario", shown.n, to ? "100 Mario" : "SMM2");
     }
 }
 
-// Whether SMM2's Endless menu shows Continue for difficulty d, from the menu's copy of the record: a run that can go
-// on (+0x04 state 1 or 2) with lives (+0x30) and a history, i.e. a course cleared (+0x2c) [inf: a run with lives
-// and no clear shows New Game alone, research/specs/endless-challenge.md 1.2]. -1: no copy yet.
+// Whether SMM2's Endless menu shows Continue for difficulty d, from the menu's copies of the record and the history
+// ring, by the menu's own rule (endless_history.h). -1: no copy yet.
 int endless_menu_offers_continue(int d) {
     uint64_t cache = g64(UI_CACHE);
     if (d < 0 || d > 3 || !cache || !g64(cache + 0x15e598) || (uint32_t)d >= g32(cache + 0x15e590)) return -1;
-    uint64_t r = g64(cache + 0x15e598) + 0x38ull * (uint32_t)d;
-    uint32_t state = g32(r + 0x04);
-    return (state == 1 || state == 2) && g8(r + 0x30) != 0 && g32(r + 0x2c) != 0;
+    uint64_t r = g64(cache + 0x15e598) + 0x38ull * (uint32_t)d, ring = cache_ring((uint32_t)d);
+    uint32_t history = ring ? g32(ring + 0x10) : 0;
+    return endless_continue_shown(g32(r + 0x04), g8(r + 0x30), g8(r + 0x28), history);
 }
 
 // ---- the next course, known before the game asks for it (the flow's start card shows it, as SMM1's does): the
@@ -628,38 +702,30 @@ WRAPPER(init_run, 0x14ece20) {
 // ---- GetEndlessModePlayInfo: the history rings (the map's dots)
 
 WRAPPER(get_play_info, 0x14ed750) {
-    Json *h[4] = {0};
-    for (int d = 0; d < 4; d++) {
-        char path[64];
-        snprintf(path, sizeof path, "/api/endless/%s/history?ruleset=%s", DIFF[d], RULESET());
-        int st;
-        h[d] = srv_call("GET", path, NULL, &st);  // (404: no run on that difficulty)
-    }
-    netobj_lock(c);
-    for (int d = 0; d < 4; d++) {
-        uint64_t ring = no + NO_HISTORY + (uint64_t)HISTORY_STRIDE * d;
-        uint64_t entries = g64(ring);
-        uint32_t cap = g32(ring + 8);
-        s64(ring + 0xc, 0);  // head 0, count 0
-        Json *list = json_get(h[d], "history");
-        size_t n = json_len(list), first = n > cap ? n - cap : 0;
-        uint32_t count = 0;
-        for (size_t i = first; i < n && entries; i++) {
-            Json *e = json_at(list, i);
-            uint32_t id;
-            if (!code_to_data_id(json_str(json_get(e, "code"), ""), &id)) continue;
-            uint64_t p = entries + 0x18ull * count++;
-            s64(p, id);
-            s32(p + 8, strcmp(json_str(json_get(e, "result"), ""), "clear") ? 1 : 0);  // 0 clear, 1 skip [inf]
-            s32(p + 0xc, (uint32_t)json_num(json_get(e, "seq"), 0));
-            extern int style_index(const char *);
-            s8(p + 0x10, (uint8_t)style_index(json_str(json_get(e, "style"), "")));
-            s8(p + 0x11, (uint8_t)json_num(json_get(e, "theme"), 0));
+    // (with 100 Mario offered, the other mode's histories too: a Challenge Modes switch puts them in the rings, #67)
+    int cur = hundred_rules();
+    bool both = mod_hundred_offered();
+    for (int m = 0; m < 2; m++) {
+        if (m != cur && !both) continue;
+        for (int d = 0; d < 4; d++) {
+            char path[64];
+            snprintf(path, sizeof path, "/api/endless/%s/history?ruleset=%s", DIFF[d], m ? "hundred" : "smm2");
+            int st = 0;
+            Json *j = srv_call("GET", path, NULL, &st);  // (404: no run on that difficulty)
+            pthread_mutex_lock(&state_lock);
+            history_parse(j, st, &hist[d][m]);
+            pthread_mutex_unlock(&state_lock);
+            json_free(j);
         }
-        s32(ring + 0x10, count);
     }
+    static struct endless_history now[4];  // (this request's thread alone)
+    pthread_mutex_lock(&state_lock);
+    for (int d = 0; d < 4; d++) now[d] = hist[d][cur];
+    pthread_mutex_unlock(&state_lock);
+    netobj_lock(c);
+    for (uint32_t d = 0; d < 4; d++)
+        if (netobj_ring(no, d)) ring_write(netobj_ring(no, d), &now[d]);
     netobj_unlock(c);
-    for (int d = 0; d < 4; d++) json_free(h[d]);
     finish(c, no, true, 0);
 }
 

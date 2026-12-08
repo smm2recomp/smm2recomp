@@ -642,6 +642,14 @@ test-hundred-unlocks: build/test_hundred_unlocks
 	./build/test_hundred_unlocks
 .PHONY: test-hundred-unlocks
 
+# The Endless menu's history rings across a Challenge Modes switch (games/smm2/mods/endless_history.h), no game files
+build/test_endless_history: tools/test_endless_history.c games/smm2/mods/endless_history.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_endless_history.c
+test-endless-history: build/test_endless_history
+	./build/test_endless_history
+.PHONY: test-endless-history
+
 # The game code build's compiler count and its crash rule (runtime/build_jobs.h), no game files
 build/test_build_jobs: tools/test_build_jobs.c runtime/build_jobs.h
 	@mkdir -p build
