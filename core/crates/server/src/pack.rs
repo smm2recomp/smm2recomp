@@ -1392,6 +1392,16 @@ impl Pack {
             st.error.clear();
             st.fatal = false;
         }
+        if courses > old {
+            // (a page skipped because its band had its share - no piece - is looked at again: a size
+            // grown inside one unit, e.g. 300 to 1000 through /api/pack, raises the share of a unit
+            // already done; one whose band still has its share is skipped again with no request)
+            for p in st.plan.pages.iter_mut() {
+                if p.done && p.piece.is_empty() {
+                    p.done = false;
+                }
+            }
+        }
         sh.save(&st)
     }
 
@@ -2823,6 +2833,29 @@ mod tests {
         finish(&p, 60);
         assert_eq!(p.status().state, PackState::Ready);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grows_inside_one_unit_by_the_pages_it_skipped() {
+        // (integration: a 300-course pack grown to 1000 - the same unit - got no more courses)
+        let m = mock::start();
+        let dir = tmp("inunit");
+        let p = open(&dir, &m);
+        p.configure(300, PackUse::Fallback).unwrap();
+        finish(&p, 60);
+        let have1 = p.status().have;
+        assert!((300..700).contains(&have1), "{have1}");
+        p.configure(1000, PackUse::Fallback).unwrap();
+        finish(&p, 60);
+        let all = page_urls(&m.script);
+        assert_eq!(
+            all.iter().collect::<HashSet<_>>().len(),
+            all.len(),
+            "no page twice"
+        );
+        let have2 = p.status().have;
+        assert!(have2 >= 950, "{have1} then {have2}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
