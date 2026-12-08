@@ -27,6 +27,7 @@ bool endless_run_complete(uint32_t d);
 int style_index(const char *s);
 bool bridge_take_start_over(void);  // bridge.c: the life being posted is a Start Over from the pause
 void endless_prefetch(int d);
+void endless_warm_up(int d, const char *why);
 
 static const char *const DIFF[4] = {"easy", "normal", "expert", "super_expert"};
 
@@ -312,8 +313,14 @@ void mod_account_info(char *name, size_t cap, uint32_t best[4]) {
 // virtual +0x140 (on, at once), as the page's Appear does for its first tab (layout +0x268: the tabs from entry 2,
 // main+0x1a24710) [obs]. Run as it was (v0.7.6) the chosen tab's handler changed nothing, no difficulty change came,
 // and the menu stopped answering with the locked tab shown chosen, taps and buttons alike [obs, #77].
+// A tab that opens (any of the four) also warms that difficulty up (endless_warm_up: the hub tops its stock up and the
+// run's next course is fetched ahead), so the first course after a change of difficulty doesn't wait either.
 static void tab_handler(Cpu *c, int d, uint64_t addr) {
-    if (!mod_hundred() || difficulty_open(d)) { guest_call_orig(c, addr); return; }
+    if (!mod_hundred() || difficulty_open(d)) {
+        guest_call_orig(c, addr);
+        endless_warm_up(d, "difficulty tab");
+        return;
+    }
     static const char *const names[4] = {"Easy", "Normal", "Expert", "Super Expert"};
     static const uint64_t handlers[4] = {0x1a22260, 0x1a22320, 0x1a223e0, 0x1a224a0};
     int32_t cur = (int32_t)g32(MAIN_ADDR(0x2c3f618));
@@ -331,6 +338,8 @@ static void tab_handler(Cpu *c, int d, uint64_t addr) {
         guest_call(c, g64(g64(btn) + 0x140));
     }
 }
+static void tab_easy(Cpu *c) { tab_handler(c, 0, MAIN_ADDR(0x1a22260)); }
+static void tab_normal(Cpu *c) { tab_handler(c, 1, MAIN_ADDR(0x1a22320)); }
 static void tab_expert(Cpu *c) { tab_handler(c, 2, MAIN_ADDR(0x1a223e0)); }
 static void tab_super_expert(Cpu *c) { tab_handler(c, 3, MAIN_ADDR(0x1a224a0)); }
 
@@ -465,6 +474,8 @@ static void wrapper_after(Cpu *c, const char *name, uint64_t off, uint64_t no, u
     if (off == 0x14dbae0) reserve_park(c, no, false);
     if (native && off == 0x14de010) ocw_preload_after((uint32_t)g64(no + NO_DL_ID), ok);
     if (native && ok && mod_part()) harvest(off, no);
+    if (native && off == 0x14ecf30 && ok) cp_object_started((uint32_t)g64(no + NO_COURSE_ID));  // (get_object's check)
+    if (off == 0x14ec2d0) endless_warm_up(-1, "Challenge Modes");  // (its status: the records the menu opens on)
     if (off == 0x14d8550 && g32(no + NO_SEARCH_TYPE) == 0xE && ok) capture_list(c, no);
     else if (off == 0x14d8550) cp_clear("Course World"), endless_reserve_drop("Course World");  // (Endless was left)
     if (off == 0x14ed360 || off == 0x14ed4a0) {
@@ -748,10 +759,12 @@ static Json *next_courses(const char *path) {
     return j;
 }
 
-static void *prefetch_thread(void *arg) {
-    int d = (int)(intptr_t)arg;
+// The run's next course (the server's queue head) on difficulty d of ruleset rs: its name for the credits, its
+// shaders, the run's current course (the mode played now only) and its file (the preload)
+static void next_course_ahead(int d, const char *rs) {
+    bool now = !strcmp(rs, RULESET());
     char path[96];
-    snprintf(path, sizeof path, "/api/endless/%s/next?count=1&ruleset=%s", DIFF[d], RULESET());
+    snprintf(path, sizeof path, "/api/endless/%s/next?count=1&ruleset=%s", DIFF[d], rs);
     Json *j = next_courses(path);
     Json *m = json_at(json_get(j, "courses"), 0);
     uint32_t id;
@@ -762,12 +775,20 @@ static void *prefetch_thread(void *arg) {
         extern void smm2_shader_hint_course(const char *style, int theme_main, int theme_sub);  // (shader_rank.c)
         smm2_shader_hint_course(json_str(json_get(m, "style"), ""), (int)json_num(json_get(m, "theme"), 0), -1);
         pthread_mutex_lock(&state_lock);
-        if (!runs[d].started) runs[d].current = id;
+        if (now && !runs[d].started) runs[d].current = id;
         note_dealt(id);
         pthread_mutex_unlock(&state_lock);
         MLOG("next course (%s): %s %s\n", DIFF[d], json_str(json_get(m, "code"), ""), json_str(json_get(m, "name"), ""));
+        // (its file too, before the game asks for its list: the first course of a run, New Game or Continue, and after
+        // the warm-up, comes from the preload; a course already held or under way isn't fetched again)
+        if (g_mod.preload && cp_want(id, CP_PLAIN, server_fetch))
+            MLOG("preload %s: the run's next course\n", json_str(json_get(m, "code"), ""));
     }
     json_free(j);
+}
+
+static void *prefetch_thread(void *arg) {
+    next_course_ahead((int)(intptr_t)arg, RULESET());
     return NULL;
 }
 
@@ -776,6 +797,70 @@ void endless_prefetch(int d) {
     pthread_t th;
     pthread_create(&th, NULL, prefetch_thread, (void *)(intptr_t)d);
     pthread_detach(th);
+}
+
+// ---- the warm-up (0.7.20, recomp/docs/course-supply.md I2): as Challenge Modes opens (its status request) and as a
+// difficulty's tab opens, the built-in server (the hub) is told (POST /api/hub/warm?d=&ruleset=: it tops up that
+// difficulty's stock of held courses and holds the run's first batch), and with a run going its next course's file is
+// fetched ahead (prefetch_thread's cp_want), so the first course of the session is as quick as the ones after it.
+// Only with the hub answering 100 Mario's courses (courses=local / tgrcode, or split mode); never with the player's own
+// server (it has no such route). A route the hub doesn't have yet (404 / 501) isn't asked again this session. d < 0:
+// the difficulty the menu is on (the last one played).
+static volatile bool warm_unknown;  // (the hub answered 404 / 501)
+
+typedef struct { int d; bool hundred; } WarmJob;
+
+static void *warm_thread(void *arg) {
+    WarmJob job = *(WarmJob *)arg;
+    free(arg);
+    srv_quiet_thread();
+    const char *rs = job.hundred ? "hundred" : "smm2";
+    char path[96];
+    int st = 0;
+    if (!warm_unknown) {
+        snprintf(path, sizeof path, "/api/hub/warm?d=%s&ruleset=%s", DIFF[job.d], rs);
+        Json *j = srv_call("POST", path, "{}", &st);
+        if (st == 404 || st == 501) {
+            warm_unknown = true;
+            MLOG("warm-up: the built-in server has no warm-up yet (HTTP %d): the run's next course only\n", st);
+        } else if (j) {
+            MLOG("warm-up (%s, %s): %d courses held ahead\n", DIFF[job.d], rs,
+                 (int)json_num(json_get(j, "held_ahead"), 0));
+        }
+        json_free(j);
+    }
+    // (the run's next course: only when the slot has a run that can go on, so /next deals nothing for a run not there)
+    Json *s = srv_call("GET", "/api/endless", NULL, &st);
+    Json *run = json_get(json_get(s, job.hundred ? "hundred_runs" : "runs"), DIFF[job.d]);
+    bool going = json_bool(json_get(run, "active"), false) && !json_bool(json_get(run, "complete"), false);
+    json_free(s);
+    if (going) next_course_ahead(job.d, rs);
+    return NULL;
+}
+
+void endless_warm_up(int d, const char *why) {
+    if (!mod_challenge()) return;  // (Challenge Modes all the service's: nothing of ours to warm)
+    bool split = mod_challenge() == 2;
+    bool hub = split || !strcmp(g_mod.courses, "local") || !strcmp(g_mod.courses, "tgrcode");
+    if (!hub) return;
+    if (d < 0) {
+        int32_t m = (int32_t)g32(MAIN_ADDR(0x2c3f618));  // (the menu's difficulty: tab_handler)
+        d = last_search_d >= 0 ? last_search_d : m >= 0 && m <= 3 ? m : 0;
+    }
+    if (d > 3) return;
+    bool hundred = split || hundred_rules();  // (split: the hub has only the 100 Mario part)
+    // (once per difficulty and mode in 20 s: the status is asked again on the way back from a run, a tab twice)
+    static uint64_t last[4][2];
+    uint64_t now = plat_now_ns();
+    if (last[d][hundred] && now - last[d][hundred] < 20000000000ull) return;
+    last[d][hundred] = now;
+    MLOG("warm-up: %s, %s (%s)\n", DIFF[d], hundred ? "100 Mario" : "SMM2's rules", why);
+    WarmJob *job = malloc(sizeof *job);
+    if (!job) return;
+    job->d = d, job->hundred = hundred;
+    pthread_t th;
+    if (pthread_create(&th, NULL, warm_thread, job) == 0) pthread_detach(th);
+    else free(job);
 }
 
 // A run the flow starts (hundred_run_start): a new one has the start lives at once (the status the start card reads
@@ -1434,6 +1519,31 @@ WRAPPER(get_course_file, 0x14de010, answers_course(g64(no_ + NO_DL_ID))) {
     finish(c, no, true, 0);
 }
 
+// GetObject on OCW's own SMM2 Endless: a file the preload holds answers it before the game's own request
+// (ocw_object_from_cache, course_preload.h cp_object_take: OCW's PrepareGetObject only names the file's URL). Never
+// for a request the mod answers (get_course_file's own path, CP_PLAIN) nor in the 100 Mario part. The file is the one
+// the game's own GET of /level_data would bring (0x5c000 bytes, checked by cp_valid), so it goes in as it is.
+uint8_t *ocw_object_from_cache(uint32_t id, size_t *len);  // ocw.c
+
+static void get_object(Cpu *c) {
+    uint64_t no = c->x[0], t0 = plat_now_ns(), id = g64(no + NO_DL_ID), dest = g64(no + NO_DL_BUFFER);
+    size_t len = 0;
+    uint8_t *f = !mod_hundred() && !mod_hundred_rules() && dest && id ? ocw_object_from_cache((uint32_t)id, &len) : NULL;
+    if (!f || len != FILE_SIZE) {
+        free(f);
+        get_course_file(c);
+        return;
+    }
+    memcpy((void *)(uintptr_t)dest, f, FILE_SIZE);
+    supply_harvest_file(id, f, len);  // (as the game's own download would be: WP1's harvest)
+    free(f);
+    finish(c, no, true, 0);
+    char code[12];
+    code_of(id, code);
+    MLOG("timing: get_course_file %s: %llu ms, status 0 (the preload's, no request) @%.3f\n", code,
+         (unsigned long long)((plat_now_ns() - t0) / 1000000), t_since(t0));
+}
+
 // ---- StartEndlessModeCourse: posted when a new course starts, and again during a miss demo (the life it costs).
 // The first post for a course is the start; another post for the same course before its result is a miss.
 
@@ -1734,13 +1844,15 @@ void endless_register(void) {
     hle_override(MAIN_ADDR(0x1bbb3f0), slide_pass_enter, "mod: Endless play cSlidePass (timing)");
     hle_override(MAIN_ADDR(0x1bb9a10), play_scene_exit, "mod: Endless play scene exit (timing)");
     hle_override(MAIN_ADDR(0x14ec2d0), get_status, "mod: GetEndlessModeStatus");
+    hle_override(MAIN_ADDR(0x1a22260), tab_easy, "mod: Endless tab Easy");
+    hle_override(MAIN_ADDR(0x1a22320), tab_normal, "mod: Endless tab Normal");
     hle_override(MAIN_ADDR(0x1a223e0), tab_expert, "mod: Endless tab Expert");
     hle_override(MAIN_ADDR(0x1a224a0), tab_super_expert, "mod: Endless tab Super Expert");
     hle_override(MAIN_ADDR(0x14ece20), init_run, "mod: InitEndlessMode");
     hle_override(MAIN_ADDR(0x14ed750), get_play_info, "mod: GetEndlessModePlayInfo");
     hle_override(MAIN_ADDR(0x14eddc0), get_rank, "mod: GetEndlessModeRank");
     hle_override(MAIN_ADDR(0x14d8550), search_courses, "mod: SearchCourses (Endless)");
-    hle_override(MAIN_ADDR(0x14de010), get_course_file, "mod: GetObject (course file)");
+    hle_override(MAIN_ADDR(0x14de010), get_object, "mod: GetObject (course file)");
     hle_override(MAIN_ADDR(0x14ec0d0), course_list_info, "mod: course list info");
     hle_override(MAIN_ADDR(0x14f17a0), id_check, "mod: id check");
     hle_override(MAIN_ADDR(0x14e8ec0), course_comments, "mod: course comments");

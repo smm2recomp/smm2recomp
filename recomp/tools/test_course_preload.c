@@ -1,5 +1,6 @@
 // Unit tests for the next-course preload's rules (games/smm2/mods/course_preload.c): which courses are fetched, what
-// is served, joining a fetch under way, invalidation, age, the game's HTTP request answered from the cache.
+// is served, joining a fetch under way, invalidation, age, the game's HTTP request answered from the cache, the warm-up's
+// course before any list, the game's whole GetObject answered from the cache and its safety check (0.7.20).
 // usage: make test-course-preload
 #include <pthread.h>
 #include <stdarg.h>
@@ -130,10 +131,12 @@ static void test_next_in_list(void) {
     reset();
     cp_set_list(L10, 10, 0);
     CHECK("next known", cp_next_known(101) && cp_next_known(109) && !cp_next_known(110) && !cp_next_known(5));
+    CHECK("depth 3, 5 slots", CP_DEPTH == 3 && CP_SLOTS == 5);
     CHECK("after listed", cp_after(101, CP_FILE, fetch_file));
     cp_idle();
-    CHECK("two ahead", cp_state(102, CP_FILE) == CP_READY && cp_state(103, CP_FILE) == CP_READY);
-    CHECK("not three", cp_state(104, CP_FILE) == CP_NONE && fetches == 2);
+    CHECK("three ahead", cp_state(102, CP_FILE) == CP_READY && cp_state(103, CP_FILE) == CP_READY &&
+                         cp_state(104, CP_FILE) == CP_READY);
+    CHECK("not four", cp_state(105, CP_FILE) == CP_NONE && fetches == 3);
     uint8_t *d;
     size_t n;
     int w;
@@ -141,13 +144,14 @@ static void test_next_in_list(void) {
     free(d);
     CHECK("taken once", cp_take(102, CP_FILE, 0, &d, &n, &w) == CP_MISS && !d);
     CHECK("no wait on a hit", released == 0);
-    cp_after(102, CP_FILE, fetch_file);  // (103 held already: only 104 more)
+    cp_after(102, CP_FILE, fetch_file);  // (103 and 104 held already: only 105 more)
     cp_idle();
-    CHECK("moves on", fetches == 3 && cp_state(104, CP_FILE) == CP_READY && cp_held() == 2);
-    cp_after(104, CP_FILE, fetch_file);  // (a skip past 103: it goes, 105 and 106 come)
+    CHECK("moves on", fetches == 4 && cp_state(105, CP_FILE) == CP_READY && cp_held() == 3);
+    cp_after(104, CP_FILE, fetch_file);  // (a skip past 103: it and 104 go, 106 and 107 come)
     cp_idle();
-    CHECK("passed ones go", cp_state(103, 0) == CP_NONE);
-    CHECK("next two", cp_state(105, 0) == CP_READY && cp_state(106, 0) == CP_READY);
+    CHECK("passed ones go", cp_state(103, 0) == CP_NONE && cp_state(104, 0) == CP_NONE);
+    CHECK("next three", cp_state(105, 0) == CP_READY && cp_state(106, 0) == CP_READY && cp_state(107, 0) == CP_READY);
+    CHECK("each once", fetches == 6);
     CHECK("not listed", !cp_after(999, CP_FILE, fetch_file));
     cp_after(109, CP_FILE, fetch_file);
     cp_idle();
@@ -161,7 +165,7 @@ static void test_new_list(void) {
     cp_after(101, CP_PLAIN, fetch_plain);
     cp_want(201, CP_PLAIN, fetch_plain);  // (our server's queue: the next list's first, not in this list)
     cp_idle();
-    CHECK("three held", cp_held() == 3);
+    CHECK("four held", cp_held() == 4);
     uint32_t next[3] = {201, 202, 203};
     cp_set_list(next, 3, 1);
     CHECK("new list keeps its own", cp_held() == 1 && cp_state(201, CP_PLAIN) == CP_READY);
@@ -176,7 +180,8 @@ static void test_join(void) {
     cp_set_list(L10, 10, 0);
     cp_after(101, CP_FILE, fetch_gated);
     gate_wait_entered();
-    CHECK("loading", cp_state(102, CP_FILE) == CP_LOADING && cp_state(103, CP_FILE) == CP_QUEUED);
+    CHECK("loading", cp_state(102, CP_FILE) == CP_LOADING && cp_state(103, CP_FILE) == CP_QUEUED &&
+                     cp_state(104, CP_FILE) == CP_QUEUED);
     pthread_t th;
     pthread_create(&th, NULL, open_later, (void *)(intptr_t)200);
     uint8_t *d;
@@ -187,15 +192,15 @@ static void test_join(void) {
     CHECK("joined", how == CP_JOINED && d && file_id(d) == 102 && w >= 150 && w < 4000);
     free(d);
     CHECK("core given up once", released == 1 && reacquired == 1);
-    CHECK("one fetch each", (cp_idle(), fetches == 2));
+    CHECK("one fetch each", (cp_idle(), fetches == 3));
     // a queued one (not started yet) is joined too
     gate(0);
-    cp_after(103, CP_FILE, fetch_gated);  // (104 and 105)
+    cp_after(103, CP_FILE, fetch_gated);  // (104 held: 105 and 106)
     gate_wait_entered();
     pthread_create(&th, NULL, open_later, (void *)(intptr_t)100);
-    how = cp_take(105, CP_FILE, 5000, &d, &n, &w);
+    how = cp_take(106, CP_FILE, 5000, &d, &n, &w);
     pthread_join(th, NULL);
-    CHECK("queued joined", how == CP_JOINED && d && file_id(d) == 105);
+    CHECK("queued joined", how == CP_JOINED && d && file_id(d) == 106);
     free(d);
     printf("ok join\n");
 }
@@ -218,9 +223,9 @@ static void test_wait_limit(void) {
     CHECK("cp_wait: nothing to wait on", cp_wait(102, CP_FILE, 1000) < 50 && cp_wait(555, CP_FILE, 1000) < 50);
     g_rt_unwind = 1;  // (a reboot: waits end at once)
     gate(0);
-    cp_after(102, CP_FILE, fetch_gated);  // (104)
+    cp_after(102, CP_FILE, fetch_gated);  // (103 and 104 held: 105)
     gate_wait_entered();
-    CHECK("unwind", cp_take(104, CP_FILE, 3000, &d, &n, &w) == CP_MISS && w < 500);
+    CHECK("unwind", cp_take(105, CP_FILE, 3000, &d, &n, &w) == CP_MISS && w < 500);
     g_rt_unwind = 0;
     printf("ok wait limit\n");
 }
@@ -237,7 +242,7 @@ static void test_failures(void) {
     CHECK("no wait on a failed one", cp_take(102, CP_FILE, 5000, &d, &n, &w) == CP_MISS && w < 50);
     cp_after(101, CP_FILE, fetch_fail);
     cp_idle();
-    CHECK("not again", fetches == 2);  // (a failed one stays failed for this list: no fetch again)
+    CHECK("not again", fetches == 3);  // (a failed one stays failed for this list: no fetch again)
     reset();
     cp_set_list(L10, 10, 0);
     cp_after(101, CP_FILE, fetch_short);
@@ -296,10 +301,11 @@ static void test_capacity(void) {
     cp_set_list(L10, 10, 0);
     CHECK("want 1", cp_want(301, CP_FILE, fetch_file));
     CHECK("want again: no", !cp_want(301, CP_FILE, fetch_file));
-    CHECK("want 2", cp_want(302, CP_FILE, fetch_file) && cp_want(303, CP_FILE, fetch_file));
-    CHECK("full", !cp_want(304, CP_FILE, fetch_file));
+    CHECK("want 2-5", cp_want(302, CP_FILE, fetch_file) && cp_want(303, CP_FILE, fetch_file) &&
+                      cp_want(304, CP_FILE, fetch_file) && cp_want(305, CP_FILE, fetch_file));
+    CHECK("full", !cp_want(306, CP_FILE, fetch_file));
     cp_idle();
-    CHECK("three", cp_held() == CP_SLOTS && fetches == 3);
+    CHECK("five", cp_held() == CP_SLOTS && fetches == 5);
     printf("ok capacity\n");
 }
 
@@ -342,6 +348,117 @@ static void test_http(void) {
     cp_idle();
     CHECK("plain not served", !cp_http_answer(host, ok, strlen(ok), &r, &rl, &id));
     printf("ok http\n");
+}
+
+// The warm-up (endless.c endless_warm_up): the run's next course wanted as Challenge Modes opens, before the game has
+// searched: the first list after a clear keeps it if it plays it (of any difficulty), and drops it if not; once a
+// list is known, one of another difficulty drops everything as before.
+static void test_warm(void) {
+    reset();
+    CHECK("wanted with no list", cp_want(201, CP_PLAIN, fetch_plain));
+    cp_idle();
+    uint32_t first[3] = {201, 202, 203};
+    cp_set_list(first, 3, 2);
+    CHECK("the first list keeps it", cp_state(201, CP_PLAIN) == CP_READY && cp_held() == 1);
+    uint8_t *d;
+    size_t n;
+    int w;
+    CHECK("and it is served", cp_take(201, CP_PLAIN, 0, &d, &n, &w) == CP_HIT && n == CP_PLAIN_SIZE);
+    free(d);
+    reset();
+    cp_want(201, CP_PLAIN, fetch_plain);
+    cp_idle();
+    uint32_t other[2] = {301, 302};
+    cp_set_list(other, 2, 2);
+    CHECK("a list without it drops it", cp_held() == 0);
+    reset();
+    cp_set_list(other, 2, 1);
+    cp_want(201, CP_PLAIN, fetch_plain);  // (a list of Normal known: then Expert's warm-up course)
+    cp_idle();
+    cp_set_list(first, 3, 2);
+    CHECK("a list of another difficulty than the last: all go", cp_held() == 0);
+    printf("ok warm\n");
+}
+
+// The game's whole GetObject answered from the cache (ocw.c ocw_object_from_cache): a held file is handed over once;
+// a course answered from here that the game doesn't start before its next GetObject is a strike; after two the cache
+// answers no GetObject (the files stay held for the GET at the socket); a clear forgets the course waiting to start;
+// a reset (the next session) is on again.
+static void test_object(void) {
+    reset();
+    cp_object_reset();
+    cp_set_list(L10, 10, 0);
+    cp_after(101, CP_FILE, fetch_file);
+    cp_idle();
+    uint8_t *d;
+    size_t n;
+    int w;
+    CHECK("on", cp_object_on());
+    CHECK("held: answered", cp_object_take(102, 0, &d, &n, &w) == CP_HIT && n == CP_FILE_SIZE && file_id(d) == 102);
+    free(d);
+    CHECK("once", cp_state(102, CP_FILE) == CP_NONE);
+    cp_object_started(102);
+    CHECK("not held: the game's own", cp_object_take(999, 0, &d, &n, &w) == CP_MISS && !d);
+    CHECK("started, then the next", cp_object_take(103, 0, &d, &n, &w) == CP_HIT && file_id(d) == 103);
+    free(d);
+    cp_object_started(103);
+    cp_after(103, CP_FILE, fetch_file);
+    cp_idle();
+    CHECK("next held", cp_state(104, CP_FILE) == CP_READY && cp_state(106, CP_FILE) == CP_READY);
+    // (104 answered, never started: the game asks for it again - its retry of a file it refused)
+    CHECK("answered", cp_object_take(104, 0, &d, &n, &w) == CP_HIT);
+    free(d);
+    CHECK("again: the game's own", cp_object_take(104, 0, &d, &n, &w) == CP_MISS && cp_object_on());
+    CHECK("one strike: still on", cp_object_take(105, 0, &d, &n, &w) == CP_HIT && file_id(d) == 105);
+    free(d);
+    // (105 answered, and the game asks for another one without starting it: the second strike)
+    CHECK("second strike: off", cp_object_take(106, 0, &d, &n, &w) == CP_MISS && !cp_object_on());
+    CHECK("the file stays for the GET", cp_state(106, CP_FILE) == CP_READY);
+    const char *get = "GET /level_data/106 HTTP/1.1\r\nHost: server.opencourse.world\r\n\r\n";
+    uint8_t *r = NULL;
+    size_t rl = 0;
+    CHECK("GET answered", cp_http_answer("server.opencourse.world", get, strlen(get), &r, &rl, NULL));
+    free(r);
+    cp_object_started(106);
+    cp_after(106, CP_FILE, fetch_file);
+    cp_idle();
+    CHECK("off stays off", cp_object_take(107, 0, &d, &n, &w) == CP_MISS && cp_state(107, CP_FILE) == CP_READY);
+    // a clear (quit, game over) between the answer and the start is no strike
+    cp_object_reset();
+    CHECK("reset: on", cp_object_on());
+    CHECK("answered after reset", cp_object_take(107, 0, &d, &n, &w) == CP_HIT);
+    free(d);
+    cp_clear("quit");
+    cp_set_list(L10, 10, 0);
+    cp_after(101, CP_FILE, fetch_file);
+    cp_idle();
+    CHECK("after a clear: answered", cp_object_take(102, 0, &d, &n, &w) == CP_HIT);
+    free(d);
+    cp_object_started(102);
+    CHECK("no strike from the clear", cp_object_take(103, 0, &d, &n, &w) == CP_HIT);
+    free(d);
+    CHECK("one strike now", cp_object_take(104, 0, &d, &n, &w) == CP_HIT && cp_object_on());
+    free(d);
+    // a plain course of our server is never a GetObject answer; a fetch under way is joined
+    reset();
+    cp_object_reset();
+    cp_set_list(L10, 10, 0);
+    cp_want(102, CP_PLAIN, fetch_plain);
+    cp_idle();
+    CHECK("plain: not answered", cp_object_take(102, 0, &d, &n, &w) == CP_MISS && cp_state(102, CP_PLAIN) == CP_READY);
+    reset();
+    gate(0);
+    cp_set_list(L10, 10, 0);
+    cp_after(101, CP_FILE, fetch_gated);
+    gate_wait_entered();
+    pthread_t th;
+    pthread_create(&th, NULL, open_later, (void *)(intptr_t)150);
+    int how = cp_object_take(102, 5000, &d, &n, &w);
+    pthread_join(th, NULL);
+    CHECK("joined", how == CP_JOINED && d && file_id(d) == 102 && w >= 100);
+    free(d);
+    cp_object_reset();
+    printf("ok object\n");
 }
 
 // Two course-list entries swapped in place (the OCW reserve, endless.c): what each holds moves to the other, and a
@@ -394,6 +511,8 @@ int main(void) {
     test_age();
     test_capacity();
     test_http();
+    test_warm();
+    test_object();
     test_swap_entries();
     reset();
     if (failures) { printf("%d FAILED\n", failures); return 1; }

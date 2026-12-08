@@ -151,7 +151,7 @@ bool cp_valid(int kind, const uint8_t *d, size_t n) {
 void cp_set_list(const uint32_t *ids, int n, int difficulty) {
     pthread_mutex_lock(&lk);
     if (n > (int)(sizeof list / sizeof *list)) n = (int)(sizeof list / sizeof *list);
-    bool other = difficulty != list_d;
+    bool other = list_d >= 0 && difficulty != list_d;  // (no list since a clear: the warm-up's course may be in this one)
     nlist = n < 0 ? 0 : n, list_d = difficulty;
     memcpy(list, ids, (size_t)nlist * sizeof *list);
     int kept = 0;
@@ -260,12 +260,17 @@ int cp_wait(uint32_t id, int kind, int wait_ms) {
     return waited;
 }
 
+static uint32_t obj_waiting;  // the course last answered from the cache, until the game starts it (cp_object_*)
+static int obj_strikes;
+static bool obj_stopped;
+
 void cp_clear(const char *why) {
     pthread_mutex_lock(&lk);
     int n = 0;
     for (int i = 0; i < CP_SLOTS; i++)
         if (E[i].state) drop(&E[i]), n++;
     nlist = 0, list_d = -1;
+    obj_waiting = 0;  // (a quit or a game over before the course started: no file refused)
     pthread_cond_broadcast(&cv);
     pthread_mutex_unlock(&lk);
     if (n) VLOG("preload: %d dropped (%s)\n", n, why);
@@ -288,6 +293,56 @@ int cp_held(void) {
     for (int i = 0; i < CP_SLOTS; i++) n += E[i].state != CP_NONE;
     pthread_mutex_unlock(&lk);
     return n;
+}
+
+// ---- the game's GetObject answered from the cache (course_preload.h)
+
+int cp_object_take(uint32_t id, int wait_ms, uint8_t **data, size_t *len, int *waited_ms) {
+    *data = NULL, *len = 0;
+    if (waited_ms) *waited_ms = 0;
+    pthread_mutex_lock(&lk);
+    uint32_t waiting = obj_waiting;
+    bool stop = false;
+    if (waiting && !obj_stopped) {  // (the last one answered from here never started: the game didn't take it)
+        obj_waiting = 0;
+        stop = ++obj_strikes >= CP_OBJ_STRIKES;
+        if (stop) obj_stopped = true;
+    }
+    bool off = obj_stopped;
+    pthread_mutex_unlock(&lk);
+    if (waiting) {
+        char code[12];
+        name_of(waiting, code);
+        LOG("[mod] preload: GetObject before the course answered from the cache (%s) started: %s\n", code,
+            stop ? "no more answers from the cache this session" : "the game's own download this time");
+    }
+    if (off || waiting == id) return CP_MISS;  // (the same course again: the game's own request, whatever is held)
+    int how = cp_take(id, CP_FILE, wait_ms, data, len, waited_ms);
+    if (how != CP_MISS) {
+        pthread_mutex_lock(&lk);
+        obj_waiting = id;
+        pthread_mutex_unlock(&lk);
+    }
+    return how;
+}
+
+void cp_object_started(uint32_t id) {
+    pthread_mutex_lock(&lk);
+    if (obj_waiting == id) obj_waiting = 0;
+    pthread_mutex_unlock(&lk);
+}
+
+bool cp_object_on(void) {
+    pthread_mutex_lock(&lk);
+    bool v = !obj_stopped;
+    pthread_mutex_unlock(&lk);
+    return v;
+}
+
+void cp_object_reset(void) {
+    pthread_mutex_lock(&lk);
+    obj_waiting = 0, obj_strikes = 0, obj_stopped = false;
+    pthread_mutex_unlock(&lk);
 }
 
 // ---- the game's own HTTP request for a course file (OCW: the URL PrepareGetObject hands out), answered from here

@@ -160,6 +160,13 @@ bool ocw_public_base(char *out, size_t cap) {
 // A fetch still under way when the game asks is waited on before the game's own call (its core given up), at most as
 // long as a download of the game's own might take.
 // "ip" in ocw-config.json (a self-hosted OCW at an address): off, since the fetch would ask the name's own address.
+//
+// Since 0.7.20 a held file answers the whole GetObject before the game's own request (ocw_object_from_cache, from
+// endless.c): OCW's PrepareGetObject only builds the file's URL (ocw-server nex/rmc/server/smm2/server.go) and its
+// /level_data has no side effects either, so nothing OCW keeps changes, and the 0.6-0.9 s of the request are saved
+// on each course. ocw_cache=0 in smm2mods.ini turns that off (the socket-level answer above stays). Its safety check is
+// course_preload.h cp_object_take's: a file answered so that the game doesn't go on to start counts against it, and
+// after two the cache answers no GetObject for the session.
 #define OCW_PRELOAD_TIMEOUT_MS 20000
 extern uint64_t plat_now_ns(void);
 static char preload_host[OCW_DOMAIN_MAX + 1];  // (the fetches' host: the domain, or the self-test's)
@@ -171,6 +178,7 @@ void endless_reserve_drop(const char *why);  // endless.c
 
 static void preload_reset(void) {
     cp_clear("backend restart");
+    cp_object_reset();
     endless_reserve_drop("backend restart");
     preload_stopped = false, served_id = 0, not_seen = 0;
 }
@@ -200,12 +208,15 @@ static uint8_t *ocw_fetch(uint32_t id, size_t *len) {  // (the preload's thread)
 }
 
 static int joined_ms, state_before;
+static volatile uint32_t waited_id;  // ocw_object_from_cache waited for this one's fetch already (not twice)
 
 void ocw_preload_before(uint32_t id) {  // (endless.c: before the game's own GetObject)
     served_id = 0, joined_ms = -1, state_before = CP_NONE;
     if (!preload_domain()) return;
     state_before = cp_state(id, CP_FILE);
-    if (state_before == CP_QUEUED || state_before == CP_LOADING)
+    bool waited = waited_id == id;
+    waited_id = 0;
+    if ((state_before == CP_QUEUED || state_before == CP_LOADING) && !waited)
         joined_ms = cp_wait(id, CP_FILE, OCW_PRELOAD_TIMEOUT_MS + 2000);
 }
 
@@ -232,6 +243,34 @@ void ocw_preload_after(uint32_t id, bool ok) {  // (... and after it)
     }
     snprintf(preload_host, sizeof preload_host, "%s", host);
     cp_after(id, CP_FILE, ocw_fetch);
+}
+
+// endless.c, before the game's own GetObject of id (SMM2's Endless on OCW, not the mod's): the file (0x5c000 bytes,
+// malloc'd) when the preload holds it or its fetch ends within the wait, else NULL and the game's own request goes on
+// (ocw_preload_before / _after around it, as before 0.7.20)
+uint8_t *ocw_object_from_cache(uint32_t id, size_t *len) {
+    *len = 0;
+    const char *host = preload_domain();
+    if (!host || !cp_object_on()) return NULL;
+    if (!g_mod.ocw_cache) {
+        static bool said;
+        if (!said) said = true, LOG("[ocw] GetObject from the preload cache off (ocw_cache=0): the game asks OCW\n");
+        return NULL;
+    }
+    int waited = 0;  // (nothing held or under way: a miss at once, after the safety check's count)
+    uint8_t *d = NULL;
+    int how = cp_object_take(id, OCW_PRELOAD_TIMEOUT_MS + 2000, &d, len, &waited);
+    if (how == CP_MISS) {
+        if (waited > 0) waited_id = id;  // (its fetch didn't end in time: ocw_preload_before doesn't wait again)
+        return NULL;
+    }
+    char code[12];
+    data_id_to_code(id, code);
+    if (how == CP_JOINED) MLOG("ocw: GetObject %s: preloaded, joined after %d ms (no request to OCW)\n", code, waited);
+    else MLOG("ocw: GetObject %s: preloaded (no request to OCW)\n", code);
+    snprintf(preload_host, sizeof preload_host, "%s", host);
+    cp_after(id, CP_FILE, ocw_fetch);  // (the next ones, while this one is played)
+    return d;
 }
 
 // runtime/services/bsd_host.c: a plain-HTTP request of the game's, on port 80 of the OCW host (the only one its sockets

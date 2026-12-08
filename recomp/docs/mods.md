@@ -141,18 +141,33 @@ and "me" checks work.
 ### The next course, fetched ahead (`games/smm2/mods/course_preload.c`, issue #61)
 
 The game plays its Endless list (10 courses a search) in order. Once the search is answered, the mod knows which
-courses come next. While one course is played, the files of the next two are fetched on a host thread, so a skip or a
-clear starts the next course without waiting for its download. It applies to every backend:
+courses come next. While one course is played, the files of the next three (two before 0.7.20) are fetched on a host
+thread, so a skip or a clear starts the next course without waiting for its download. It applies to every backend:
 
 - **Ours, TGRCode or local (the built-in server), Nextendo with a course source of the mod's (hybrid)**: the fetch starts as soon as the game's own
   download of the current course is done. If the game asks for a course whose fetch is still running (a skip right
   after the start), it waits on that fetch with its core given up. It never starts a second download of the same
-  course. At the end of the list, the server's queue names the next course.
+  course. At the end of the list, the server's queue names the next course. The run's next course (the server's queue
+  head, asked for at New Game, Continue and each skip or clear) is fetched too, so the first course of a run is held
+  before the game asks for its list.
+- **Warm-up (0.7.20)**, with the built-in server (`courses=local` / `tgrcode`, or split mode): as Challenge Modes opens
+  (its status request) and as a difficulty's tab opens, `POST /api/hub/warm?d=&ruleset=` tells the hub to top up that
+  difficulty's stock (`recomp/docs/course-supply.md` I2), and with a run going its next course's file is fetched, so
+  the first course after a restart doesn't wait either. Once per difficulty and mode in 20 s; a hub without the route
+  yet (404 / 501) isn't asked again that session. Never with the player's own server.
 - **OpenCourse World**: the game's own GetObject still runs: DataStore PrepareGetObject goes to OCW for every
   course, so OCW's own bookkeeping is unchanged. Only the file transfer is replaced. The file is fetched from
   `http://<domain>/level_data/<data id>` (public, no token). The game's own `GET` for it on port 80 is answered from
   the cache at the socket (`runtime/services/bsd_host.c` `game_http_answer`). If the game's download comes some other
   way twice, the preload stops for the session (logged). With `"ip"` in `ocw-config.json` it is off.
+  **Since 0.7.20 a held file answers the whole GetObject** before the game's own request (`endless.c` `get_object`,
+  `ocw.c` `ocw_object_from_cache`): OCW's PrepareGetObject only builds the file's URL and `/level_data` has no side
+  effects, so nothing OCW keeps changes and the request's 0.6-0.9 s are saved on each course. Not in the 100 Mario
+  part, nor for a request the mod answers. Its safety check (`course_preload.h` `cp_object_take`): a course answered
+  from the cache should be the next one the game starts (its StartEndlessModeCourse); a GetObject before that (the
+  same course again, or another one) counts as a file the game didn't take, and after two the cache answers no
+  GetObject for the session (logged; the socket-level answer above stays). `ocw_cache=0` in smm2mods.ini turns it off
+  (the kill switch).
   OCW answers each Endless search with **one** course (`num_levels = 1` in its `endless_type_normal.go`), so the game
   searches after every course and there is no next course in the list to fetch. So one course is kept **in reserve**
   (`endless.c` `search_with_reserve`): each search hands the game the course the last search brought, whose file was
@@ -169,10 +184,12 @@ clear starts the next course without waiting for its download. It applies to eve
 
 The rules (`tools/test_course_preload.c`, `make test-course-preload`, run by `scripts/check.sh`):
 
-- The cache is keyed by data id and holds at most 3 files.
+- The cache is keyed by data id and holds at most 5 files (`CP_DEPTH` 3, `CP_SLOTS` 5, about 1.9 MB).
 - A file is served only after its size and header check: our server's 0x5bfc0 bytes, or OCW's 0x5c000 bytes with
   `01 00 00 00 10 00`, `SCDL`. The game's own CRC and validity checks still run.
 - Anything else (a miss, a failed fetch, a wrong size) goes to the game's normal download.
+- A course fetched before any list (the warm-up's) stays if the first list plays it.
+- OCW's GetObject from the cache: handed over once, never a plain course of our server, two strikes and off.
 - Everything is dropped on a new search with another difficulty, on Save & Quit, a game over, a run's end, a Course
   World search (Endless left) and a backend restart. Files older than 15 minutes are dropped too.
 - The switch: Mods > Courses "Preload the next course" (`preload=0/1`, `RECOMP_MOD_PRELOAD`), on by default.

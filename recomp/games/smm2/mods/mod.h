@@ -38,6 +38,8 @@ typedef struct {
                          // course_preload.h)
     bool challenge_service;  // RECOMP_MOD_CHALLENGE / challenge=service: Challenge Modes all the backend's, as before
                              // 0.7.20 (no split, no 100 Mario with Nextendo / OCW; hybrid.h hy_mode_split)
+    bool ocw_cache;      // ocw_cache=0: OCW's GetObject is not answered from the preload's cache (the kill switch;
+                         // default on; ocw.c)
 } ModSettings;
 extern ModSettings g_mod;
 void mod_settings_load(void);   // once (idempotent)

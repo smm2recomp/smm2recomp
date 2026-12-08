@@ -51,6 +51,14 @@
   service's status, the 100 Mario select with the hub's run); `backend=ours` as before (an Endless run from the
   built-in server). Not seen: the ZL / ZR buttons themselves (a scripted press doesn't reach the switch's input), real Nextendo / OCW, the iPad, harvest against the hub (its routes
   are WP2's, still 501). Next: WP2 (hub routes), WP5, WP6b, WP-A. DECISIONS.md "Split routing (WP1)".
+
+- **Preload for 0.7.20 (2026-12-08, branch feat/courses-wp6a, WP6a):** three courses ahead and five files held; the
+  run's next course fetched at New Game / Continue / each skip; a warm-up as Challenge Modes or a difficulty tab opens
+  (`POST /api/hub/warm`, 501 until WP2: then only the next course); OCW's GetObject answered from the cache before the
+  game's own request, with a start-or-strike safety check and the `ocw_cache=0` kill switch (DECISIONS.md 2026-12-08
+  "Preload for 0.7.20"). `make test-course-preload` (warm, object cases). Seen on the Mac with `courses=local`: every
+  course of 5 skips in 100 Mario and 11 in SMM2's Endless "preloaded" (1-2 ms), the first course after a restart too.
+  Not seen in play: the OCW GetObject path (no OCW requests from tests; unit tests only), the hub's warm-up itself.
 - **100 Mario Endless menu fixes (2026-12-08, on main, not released):** PR #73 (#67: after
   ZL/ZR from SMM2's Endless the menu is redrawn before New Game) plus its fix: the driver finished on the wanted tab
   before visiting the one next to it, so as merged New Game still did nothing (reproduced). #77: a press on a locked

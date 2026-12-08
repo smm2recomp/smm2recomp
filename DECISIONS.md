@@ -2539,3 +2539,24 @@ player's real run, and its "split mode then answers nothing" for `ruleset=smm2`)
 to be read as above.
 **Would change:** a way to read SMM2's runs again from the switch (then a failed read could be retried there instead
 of refusing New Game).
+
+## 2026-12-08 — Preload for 0.7.20 (WP6a): three courses ahead, a warm-up, OCW's GetObject from the cache
+
+**Decision:** the next-course preload (`course_preload.c`, #61) fetches three courses ahead and holds up to five files
+(about 1.9 MB; was two and three). The run's next course (the server's queue head, asked for at New Game, Continue
+and every skip or clear) is fetched too, and as Challenge Modes opens (its status request) or a difficulty's tab opens
+the mod sends the built-in server `POST /api/hub/warm?d=&ruleset=` (the hub tops up that difficulty's stock;
+`recomp/docs/course-supply.md` I2) and fetches the run's next course, so the first course of a session is held before
+the game asks for it. A course fetched before any list is kept when the first list plays it. With OpenCourse World, a
+held file now answers the game's whole GetObject before its own request (OCW's PrepareGetObject only builds the URL,
+`/level_data` has no side effects), outside the 100 Mario part only. Its safety check replaces "off after two
+downloads that didn't come as the GET", which can't see a request that is never made: a course answered from the cache
+must be the next one the game starts; a GetObject before that start counts as a file the game didn't take, and after
+two the cache answers no GetObject for the session. `ocw_cache=0` in smm2mods.ini is the kill switch (the socket-level
+answer of the GET stays).
+**Why:** the owner wants skips and clears without waits in both modes on every service (course-supply design, H3 and
+the warm-up, which asked for depth 3 and 5 slots). The first course after a restart waited for its download, and on
+OCW each course still paid PrepareGetObject's 0.6-0.9 s (research-ocw / FINAL_DESIGN 2.2) before the held file was used.
+**Would change:** OCW's PrepareGetObject gaining a side effect (plays counted there: then `ocw_cache=0` as the
+default), a game seen refusing files from the cache (the strikes in the log), or memory pressure on small devices
+(then fewer slots).

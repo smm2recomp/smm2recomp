@@ -19,6 +19,8 @@
 //                                                   courses= is set (hybrid.h)
 //   RECOMP_MOD_PRELOAD=0         preload=0          don't fetch the next Endless courses ahead (on by default;
 //                                                   course_preload.h)
+//                                ocw_cache=0        OCW: the game's own GetObject even when the preload holds the
+//                                                   course's file (on by default; ocw.c)
 //                                online_setup=<w>   the first-start "Online service" page's answer (online_rules.h:
 //                                                   absent or later: it shows; never, or the service chosen: not)
 //   RECOMP_MOD_CHALLENGE=service challenge=service  with Nextendo / OCW: Challenge Modes all the service's, as before
@@ -54,6 +56,7 @@ static void set(const char *key, const char *val) {
     else if (!strcmp(key, "log")) g_mod.log = atoi(val) != 0;
     else if (!strcmp(key, "challenge_mode")) g_mod.mode_endless = !strcmp(val, "endless");
     else if (!strcmp(key, "preload")) g_mod.preload = atoi(val) != 0;
+    else if (!strcmp(key, "ocw_cache")) g_mod.ocw_cache = atoi(val) != 0;
     else if (!strcmp(key, "online_setup")) snprintf(g_mod.online_setup, sizeof g_mod.online_setup, "%s", val);
     else if (!strcmp(key, "challenge")) g_mod.challenge_service = !strcmp(val, "service");
 }
@@ -74,6 +77,7 @@ void mod_settings_load(void) {
     g_mod.hundred = true;
     g_mod.timeout_ms = 8000;
     g_mod.preload = true;
+    g_mod.ocw_cache = true;
     FILE *f = fopen(getenv("RECOMP_MOD_INI") ? getenv("RECOMP_MOD_INI") : "smm2mods.ini", "r");
     g_mod.ini_found = f != NULL;
     if (f) {
