@@ -57,3 +57,16 @@ const char *hy_feed(int backend, HyMode m, const char *courses, const char *ocw_
     snprintf(out, cap, "%s", !strcmp(c, "tgrcode") ? "tgrcode" : "");
     return out;
 }
+
+HyMode hy_mode_ruleset(HyMode m, bool ruleset_hundred) {
+    if (!ruleset_hundred) m.part = false;  // (100 Mario off: nothing of the split's, not even its status or harvest)
+    return m;
+}
+
+bool hy_hundred_part(bool hundred_rules, bool in_challenge) { return hundred_rules && in_challenge; }
+
+bool hy_native_read_fails(HyMode m, bool hundred_mode) { return m.part && !hundred_mode; }
+
+bool hy_init_blocked(HyMode m, bool hundred_mode, bool native_unknown) {
+    return m.part && !hundred_mode && native_unknown;
+}

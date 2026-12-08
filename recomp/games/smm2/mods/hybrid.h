@@ -41,6 +41,29 @@ HyMode hy_mode(int backend, bool hundred, const char *course_world, bool courses
 // Challenge Modes all the backend's as before 0.7.20, no 100 Mario). Never together with world.
 HyMode hy_mode_split(int backend, bool hundred, const char *course_world, bool courses_set, bool challenge_service);
 
+// ruleset=smm2 (100 Mario turned off on the Mods tab) keeps the split's part off altogether: no status or play info of
+// the mod's, no hub started, no harvest, no service player id sent (the contract's "split mode then answers nothing").
+// world, login and hybrid are left as they are. Applied after hy_mode_split (settings.c mode()).
+HyMode hy_mode_ruleset(HyMode m, bool ruleset_hundred);
+
+// hy_mod_answers' hundred_part: Challenge Modes is on 100 Mario (hundred_rules: mod_hundred_rules()) and the player
+// is inside it now (in_challenge: from Course World's Endless Activate to its menu's Disappear towards Course World,
+// bridge.c hundred_in_challenge). mod_hundred_rules() alone stays true all through Course World after a 100 Mario
+// visit (it is the mode the next visit opens on), and Course World's requests about a course the hub dealt are the
+// service's there.
+bool hy_hundred_part(bool hundred_rules, bool in_challenge);
+
+// Split mode, the service's own read of SMM2's Endless (108 status, 115 play info) failed. hundred_mode: Challenge
+// Modes is on 100 Mario (mod_hundred_rules()). True: the request fails (the game's error, as before 0.7.20) - in
+// SMM2's part, where "no run" would offer New Game, and its Init (109, the service's there) resets the real run.
+// False (in 100 Mario, or not split): the failure is ignored, SMM2's runs are unknown (hy_init_blocked).
+bool hy_native_read_fails(HyMode m, bool hundred_mode);
+
+// Split mode, a New Game (109) in SMM2's part while SMM2's runs are unknown (native_unknown: the last 108 or 115 of the
+// service's failed and was ignored, in 100 Mario; the player switched to SMM2's Endless since): it fails at once and
+// goes nowhere, rather than to the service, which may hold a run the menu didn't show.
+bool hy_init_blocked(HyMode m, bool hundred_mode, bool native_unknown);
+
 // What kind of request a wrapper is (the leak list in course-supply.md names every wrapper's kind).
 typedef enum {
     HY_RUN,     // an Endless run request: status (108), New Game (109), start (110), clear (111), skip (112), suspend
@@ -53,7 +76,8 @@ typedef enum {
 } HyKind;
 
 // The mod answers this request (else the game's own request goes to the backend). hundred_part: the player is in
-// the 100 Mario part of Challenge Modes now (mod_hundred_rules()); mod_course: the request's course is one the hub
+// the 100 Mario part of Challenge Modes now (hy_hundred_part: mod_hundred_rules() and inside Challenge Modes);
+// mod_course: the request's course is one the hub
 // dealt (endless_has_course(id); ignored for HY_RUN and HY_WORLD).
 //   world set: true (as before 0.7.20). part set: HY_RUN -> hundred_part; HY_COURSE -> hundred_part && mod_course;
 //   HY_WORLD -> false. Neither: false.

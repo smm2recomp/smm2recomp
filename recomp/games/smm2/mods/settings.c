@@ -229,7 +229,9 @@ static HyMode mode(void) {
     m.part = false;
 #endif
     if (hub_failed) m.part = false;
-    return m;
+    // (ruleset=smm2: 100 Mario is off, so nothing of the split's either - no status of the mod's, no hub, no harvest;
+    // the Mods tab's switch turns it on, at once)
+    return hy_mode_ruleset(m, !strcmp(g_mod.ruleset, "hundred"));
 }
 bool mod_hundred(void) { return mode().world; }
 bool mod_hybrid(void) { return mode().hybrid; }
@@ -239,8 +241,8 @@ int mod_hy_backend(void) { return (int)net_backend(); }
 // Challenge Modes: with 100 Mario offered (ruleset=hundred) Course World's Endless Challenge button (relabelled,
 // relabel.c) opens the mode used last: SMM1's 100 Mario Challenge or SMM2's own Endless Challenge; ZL / ZR switch
 // (bridge.c). SMM1's rules apply only in the 100 Mario part; the session flag says the player is in SMM2's. In split
-// mode the same, with SMM2's Endless the service's own (ruleset=smm2 players keep 100 Mario off: nothing of the
-// split's part is then entered).
+// mode the same, with SMM2's Endless the service's own (ruleset=smm2 players keep 100 Mario off: mode() has no part
+// for them, so the mod answers nothing at all).
 bool mod_hundred_offered(void) { return mod_challenge() != 0 && !strcmp(g_mod.ruleset, "hundred"); }
 bool mod_hundred_rules(void) { return mod_hundred_offered() && !mod_smm2_session(); }
 bool mod_smm2_session(void) { mod_settings_load(); return smm2_session; }

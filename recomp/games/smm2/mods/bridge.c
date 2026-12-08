@@ -530,8 +530,16 @@ static void select_pending_tab(Cpu *c, uint64_t page) {
     MLOG("bridge: difficulty %d selected\n", d);
 }
 
+// Inside Challenge Modes (hybrid.h hy_hundred_part): from Course World's Endless Activate (or the menu's first Disp)
+// until the menu's Disappear towards Course World. A course of a run, its result screen and the pause are inside. In
+// split mode only then is a course request about a course the hub dealt the mod's: mod_hundred_rules() stays true in
+// Course World after a 100 Mario visit (the mode the next one opens on).
+static volatile bool in_challenge;
+bool hundred_in_challenge(void) { return in_challenge; }
+
 static void menu_disp(Cpu *c) {
     pthread_once(&once, driver_start);  // (its thread also catches the Challenge Modes presses)
+    in_challenge = true;
     uint64_t now0 = renderer_present_count();
     bool opened = opening_since;  // (the flow opened as the menu was asked for: not again, even if B closed it)
     opening_since = 0;
@@ -610,6 +618,7 @@ __attribute__((weak)) bool hundred_flow_covering(void) { return true; }
 static void seq_activate(Cpu *c) {
     uint64_t now = renderer_present_count();
     if (g32(c->x[0] + 0x244) == 0) {
+        in_challenge = true;
         // (menu_disp's conditions for opening: no run going or coming back, Challenge Modes on 100 Mario)
         if (mod_hundred_offered() && test_difficulty() < 0 && run_d < 0 && !g_mod.mode_endless && !mod_smm2_session() &&
             !hundred_flow_active() && !leaving_won && !suspending) {
@@ -1202,7 +1211,11 @@ static void end_endless_status(Cpu *c) {
 static void menu_disappear(Cpu *c) {
     disappear_seen = renderer_present_count();
     // (towards Course World: the next visit opens on the mode used last)
-    if (g32(c->x[0] + 0x244) == 0) mod_set_smm2_session(g_mod.mode_endless);
+    if (g32(c->x[0] + 0x244) == 0) {
+        if (in_challenge) MLOG("bridge: Challenge Modes left for Course World\n");
+        in_challenge = false;  // (Course World's requests are the service's from here, whatever the mode)
+        mod_set_smm2_session(g_mod.mode_endless);
+    }
     guest_call_orig(c, MENU_DISAPPEAR_EXEC);
 }
 

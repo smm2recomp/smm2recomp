@@ -173,6 +173,53 @@ static void feed_edges(void) {
     CHECK(got && strlen(got) < sizeof out, "hy_feed: a feed longer than out must be cut, got %s", got ? got : "NULL");
 }
 
+// ruleset=smm2 (100 Mario off on the Mods tab): no part, so the mod answers nothing in split mode (no status of its
+// own, no hub, no harvest); the rest of the mode is untouched
+static void ruleset(void) {
+    for (int b = 0; b <= 3; b++)
+        for (int svc = 0; svc < 2; svc++) {
+            HyMode m = hy_mode_split(b, true, b == 1 ? "backend" : "", false, svc);
+            HyMode off = hy_mode_ruleset(m, false), on = hy_mode_ruleset(m, true);
+            CHECK(!off.part, "ruleset smm2 kept part (backend %d, challenge=service %d)", b, svc);
+            CHECK(on.part == m.part, "ruleset hundred changed part (backend %d)", b);
+            CHECK(off.world == m.world && off.login == m.login && off.hybrid == m.hybrid,
+                  "ruleset smm2 changed world/login/hybrid (backend %d)", b);
+            // (with no part, no request is the mod's in split mode)
+            CHECK(!hy_mod_answers(off, HY_RUN, true, true) || off.world, "ruleset smm2: a run request is the mod's");
+        }
+    // (ours: the mod's whole path, as before - the ruleset is 100 Mario's rules there, not routing)
+    HyMode ours = hy_mode_ruleset(hy_mode(0, true, "", false), false);
+    CHECK(ours.world && ours.login, "ruleset smm2 changed ours' world path");
+}
+
+// the 100 Mario part needs both its mode and the player inside Challenge Modes: in Course World after a 100 Mario
+// visit (mode still 100 Mario) a course the hub dealt is the service's (no Course World play result, like, comments
+// or download from the hub)
+static void hundred_part(void) {
+    HyMode part = {0, 0, 0, 1};
+    CHECK(hy_hundred_part(true, true), "100 Mario mode inside Challenge Modes: not the part");
+    CHECK(!hy_hundred_part(true, false), "100 Mario mode in Course World: the part");
+    CHECK(!hy_hundred_part(false, true), "SMM2's Endless: the part");
+    CHECK(!hy_hundred_part(false, false), "SMM2's mode in Course World: the part");
+    CHECK(!hy_mod_answers(part, HY_COURSE, hy_hundred_part(true, false), true),
+          "a hub course opened from Course World after a 100 Mario visit is the mod's");
+    CHECK(hy_mod_answers(part, HY_COURSE, hy_hundred_part(true, true), true), "a hub course in a 100 Mario run isn't");
+}
+
+// a failed read of the service's own Endless (108, 115) in split mode: passed through in SMM2's part (else "no run"
+// offers New Game, whose Init resets the real run on the service); ignored in 100 Mario, and then a New Game in SMM2's
+// part is refused until a read succeeds
+static void native_reads(void) {
+    HyMode part = {0, 0, 0, 1}, world = {1, 1, 0, 0}, none = {0, 0, 0, 0};
+    CHECK(hy_native_read_fails(part, false), "split, SMM2's part: a failed read was ignored");
+    CHECK(!hy_native_read_fails(part, true), "split, 100 Mario: a failed read failed the request");
+    CHECK(!hy_native_read_fails(world, false) && !hy_native_read_fails(none, false), "not split: the rule applied");
+    CHECK(hy_init_blocked(part, false, true), "SMM2's part, runs unknown: New Game went to the service");
+    CHECK(!hy_init_blocked(part, false, false), "SMM2's part, runs read: New Game refused");
+    CHECK(!hy_init_blocked(part, true, true), "100 Mario: New Game (the hub's) refused");
+    CHECK(!hy_init_blocked(world, false, true) && !hy_init_blocked(none, false, true), "not split: New Game refused");
+}
+
 static const struct { const char *name; void (*fn)(void); bool todo; } cases[] = {
     {"mode_table", mode_table, false},
     {"mode_edges", mode_edges, false},
@@ -181,6 +228,9 @@ static const struct { const char *name; void (*fn)(void); bool todo; } cases[] =
     {"feeds", feeds, false},
     {"split_exclusive", split_exclusive, false},
     {"feed_edges", feed_edges, false},
+    {"ruleset", ruleset, false},
+    {"hundred_part", hundred_part, false},
+    {"native_reads", native_reads, false},
 };
 
 int main(int argc, char **argv) {

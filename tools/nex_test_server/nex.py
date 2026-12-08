@@ -38,6 +38,12 @@ FRAGMENT = 1300
 RESULT_SUCCESS = 0x00010001
 
 
+# NEX_TEST_FAIL=108,115: those DataStore (SMM2) methods answer with an error - the service failing a read, for the
+# split mode's tests (a failed GetEndlessModeStatus in SMM2's Endless must be the game's error, never "no run")
+CORE_UNKNOWN = 0x80010001  # (Core::Unknown: any error will do)
+FAIL_METHODS = {int(m) for m in os.environ.get("NEX_TEST_FAIL", "").split(",") if m.strip().isdigit()}
+
+
 class RmcError(Exception):
     def __init__(self, code: int) -> None:
         super().__init__(f"{code:#010x}")
@@ -541,6 +547,8 @@ class Connection:
         try:
             if not handler:
                 raise RmcError(CORE_NOT_IMPLEMENTED)
+            if req.protocol == 0x73 and req.method in FAIL_METHODS:  # (NEX_TEST_FAIL: the service failing them)
+                raise RmcError(CORE_UNKNOWN)
             body = rmc.response(req.protocol, req.call_id, req.method, handler(self, req))
             log(f"{self.name}   answered ({len(body)} bytes)")
         except RmcError as e:

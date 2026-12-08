@@ -129,11 +129,15 @@ static bool hub_course(uint64_t id) {
     return v;
 }
 static HyMode mode_now(void) { return (HyMode){mod_hundred(), mod_answers_login(), mod_hybrid(), mod_part()}; }
-static bool answers_run(void) { return hy_mod_answers(mode_now(), HY_RUN, mod_hundred_rules(), false); }
+// (the 100 Mario part now: its mode, and the player inside Challenge Modes - after a 100 Mario visit the mode stays
+// 100 Mario all through Course World, whose requests about a course the hub dealt are the service's)
+extern bool hundred_in_challenge(void);  // bridge.c
+static bool hundred_part(void) { return hy_hundred_part(mod_hundred_rules(), hundred_in_challenge()); }
+static bool answers_run(void) { return hy_mod_answers(mode_now(), HY_RUN, hundred_part(), false); }
 static bool answers_course(uint64_t id) {
     HyMode m = mode_now();
     if (m.world) return true;
-    return hy_mod_answers(m, HY_COURSE, mod_hundred_rules(), hub_course(id));
+    return hy_mod_answers(m, HY_COURSE, hundred_part(), hub_course(id));
 }
 // ... the course a run of the mod's is on (a request that names no course: the list info, the id check)
 static uint64_t run_course(void) {
@@ -150,7 +154,7 @@ static bool maker_known(uint64_t pid);
 bool endless_answers_users(const uint64_t *pids, uint32_t n) {
     HyMode m = mode_now();
     if (m.world) return true;
-    if (!m.part || !mod_hundred_rules() || !n) return false;
+    if (!m.part || !hundred_part() || !n) return false;
     for (uint32_t i = 0; i < n; i++)
         if (!maker_known(pids[i])) return false;
     return true;
@@ -500,6 +504,16 @@ static struct slot { bool held, complete; uint32_t lives, clears, coins, score, 
 #define RECORD_SIZE 0x38
 static uint8_t native_rec[4][RECORD_SIZE];
 static bool native_known;
+// ... and whether the service's last status (108) or play info (115) failed and was ignored (in 100 Mario,
+// hy_native_read_fails): SMM2's runs are then unknown, shown as none, and a New Game in SMM2's part is refused
+// (hy_init_blocked) rather than sent to the service, whose Init would reset a run the menu didn't show.
+static bool status_unknown, info_unknown;
+static bool native_unknown(void) {
+    pthread_mutex_lock(&state_lock);
+    bool v = status_unknown || info_unknown;
+    pthread_mutex_unlock(&state_lock);
+    return v;
+}
 
 static void read_slot(Json *run, struct slot *s) {
     bool active = json_bool(json_get(run, "active"), false);
@@ -553,8 +567,9 @@ static void write_record(uint64_t r, uint32_t d) {
     s8(r + 0x30, cont ? lv : 0);
 }
 
-// Split mode: both - the game's own request first (SMM2's runs, the service's; an error there is ignored, its runs
-// then shown as none), then the hub's (100 Mario's). Status is only read on the service.
+// Split mode: both - the game's own request first (SMM2's runs, the service's), then the hub's (100 Mario's). Status
+// is only read on the service. An error there fails the request in SMM2's part (get_status); in 100 Mario it is
+// ignored and SMM2's runs are unknown, shown as none (status_unknown).
 static bool native_status(Cpu *c, uint64_t no) {
     uint64_t args[8];
     memcpy(args, c->x, sizeof args);
@@ -568,16 +583,26 @@ static bool native_status(Cpu *c, uint64_t no) {
         if (ok && have) memcpy(native_rec[d], (const void *)(uintptr_t)record(no, d), RECORD_SIZE);
         else memset(native_rec[d], 0, RECORD_SIZE), native_rec[d][0] = 1, native_rec[d][0x11] = d < 2 ? 5 : d < 3 ? 15 : 30;
     }
-    native_known = true;
+    native_known = true, status_unknown = !(ok && have);
     pthread_mutex_unlock(&state_lock);
     netobj_unlock(c);
-    if (!ok) LOG("[mod] GetEndlessModeStatus: the service's failed (status %u); SMM2's runs shown as none\n",
-                 g32(no + NO_STATUS));
-    return ok;
+    return ok && have;
 }
 
 WRAPPER(get_status, 0x14ec2d0, mod_hundred() || mod_part()) {
-    if (mod_part()) native_status(c, no);
+    if (mod_part() && !native_status(c, no)) {
+        uint32_t nst = g32(no + NO_STATUS);
+        if (hy_native_read_fails(mode_now(), mod_hundred_rules())) {
+            // (SMM2's part: "no run" would offer New Game, whose Init goes to the service and resets the real run
+            // there; the game's own error instead, as before 0.7.20)
+            LOG("[mod] GetEndlessModeStatus: the service's failed (status %u): the game's error (SMM2's Endless)\n",
+                nst);
+            finish(c, no, false, nst ? nst : 2);
+            return;
+        }
+        LOG("[mod] GetEndlessModeStatus: the service's failed (status %u); SMM2's runs unknown (shown as none, no "
+            "New Game there until it answers)\n", nst);
+    }
     Json *st = srv_call("GET", "/api/endless", NULL, NULL);
     if (!st && mod_part()) {  // (the hub not answering: SMM2's runs still shown; 100 Mario's as none)
         pthread_mutex_lock(&state_lock);
@@ -801,8 +826,14 @@ void endless_prepare_run(int d, bool resume) {
 
 // ---- InitEndlessMode: New Game
 
-WRAPPER(init_run, 0x14ece20, answers_run()) {
+static bool init_blocked(void) { return hy_init_blocked(mode_now(), mod_hundred_rules(), native_unknown()); }
+WRAPPER(init_run, 0x14ece20, answers_run() || init_blocked()) {
     uint32_t d = req_diff(no, NO_DIFF);
+    if (!answers_run()) {  // (split, SMM2's Endless with its runs unknown: the service may hold one; not reset)
+        LOG("[mod] New Game on SMM2's Endless refused: the service's runs weren't read (it failed); nothing sent\n");
+        finish(c, no, false, 2);
+        return;
+    }
     char path[64], body[64];
     snprintf(path, sizeof path, "/api/endless/%s/start?ruleset=%s", DIFF[d], RULESET());
     snprintf(body, sizeof body, "{\"ruleset\":\"%s\"}", hundred_rules() ? "hundred" : "smm2");
@@ -844,10 +875,19 @@ WRAPPER(get_play_info, 0x14ed750, mod_hundred() || mod_part()) {
             if (ok && netobj_ring(no, d)) ring_read(netobj_ring(no, d), &got[d]);
         }
         netobj_unlock(c);
+        if (!ok && hy_native_read_fails(mode_now(), mod_hundred_rules())) {
+            // (SMM2's part: with no history the menu offers no Continue, only New Game - as status, the game's error)
+            uint32_t nst = g32(no + NO_STATUS);
+            LOG("[mod] GetEndlessModePlayInfo: the service's failed (status %u): the game's error (SMM2's Endless)\n",
+                nst);
+            finish(c, no, false, nst ? nst : 2);
+            return;
+        }
         pthread_mutex_lock(&state_lock);
         for (int d = 0; d < 4; d++) hist[d][0] = got[d];
+        info_unknown = !ok;
         pthread_mutex_unlock(&state_lock);
-        if (!ok) LOG("[mod] GetEndlessModePlayInfo: the service's failed; SMM2's histories shown as none\n");
+        if (!ok) LOG("[mod] GetEndlessModePlayInfo: the service's failed; SMM2's histories unknown (shown as none)\n");
     }
     for (int m = 0; m < 2; m++) {
         if ((m != cur && !both) || (split && m == 0)) continue;
