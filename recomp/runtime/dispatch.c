@@ -170,12 +170,15 @@ void rt_dispatch(Cpu *c) {
     __attribute__((musttail)) return f(c);
 }
 
+// The caller's x30 and pc come back as they were: a host function standing in for a guest one (hle_override) may
+// call the function it replaces with c->pc (guest_call_orig), and a guest call before that (a lock, a helper) left
+// pc wherever the callee's last indirect jump went - the SDK's UnlockMutex, not the replaced function (#138).
 void guest_call(Cpu *c, uint64_t addr) {
-    uint64_t lr = c->x[30];
+    uint64_t lr = c->x[30], pc = c->pc;
     c->x[30] = 0;
     c->pc = addr;
     rt_dispatch(c);
-    c->x[30] = lr;
+    c->x[30] = lr, c->pc = pc;
 }
 
 // Host pc -> recompiled guest function containing it ("f_<addr>"), for hosts without symbol lookup.
