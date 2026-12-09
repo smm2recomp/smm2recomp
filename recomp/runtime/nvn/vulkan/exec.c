@@ -1302,6 +1302,12 @@ static void apply_scissor(void) {
 static void set_viewport(float x, float y, float w, float h, float zn, float zf) {
     if (w <= 0) w = 1;
     if (h == 0) h = 1;
+    // A scaled viewport that ends inside the target's last column or row of pixels ends at the target's edge: the
+    // game's own dynamic resolution (3D World: 1408x792, ...) at 0.6 gives an 845-pixel target and a viewport 844.8
+    // wide, and Intel's Windows driver (UHD 630) draws nothing in a pixel the viewport covers only part of - that column
+    // kept what the new image's memory held, and the bloom spread it into a glow at the right edge
+    if (vp_sx != 1 && x + w > (float)pass_w - 1 && x + w < (float)pass_w) w = (float)pass_w - x;
+    if (vp_sy != 1 && h > 0 && y + h > (float)pass_h - 1 && y + h < (float)pass_h) h = (float)pass_h - y;
     VkViewport vp = {x, y + h, w, -h, fminf(fmaxf(zn, 0), 1), fminf(fmaxf(zf, 0), 1)};
     if (!ss_need(SS_VP, !memcmp(&vp, &ss.vp, sizeof vp))) return;
     ss.vp = vp;
