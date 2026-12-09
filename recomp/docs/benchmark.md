@@ -71,7 +71,8 @@ the next run (`device.c quick_exit_handler`; without a record those two end with
 by hand writes it at exit too.
 
 The file: `key: value` lines (the build, how the run ended, window and internal resolution, upscaler, anti-aliasing,
-frame generation, present mode, frame pacing, the 30 fps switch, the course's start on the wall clock), then
+frame generation, present mode (the window's: FIFO, and the one asked for, when the driver doesn't offer that one),
+frame pacing, the 30 fps switch, the course's start on the wall clock), then
 `frame,ns,update,compiles,fbcopies,slow`, one line per frame: `ns` since the present before the first frame, `update`
 the script's clock, `compiles` and `fbcopies` since the first frame, `slow` 1 while the runtime asks the game for its
 30 fps mode.

@@ -350,6 +350,7 @@ void vk_pipeline_cache_save(void) {
 
 // ================================================================== swapchain
 static int sc_present = -1;  // the Frame pacing setting the swapchain was made with (vk_frame_begin remakes it on a change)
+static bool present_fifo_fallback;  // the mode asked for is not offered: FIFO instead (renderer_present_fallback)
 
 static VkPresentModeKHR present_mode(void) {
     // MAILBOX by default: the game paces itself (vi.c's emulated 60 Hz vsync), and with FIFO every submission
@@ -376,8 +377,12 @@ static VkPresentModeKHR present_mode(void) {
         LOG("[vk] present mode %s%s\n", got == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (V-Sync)" : got == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate",
             got != want ? " (the one asked for is not offered)" : e ? " (LARECOMP_VK_PRESENT)" : "");
     }
+    present_fifo_fallback = got != want;
     return got;
 }
+
+// (runtime/bench.c) whether the swapchain has FIFO because the present mode asked for is not offered
+bool renderer_present_fallback(void) { return present_fifo_fallback; }
 
 static void surface_lost(void);
 static void create_swapchain(void) {

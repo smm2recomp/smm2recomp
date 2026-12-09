@@ -30,6 +30,8 @@
 __attribute__((weak)) void renderer_bench_counts(uint64_t *compiles, uint64_t *fbcopies, bool *slow) {
     *compiles = *fbcopies = 0, *slow = false;
 }
+// Whether the window has FIFO (V-Sync) because the present mode asked for is not offered (runtime/nvn/vulkan/device.c)
+__attribute__((weak)) bool renderer_present_fallback(void) { return false; }
 
 typedef struct {
     uint64_t ns;
@@ -86,8 +88,10 @@ static void write_record(const char *why) {
     fprintf(f, "antialias: %s\n", g_settings.antialias == AA_SMAA ? "smaa" : "off");
     fprintf(f, "frame generation: %s\n", g_settings.frame_gen == FRAMEGEN_120 ? "120" :
             g_settings.frame_gen == FRAMEGEN_REPLAY ? "replay" : "off");
-    fprintf(f, "present mode: %s\n", present && *present ? present  // (the Frame pacing setting: device.c present_mode)
-            : g_settings.present == PRESENT_VSYNC ? "fifo (V-Sync)" : "mailbox (low latency)");
+    const char *asked = present && *present ? present  // (the Frame pacing setting: device.c present_mode)
+                      : g_settings.present == PRESENT_VSYNC ? "fifo (V-Sync)" : "mailbox (low latency)";
+    if (renderer_present_fallback()) fprintf(f, "present mode: fifo (V-Sync) (asked for %s: not offered)\n", asked);
+    else fprintf(f, "present mode: %s\n", asked);
     fprintf(f, "frame pacing: %s\n", getenv("RECOMP_NO_DISPLAY_PACE") ? "off (RECOMP_NO_DISPLAY_PACE)" : "60 Hz");
     fprintf(f, "30 fps mode switch: %s\n", pace && !atoi(pace) ? "off (LARECOMP_PACE=0)" : "on");
     fprintf(f, "course start: %lld (ns since 1970, the wall clock)\n", (long long)start_wall_ns);
