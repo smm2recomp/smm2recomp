@@ -2515,9 +2515,9 @@ static void gfast_prepare(VkCommandBuffer cb) {
         off += (len + 255) & ~255ull;
     }
     if (!m) return;
-    if (getenv("LARECOMP_LOG_GFAST")) {  // (debug) =<shader code address hex>: that shader's first tables
+    if (ENV("LARECOMP_LOG_GFAST")) {  // (debug) =<shader code address hex>: that shader's first tables
         static int nlog;
-        if (st.program->stages[5].code_addr == strtoull(getenv("LARECOMP_LOG_GFAST"), NULL, 16) && nlog++ < 40) {
+        if (st.program->stages[5].code_addr == strtoull(ENV("LARECOMP_LOG_GFAST"), NULL, 16) && nlog++ < 40) {
             LOG("[gfast] cs %llx: %d ranges, %llu KB:", (unsigned long long)st.program->stages[5].code_addr, m, (unsigned long long)(off >> 10));
             for (int i = 0; i < m; i++) LOG(" %llx+%llx", (unsigned long long)(r[i].lo + HEAP_BASE), (unsigned long long)(r[i].hi - r[i].lo));
             LOG("\n");
@@ -2992,7 +2992,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? strtoull(e, NULL, 16) : 0; }
         if (skip && st.program->stages[5].code_addr == skip) SKIP_DRAW();
     }
-    if (cp->si->uses_gmem && getenv("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
+    if (cp->si->uses_gmem && ENV("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
         static int seen_n[16];
         int k = 0;
@@ -3168,7 +3168,7 @@ static void pipe_key(const ExecState *s, const PassLayout *pl, Prog *pr, int top
         }
     }
     k->a2c = s->ms[0xC] != 0;
-    if (getenv("LARECOMP_VK_NO_BLEND")) k->blend_on = 0;  // (debug: no blending at all)
+    if (ENV("LARECOMP_VK_NO_BLEND")) k->blend_on = 0;  // (debug: no blending at all)
     k->topo_class = (uint8_t)topo_class;
     k->poly_fill = s->poly[2] != 1;
 }
@@ -4480,7 +4480,7 @@ static void exec_list(uint64_t handle, int depth) {
             if (st.render_off) break;
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
-            if (getenv("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
+            if (ENV("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
                 LOG("[cclear] frame %llu idx %d %ux%u f%#x mask %#x\n", (unsigned long long)renderer_present_count(), index,
                     st.rt.color[index]->width, st.rt.color[index]->height, st.rt.color[index]->format, (uint32_t)r->x[2]);
             if (ct_on() && index < st.rt.ncolor && st.rt.color[index])
