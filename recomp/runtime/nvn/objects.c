@@ -765,9 +765,7 @@ static void display_pace(int interval) {
     const uint64_t vsync = 1000000000ull / 60;
     uint64_t now = plat_now_ns();
     if (next > now && next - now < 4 * vsync) {
-        uint64_t d = next - now;
-        struct timespec ts = {(time_t)(d / 1000000000ull), (long)(d % 1000000000ull)};
-        nanosleep(&ts, NULL);
+        plat_sleep_until_ns(next);  // (not nanosleep: on Windows it may wake on the 15.6 ms scheduler tick)
         now = next;
     } else if (next + 2 * vsync < now) {
         next = now;  // (a hitch or the first frame: start over from now)

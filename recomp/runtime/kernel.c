@@ -789,8 +789,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         pthread_mutex_unlock(&g_klock);
         for (uint64_t end = plat_now_ns() + (uint64_t)ns, now; !g_rt_unwind && (now = plat_now_ns()) < end;) {
             uint64_t d = end - now < 50000000 ? end - now : 50000000;
-            struct timespec ts = {(time_t)(d / 1000000000), (long)(d % 1000000000)};
-            nanosleep(&ts, NULL);
+            plat_sleep_until_ns(now + d);  // (not nanosleep: on Windows it may wake on the 15.6 ms scheduler tick)
             g_blocked_ns += plat_now_ns() - now;
         }
         pthread_mutex_lock(&g_klock);
