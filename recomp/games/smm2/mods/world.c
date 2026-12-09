@@ -289,14 +289,16 @@ static uint32_t pid_list(uint64_t no, uint64_t pids[MAX_USERS]) {
 
 bool endless_answers_users(const uint64_t *pids, uint32_t n);  // endless.c (split: makers of the hub's courses)
 static void get_users_list(Cpu *c) {  // main+0x14d02d0 and +0x14d7780 (GetUsers for listed players)
-    uint64_t no = c->x[0], pids[MAX_USERS];
+    // (self: which of the two was called, read before the lock - a guest call - can move c->pc; split's Course World
+    // called the SDK's UnlockMutex instead of GetUsers, and the game showed a communication error: #138)
+    uint64_t no = c->x[0], self = c->pc, pids[MAX_USERS];
     uint32_t n = 0;
     if (mod_hundred() || mod_part()) {
         netobj_lock(c);
         n = pid_list(no, pids);
         netobj_unlock(c);
     }
-    if (!endless_answers_users(pids, n)) { guest_call_orig(c, c->pc); return; }
+    if (!endless_answers_users(pids, n)) { guest_call_orig(c, self); return; }
     users_answer(c, no, pids, n, "GetUsers", NULL);
 }
 
