@@ -14,6 +14,8 @@ smm2recompBenchmark.exe                      # two runs, the report in benchmark
 smm2recompBenchmark.exe --runs 3 --out D:\bench --timeout 1200
 ```
 
+Run it on an idle machine: other programs using the CPU or GPU, builds included, move the numbers a lot.
+
 Close the game first. The game's window opens, plays the course by itself (about a minute at full speed, plus the
 start) and closes; then it does it again. Leave the window alone meanwhile: a run takes no keyboard or controller
 input, but another window over it, or a minimized one, changes what is measured. The report is printed at the end and
