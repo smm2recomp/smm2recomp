@@ -569,6 +569,10 @@ static pthread_cond_t dp_cond = PTHREAD_COND_INITIALIZER;
 static struct { bool pending; uint32_t img; VkSemaphore sem; VkSwapchainKHR sc; uint64_t at, gen_seq; } dp;
 static uint64_t last_frame_seq;  // the submission of the last window image (the in-between one, for a deferred present)
 static _Atomic bool dp_stale;  // a deferred present found the swapchain out of date / the surface lost
+// The waits for the display and for earlier frames below (acquire, present, the present thread) add to the calling
+// thread's blocked time: frame pacing (exec.c vk_pace_frame) counts a frame's busy time without them. The present
+// thread's own waits are its own (the frame's thread waits for it in vk_present_flush, counted there).
+extern __thread uint64_t g_blocked_ns;  // (kernel.c)
 
 static void *dp_main(void *arg) {
     (void)arg;
@@ -620,9 +624,11 @@ bool vk_frame_begin(const float clear[4]) {
     if (trace) LOG("[vk] frame begin %dx%d (swapchain %ux%u)\n", w, h, g_vk.sc_extent.width, g_vk.sc_extent.height);
     slot = (slot + 1) % FRAMES;
     if (!acquire_sem[slot]) acquire_sem[slot] = binary_semaphore();
+    uint64_t t0 = plat_now_ns();
     vk_present_flush();  // (the swapchain is the present thread's until its present is issued)
     vk_wait_seq(slot_seq[slot]);
     VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE, &cur_frame.image);
+    g_blocked_ns += plat_now_ns() - t0;  // (waits for the display / an earlier frame: idle, not this frame's work)
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
         if (r == VK_ERROR_SURFACE_LOST_KHR ? !recreate_surface() : (recreate_swapchain(), !g_vk.swapchain)) return false;
         r = vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE, &cur_frame.image);
@@ -675,7 +681,11 @@ static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
 // shot_path: also save the window image as PNG.
 static void frame_end(const char *shot_path, uint64_t present_at) {
     if (!cur_frame.ok || cur_frame.off) return;
-    if (!present_at) vk_present_flush();  // (the real frame before it is shown first)
+    if (!present_at) {
+        uint64_t t0 = plat_now_ns();
+        vk_present_flush();  // (the real frame before it is shown first)
+        g_blocked_ns += plat_now_ns() - t0;
+    }
     VkCommandBuffer cb = vk_cmd();
     vkCmdEndRendering(cb);
     VkSpan shot = {0};
@@ -703,9 +713,11 @@ static void frame_end(const char *shot_path, uint64_t present_at) {
     } else {
         VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &done_sem[img],
                                .swapchainCount = 1, .pSwapchains = &g_vk.swapchain, .pImageIndices = &img};
+        uint64_t t0 = plat_now_ns();
         vk_queue_lock();
         VkResult r = vkQueuePresentKHR(g_vk.queue, &pi);
         vk_queue_unlock();
+        g_blocked_ns += plat_now_ns() - t0;  // (a V-Sync present may block until the display takes an image)
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) recreate_swapchain();
         else if (r == VK_ERROR_SURFACE_LOST_KHR) recreate_surface();
     }
