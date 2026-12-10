@@ -2,8 +2,12 @@
 docs/benchmark.md).
 usage: make test-bench   (python3 tools/test_bench.py)"""
 
+import contextlib
+import io
 import json
+import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -285,22 +289,76 @@ class Runs(unittest.TestCase):
             self.assertEqual((Path(d) / "bench3" / "run1" / "smm2.ini").read_text(), "resolution = 50%\n")
             self.assertEqual((root / "smm2.ini").read_text(), "resolution = match\n")
 
-    def test_remove_saves(self):
+    def test_remove_copies(self):
         with tempfile.TemporaryDirectory() as d:
             out, player = Path(d) / "bench", Path(d) / "game"
             (player / "save").mkdir(parents=True)
             (player / "save" / "save.dat").write_text("the player's")
+            (player / "smm2mods.ini").write_text("token = theirs\n")
             runs = []
             for n in (1, 2):
                 (out / f"run{n}" / "save").mkdir(parents=True)
                 (out / f"run{n}" / "save" / "save.dat").write_text("a copy")
+                (out / f"run{n}" / "smm2mods.ini").write_text("token = a copy\n")
+                (out / f"run{n}" / "smm2.ini").write_text("")
                 (out / f"run{n}" / "frames.csv").write_text("")
                 runs.append({"log": str(out / f"run{n}" / "smm2recomp.log")})
             runs.append({"log": str(player / "smm2recomp.log")})  # (not in the benchmark's folder: left alone)
-            bench.remove_saves(out, runs)
-            self.assertFalse((out / "run1" / "save").exists() or (out / "run2" / "save").exists())
-            self.assertTrue((out / "run1" / "frames.csv").exists())
+            junction = out / "run3"  # (a junction to the player's folder: left alone)
+            made = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(player)], capture_output=True) \
+                if sys.platform == "win32" else None
+            if made is None or made.returncode:
+                try:
+                    os.symlink(player, junction, target_is_directory=True)
+                except OSError:
+                    pass
+            runs.append({"log": str(junction / "smm2recomp.log")})
+            bench.remove_copies(out, player, runs)
+            for n in (1, 2):
+                self.assertFalse((out / f"run{n}" / "save").exists() or (out / f"run{n}" / "smm2mods.ini").exists())
+                self.assertTrue((out / f"run{n}" / "frames.csv").exists() and (out / f"run{n}" / "smm2.ini").exists())
             self.assertEqual((player / "save" / "save.dat").read_text(), "the player's")
+            self.assertEqual((player / "smm2mods.ini").read_text(), "token = theirs\n")
+            # the player's own saves, even inside the benchmark's folder: never
+            self.assertFalse(bench.own_copy(out, out / "run1", out / "run1" / "save"))
+            (out / "run1" / "save").mkdir()
+            self.assertFalse(bench.own_copy(out, out / "run1", out / "run1" / "save"))
+            self.assertTrue(bench.own_copy(out, player, out / "run1" / "save"))
+            if junction.exists():
+                os.rmdir(junction)  # (the link only)
+
+    def test_remove_copies_failing(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "run1" / "save").mkdir(parents=True)
+            (out / "run2" / "save").mkdir(parents=True)
+            real = bench.shutil.rmtree
+            calls = []
+
+            def rmtree(p, *a, **k):
+                calls.append(Path(p).parent.name)
+                if Path(p).parent.name == "run1":
+                    raise PermissionError(13, "in use")
+                real(p, *a, **k)
+            bench.shutil.rmtree = rmtree
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    bench.remove_copies(out, out / "game", [{"log": str(out / f"run{n}" / "x.log")} for n in (1, 2)])
+            finally:
+                bench.shutil.rmtree = real
+        self.assertEqual(calls, ["run1", "run2"])  # (the next one all the same)
+        self.assertIn("Could not remove", said.getvalue())
+        self.assertIn("in use", said.getvalue())
+
+    def test_stale_save_cleared(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, out = Path(d) / "game", Path(d) / "bench"
+            (root / "save").mkdir(parents=True)
+            (root / "save" / "new.dat").write_text("now")
+            (out / "run1" / "save").mkdir(parents=True)
+            (out / "run1" / "save" / "old.dat").write_text("from a --keep-saves run")
+            self.run_env(root, out)
+            self.assertEqual(sorted(x.name for x in (out / "run1" / "save").iterdir()), ["new.dat"])
 
     def test_options_in_report(self):
         frames = [((i + 1) * 20 * MS, i + 1, 0, 0, False) for i in range(3400)]

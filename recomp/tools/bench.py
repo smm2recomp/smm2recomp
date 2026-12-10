@@ -9,12 +9,12 @@ the direct boot and the pad script (RECOMP_BOOT_COURSE, RECOMP_PAD_SCRIPT), each
 (RECOMP_BENCH, runtime/bench.c), and writes benchmark-report.txt, .json and .zip (tools/bench_report.py) with each
 run's log and frames, into <data folder>/benchmark/<date-time> unless --out says otherwise.
 
-Each run plays on a copy of the saves (LARECOMP_SAVE_DIR), removed when the report is written (--keep-saves keeps
-them): the player's own are never written. The settings are the player's own, from a copy in run<n>/
-(LARECOMP_SETTINGS, RECOMP_MOD_INI): the game never writes theirs. The shader and pipeline caches are the player's
-(cache/): the runs add to them, as playing does. Nothing goes online: no update check, the course server a closed
-loopback port, no account. A run that is not over after --timeout seconds (default 900) is stopped, with every
-process it started.
+Each run plays on a copy of the saves (LARECOMP_SAVE_DIR), removed with the run's copy of smm2mods.ini when the
+report is written (--keep-saves keeps them): the player's own are never written. The settings are the player's own,
+from a copy in run<n>/ (LARECOMP_SETTINGS, RECOMP_MOD_INI): the game never writes theirs. The shader and pipeline
+caches are the player's (cache/): the runs add to them, as playing does. Nothing goes online: no update check, the
+course server a closed loopback port, no account. A run that is not over after --timeout seconds (default 900) is
+stopped, with every process it started.
 """
 
 from __future__ import annotations
@@ -85,6 +85,8 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool 
     d = out / f"run{n}"
     d.mkdir(parents=True, exist_ok=True)
     save = d / "save"
+    if own_copy(out, root, save):  # (left by an earlier run with --keep-saves: not mixed with this one's)
+        shutil.rmtree(save)
     if (root / "save").is_dir():
         shutil.copytree(root / "save", save, dirs_exist_ok=True)
     else:
@@ -146,12 +148,27 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool 
     return {"record": str(d / "frames.csv"), "log": str(log), "exit": code, "seconds": secs, "launched": launched}
 
 
-def remove_saves(out: Path, runs: list[dict]) -> None:
-    """Each run's copy of the saves (run<n>/save in the benchmark's folder, nowhere else): not in the report."""
+def own_copy(out: Path, root: Path, p: Path) -> bool:
+    """p is a run's own copy, run<n>/<name> in the benchmark's folder itself (no link or junction on the way), and not
+    the player's saves."""
+    if not p.exists() or p.is_symlink() or p.parent.is_symlink() or getattr(p.parent, "is_junction", bool)():
+        return False
+    real = p.resolve()
+    return (real.parent.parent == out.resolve() and real.parent.name == p.parent.name and real.name == p.name
+            and real != (root / "save").resolve())
+
+
+def remove_copies(out: Path, root: Path, runs: list[dict]) -> None:
+    """Each run's copy of the saves and of smm2mods.ini (it can hold a server's token): not in the report."""
     for r in runs:
-        save = Path(r["log"]).parent / "save"
-        if save.name == "save" and save.parent.parent == out and save.is_dir() and not save.is_symlink():
-            shutil.rmtree(save)
+        d = Path(r["log"]).parent
+        for p in (d / "save", d / "smm2mods.ini"):
+            if not own_copy(out, root, p):
+                continue
+            try:
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
+            except OSError as e:
+                print(f"Could not remove {p} ({e.strerror or e}): delete it by hand if you like.")
 
 
 def main() -> int:
@@ -167,7 +184,7 @@ def main() -> int:
                     help="never switch the game to its 30 fps mode (LARECOMP_PACE=0): every run does the same work, "
                          "a slow machine shows in the speed column")
     ap.add_argument("--keep-saves", action="store_true",
-                    help="keep each run's copy of the saves (run<n>/save) after the report")
+                    help="keep each run's copy of the saves and of smm2mods.ini (run<n>/) after the report")
     a = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # (progress as it comes, also into a pipe or a file)
     name = "smm2recomp.exe" if sys.platform == "win32" else "smm2recomp"
@@ -199,10 +216,10 @@ def main() -> int:
                                               indent=1) + "\n")
     print()
     print(bench_report.write(out, root, runs, options))
-    if not a.keep_saves:
-        remove_saves(out, runs)
     print(f"Report: {out / 'benchmark-report.txt'} (and benchmark-report.json; logs and frames in run*/)")
     print(f"To report it: drag {out / 'benchmark-report.zip'} into the issue.")
+    if not a.keep_saves:
+        remove_copies(out, root, runs)
     return 0 if all(r["exit"] == 0 for r in runs) else 1
 
 

@@ -45,7 +45,8 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
    - `LARECOMP_SAVE_DIR=run<n>/save`: a copy of the player's saves (the player's own are not written), removed
      when the report is written (`--keep-saves` keeps it);
    - `LARECOMP_SETTINGS=run<n>/smm2.ini`, `RECOMP_MOD_INI=run<n>/smm2mods.ini`: copies of the player's settings
-     files (of the ones these two already name, when they are set), which the game reads and writes instead;
+     files (of the ones these two already name, when they are set), which the game reads and writes instead; the
+     copy of `smm2mods.ini`, which can hold a server's token, is removed with the saves' (`--keep-saves` keeps both);
    - `SMM2_SEED=1`, `SMM2_SEED_ALL=1`: the course's random numbers the same every time;
    - `RECOMP_SKIP_INTRO=1`: no logo animation before the title (the record starts at the course: it changes only the
      load time);
