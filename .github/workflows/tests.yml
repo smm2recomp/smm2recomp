@@ -44,3 +44,5 @@ jobs:
       - run: python scripts/test_check_no_proprietary.py -v
       # release packages' game-content check and the launcher's dump setup (synthetic files)
       - run: python scripts/test_check_package.py -v
+      # the benchmark's course and report (make -C recomp test-bench; the standard library only, no game data)
+      - run: python recomp/tools/test_bench.py -v
