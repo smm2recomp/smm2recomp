@@ -115,7 +115,7 @@ void plat_sleep_until_ns(uint64_t t) {
     }
 }
 
-static HANDLE alarm_timer;  // (set before it is waited for: kernel.c starts its waiting thread after the first set)
+static HANDLE alarm_timer;  // (created by the first set, before kernel.c starts the thread that waits for it)
 
 bool plat_alarm_set(uint64_t t) {
     if (!alarm_timer) {
@@ -128,7 +128,7 @@ bool plat_alarm_set(uint64_t t) {
     return alarm_timer && SetWaitableTimer(alarm_timer, &due, 0, NULL, NULL, FALSE);
 }
 
-void plat_alarm_wait(void) { WaitForSingleObject(alarm_timer, INFINITE); }
+bool plat_alarm_wait(void) { return WaitForSingleObject(alarm_timer, INFINITE) == WAIT_OBJECT_0; }
 
 void plat_thread_realtime(uint64_t period_ns) {
     (void)period_ns;

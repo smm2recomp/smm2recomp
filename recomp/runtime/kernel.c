@@ -183,42 +183,49 @@ static void core_move(KThread *t, int core) {
 // On Windows a guest thread's timed wait waits without a timeout instead, and this thread wakes it at its deadline on
 // a high resolution timer (plat_alarm_*). A waker's signal still ends the wait at once.
 static uint64_t g_alarm_at = UINT64_MAX;  // when the alarm goes off next (g_klock)
+static int g_alarm;  // (g_klock) 1: the alarm thread runs; -1: no alarm, timed waits use pthread_cond_timedwait
 
 static void *alarm_thread(void *arg) {
     (void)arg;
     plat_thread_realtime(0);
     for (;;) {
-        plat_alarm_wait();
+        bool ok = plat_alarm_wait();
         pthread_mutex_lock(&g_klock);
         uint64_t now = plat_now_ns(), next = UINT64_MAX;
         for (KThread *t = g_threads; t; t = t->anext)
-            if (t->deadline && t->deadline <= now) pthread_cond_signal(&t->cond);
+            if (t->deadline && t->deadline <= now) t->deadline = 0, pthread_cond_signal(&t->cond);  // (0: timed out)
             else if (t->deadline && t->deadline < next) next = t->deadline;
-        g_alarm_at = next != UINT64_MAX && plat_alarm_set(next) ? next : UINT64_MAX;
+        if (!ok) g_alarm = -1;
+        g_alarm_at = next != UINT64_MAX && ok && plat_alarm_set(next) ? next : UINT64_MAX;
+        if (next != UINT64_MAX && g_alarm_at == UINT64_MAX)  // (no alarm for them: they wait again, set it or time out)
+            for (KThread *t = g_threads; t; t = t->anext)
+                if (t->deadline) pthread_cond_signal(&t->cond);
         pthread_mutex_unlock(&g_klock);
+        if (!ok) return NULL;
     }
-    return NULL;
 }
 
 // Wait for a wake or ts (deadline()). Returns false on timeout. Caller holds g_klock.
 static bool alarm_wait(KThread *t, const struct timespec *ts) {
-    static bool started;
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
-    int64_t left = (int64_t)(ts->tv_sec - now.tv_sec) * 1000000000 + (ts->tv_nsec - now.tv_nsec);
+    int64_t s = ts->tv_sec - now.tv_sec;
+    if (s > 1000000000) s = 1000000000;  // (a timeout of years, INT64_MAX: forever, not an overflow)
+    int64_t left = s * 1000000000 + (ts->tv_nsec - now.tv_nsec);
     if (left <= 0) return false;
     uint64_t end = plat_now_ns() + (uint64_t)left;
-    if (end < g_alarm_at && plat_alarm_set(end)) g_alarm_at = end;
-    if (!started) {
+    if (g_alarm >= 0 && end < g_alarm_at && plat_alarm_set(end)) g_alarm_at = end;
+    if (!g_alarm) {  // (the thread starts once the timer is set; without either, never tried again)
         pthread_t th;
-        started = pthread_create(&th, NULL, alarm_thread, NULL) == 0;
-        if (started) pthread_detach(th);
+        g_alarm = g_alarm_at == end && pthread_create(&th, NULL, alarm_thread, NULL) == 0 ? 1 : -1;
+        if (g_alarm > 0) pthread_detach(th);
     }
-    if (!started || g_alarm_at > end) return pthread_cond_timedwait(&t->cond, &g_klock, ts) == 0;  // (no timer)
+    if (g_alarm < 0 || g_alarm_at > end) return pthread_cond_timedwait(&t->cond, &g_klock, ts) == 0;  // (no alarm)
     t->deadline = end;
     pthread_cond_wait(&t->cond, &g_klock);
+    bool fired = !t->deadline;  // (the alarm clears it; a waker's signal that came in time stands even if we run late)
     t->deadline = 0;
-    return plat_now_ns() < end;
+    return !fired;
 }
 #endif
 
