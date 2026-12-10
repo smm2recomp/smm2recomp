@@ -32,14 +32,15 @@ def record(frames, end="cleared", start=None, extra=()):
 
 
 def write_runs(out, runs, launched=None, options=None):
-    """runs: (folder, frames), each with a log and a save as tools/bench.py leaves them; the report's text and data"""
+    """runs: (folder, frames[, end]), each with a log and a save as tools/bench.py leaves them; the report's text and
+    data"""
     bench_course.write(out)
     rows = []
-    for name, frames in runs:
+    for name, frames, *end in runs:
         (out / name / "save").mkdir(parents=True)
         (out / name / "save" / "save.dat").write_text("a save")
         start = launched + 12_300_000_000 if launched else None
-        (out / name / "frames.csv").write_text(record(frames, start=start))
+        (out / name / "frames.csv").write_text(record(frames, *end, start=start))
         (out / name / "smm2recomp.log").write_text("[vk] using Test GPU: driver T, id 1, version 1\n")
         rows.append({"record": str(out / name / "frames.csv"), "log": str(out / name / "smm2recomp.log"), "exit": 0,
                      "seconds": 140, "launched": launched})
@@ -140,9 +141,9 @@ class Stats(unittest.TestCase):
             text, rep = write_runs(out, [("run1", frames), ("run2", frames)], launched)
             with zipfile.ZipFile(out / "benchmark-report.zip") as z:
                 names = sorted(z.namelist())
-        self.assertTrue(rep["summary"].startswith("Benchmark: result course=3dworld version=1 runs=2 run=2 "
-                                                  "avg_fps=25.0 low1_fps=25.0 low01_fps=25.0 p99_ms=40.0 max_ms=40.0 "
-                                                  "load_s=12.3 "))
+        self.assertTrue(rep["summary"].startswith("Benchmark: result course=3dworld version=1 runs=2 run=median "
+                                                  "avg_fps=25.0 avg_fps_range=25.0-25.0 low1_fps=25.0 low01_fps=25.0 "
+                                                  "p99_ms=40.0 max_ms=40.0 load_s=12.3 "))
         self.assertTrue(rep["summary"].endswith(" build=test"))
         self.assertTrue(text.startswith(rep["summary"] + "\n"))
         self.assertEqual([r["load_s"] for r in rep["runs"]], [12.3, 12.3])
@@ -174,6 +175,49 @@ class Stats(unittest.TestCase):
         self.assertIn("Render size          min 960x540, max 1920x1080, average 1500x844", text)
         self.assertIn("Resolution is dynamic", text)
         self.assertNotIn("Resolution is dynamic", fixed)
+
+
+    def test_median_and_range(self):
+        # 3 valid runs at 20, 25 and 40 ms a frame (50, 40, 25 fps), the middle one with a slow last frame, and a 4th
+        # that did not clear the course (left out)
+        def frames(ms, last=None):
+            fs, ns = [], 0
+            for i in range(3400):
+                ns += round((last if last and i == 3399 else ms) * MS)
+                fs.append((ns, i + 1, 0, 0, False))
+            return fs
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            text, rep = write_runs(out, [("run1", frames(40)), ("run2", frames(20)), ("run3", frames(25, 100)),
+                                         ("run4", frames(20)[:100], "the input ended")], 1_700_000_000 * 10**9)
+        med, rng = rep["median"], rep["range"]
+        self.assertEqual(med["runs"], [1, 2, 3])
+        self.assertEqual(med["whole"]["avg_fps"], 40.0)
+        self.assertEqual(rng["whole"]["avg_fps"], [25.0, 50.0])
+        self.assertEqual(med["whole"]["slowest_ms"], 40.0)
+        self.assertEqual(rng["whole"]["slowest_ms"], [20.0, 100.0])
+        self.assertEqual(med["whole"]["p99_ms"], 25.0)
+        self.assertEqual(med["load_s"], 12.3)
+        self.assertEqual([p["name"] for p in med["parts"]], [p["name"] for p in rep["runs"][0]["parts"]])
+        self.assertEqual(rng["parts"][0]["avg_fps"], [25.0, 50.0])
+        self.assertEqual(rep["runs"][0]["whole"]["avg_fps"], 25.0)  # (each run's own numbers kept)
+        # the report: the summary line from the median, the median and the range first, then each run
+        self.assertIn(" run=median avg_fps=40.0 avg_fps_range=25.0-50.0 ", rep["summary"])
+        self.assertLess(text.index("Median of runs 1, 2, 3"), text.index("Range of runs 1, 2, 3"))
+        self.assertLess(text.index("Range of runs"), text.index("\nRun 1 ("))
+        self.assertIn("25.0-50.0", text)
+        self.assertIn("load time: median 12.3 s (12.3 - 12.3)", text)
+        # a part no run has frames in: no numbers
+        self.assertEqual(bench_report.median_range([{"frames": 0}, {"frames": 0}]), ({}, {}))
+
+    def test_one_run_no_median(self):
+        frames = [((i + 1) * 20 * MS, i + 1, 0, 0, False) for i in range(3400)]
+        with tempfile.TemporaryDirectory() as d:
+            text, rep = write_runs(Path(d), [("run1", frames)])
+        self.assertNotIn("median", rep)
+        self.assertNotIn("range", rep)
+        self.assertIn(" run=1 avg_fps=50.0 low1_fps=", rep["summary"])
+        self.assertNotIn("Median of runs", text)
 
 
 class Runs(unittest.TestCase):

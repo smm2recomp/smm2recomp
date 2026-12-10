@@ -3,8 +3,8 @@
     smm2recompBenchmark.exe [--runs N] [--out DIR] [--timeout S] [--no-pace]
     python -I tools/bench.py --exe <smm2recomp> [--runs N] [--out DIR] [--timeout S] [--no-pace]   (what the .exe runs)
 
-It writes the benchmark's course and input (tools/bench_course.py: nothing of the game), plays it N times (2 by
-default: the first compiles the shaders this machine had not compiled yet, the second plays with them cached) with
+It writes the benchmark's course and input (tools/bench_course.py: nothing of the game), plays it N times (3 by
+default: the first compiles the shaders this machine had not compiled yet, the others play with them cached) with
 the direct boot and the pad script (RECOMP_BOOT_COURSE, RECOMP_PAD_SCRIPT), each run recording every frame
 (RECOMP_BENCH, runtime/bench.c), and writes benchmark-report.txt, .json and .zip (tools/bench_report.py) with each
 run's log and frames, into <data folder>/benchmark/<date-time> unless --out says otherwise.
@@ -140,7 +140,8 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="smm2recompBenchmark", description=__doc__.split("\n\n")[0])
     ap.add_argument("--exe", type=Path, help="the game (default: smm2recomp[.exe] next to this program's folder)")
-    ap.add_argument("--runs", type=int, default=2, help="how many times to play the course (default 2)")
+    ap.add_argument("--runs", type=int, default=3,
+                    help="how many times to play the course (default 3; the report leads with their median)")
     ap.add_argument("--out", type=Path, help="the folder for the report, logs and frames "
                                              "(default: benchmark/<date-time> in the game's data folder)")
     ap.add_argument("--timeout", type=int, default=900,

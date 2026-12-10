@@ -10,15 +10,15 @@ machines, or one build before and after a change, can be compared.
 In a player package (Windows; Linux the same with `./smm2recompBenchmark`), once the game is set up and has run:
 
 ```sh
-smm2recompBenchmark.exe                      # two runs, the report in benchmark\<date-time>\ in the game's folder
-smm2recompBenchmark.exe --runs 3 --out D:\bench --timeout 1200
+smm2recompBenchmark.exe                      # three runs, the report in benchmark\<date-time>\ in the game's folder
+smm2recompBenchmark.exe --runs 5 --out D:\bench --timeout 1200
 smm2recompBenchmark.exe --no-pace            # the game kept in its 60 fps mode (LARECOMP_PACE=0)
 ```
 
 Run it on an idle machine: other programs using the CPU or GPU, builds included, move the numbers a lot.
 
 Close the game first. The game's window opens, plays the course by itself (about a minute at full speed, plus the
-start) and closes; then it does it again. Leave the window alone meanwhile: a run takes no keyboard or controller
+start) and closes; then it does it twice more. Leave the window alone meanwhile: a run takes no keyboard or controller
 input, but another window over it, or a minimized one, changes what is measured. The report is printed at the end and
 written as `benchmark-report.txt` (to read) and `benchmark-report.json`, next to each run's `run<n>/smm2recomp.log`
 (the full log) and `run<n>/frames.csv` (every frame); `benchmark-report.zip` holds them all (not the saves) to attach
@@ -88,7 +88,8 @@ the script's clock, `compiles` and `fbcopies` since the first frame, `slow` 1 wh
 
 ## The report
 
-Per part of the course, and for the whole run:
+Per part of the course, and for the whole run; with two or more valid runs, first the median of the runs and their
+range (the lowest and the highest), then each run's own:
 
 | Column | Meaning |
 |---|---|
@@ -103,16 +104,23 @@ Per part of the course, and for the whole run:
 | compiles | shader programs and pipelines the renderer built in the part, from the caches or not |
 | fbcopy | framebuffer copies (#106) |
 
-**The summary line**, at the top of the report and in the benchmark's output, one line to grep, from the reference run
-(an example of its form, the numbers made up):
+**The summary line**, at the top of the report and in the benchmark's output, one line to grep, from the median of
+the valid runs (an example of its form, the numbers made up):
 
 ```
-Benchmark: result course=3dworld version=1 runs=2 run=2 avg_fps=50.0 low1_fps=40.0 low01_fps=30.0 p99_ms=25.0
-  max_ms=40.0 load_s=20.0 build=v0.7.16-...   (one line)
+Benchmark: result course=3dworld version=1 runs=3 run=median avg_fps=50.0 avg_fps_range=46.1-51.3 low1_fps=40.0
+  low01_fps=30.0 p99_ms=25.0 max_ms=40.0 load_s=20.0 build=v0.7.16-...   (one line)
 ```
 
-`course`, `version`: the course; `runs`: the runs; `run`: the reference run; then its whole-run avg fps, 1% low,
-0.1% low, p99 and slowest frame, its load time (`load_s`), and the build. `-` where a number is not known.
+`course`, `version`: the course; `runs`: the runs; `run`: `median` (of the valid runs, with 2 or more), else the
+reference run (the last valid one, `-` if none); then the whole-run avg fps (and, from the median, the range of the
+runs' avg fps), 1% low, 0.1% low, p99 and slowest frame, the load time (`load_s`), and the build. `-` where a number is
+not known.
+
+**The median and the range**: each number is the median of the valid runs on its own (so a row's numbers can come from
+different runs), and the range its lowest and highest. `benchmark-report.json` has them as `median` and `range` (each
+with `runs`, `parts`, `whole` and `load_s`), next to each run's own under `runs`; with fewer than two valid runs they
+are left out.
 
 **Load time**: from the start of the game (`tools/bench.py`, the wall clock) to the course's first frame (the record's
 `course start`), each run its own. The logo animation is skipped (`RECOMP_SKIP_INTRO=1`), so it is the title, the
@@ -125,17 +133,18 @@ display's refresh rate (the game window's, from the record; else, on Windows, th
 clear the course is marked not valid: its numbers are not comparable. With `resolution = dynamic` the report says so
 under the settings: the render size changes with the load, so the frame rates are not of a fixed amount of work.
 
-**Two runs.** The first compiles what the shader and pipeline caches did not have yet (on a machine that has played
-the game, little; on a new install or after a driver update, a lot); the second plays with it cached. The difference
-between the two is what compiling costs; the second is the speed itself. The compiles column counts the same in both:
-every program and pipeline the renderer builds, also those it finds in the caches; the cost of the ones it did not
-find is in the frame times.
+**Three runs.** The first compiles what the shader and pipeline caches did not have yet (on a machine that has played
+the game, little; on a new install or after a driver update, a lot); the others play with it cached. The difference
+between the first and the others is what compiling costs. The median of three is not moved by one run that differs (a
+first run that compiled a lot, a background task); the range shows how much the runs differ. The compiles column
+counts the same in all: every program and pipeline the renderer builds, also those it finds in the caches; the cost of
+the ones it did not find is in the frame times.
 
 **The 30 fps mode.** On a machine that can't hold 60 fps, the runtime asks the game for its 30 fps mode, which plays
 at full speed (`exec.c vk_pace_frame`); a run near the limit switches back and forth, so its runs can differ a lot
 (the 30 fps column). To compare two builds, or on such a machine, `--no-pace` (`LARECOMP_PACE=0`, the report's
 `30 fps mode switch: off` and `Benchmark options`) keeps the game in its 60 fps mode: every run does the same work, and
-a machine that can't keep up shows it in the speed column.
+a machine that can't keep up shows it in the speed column. More runs (`--runs N`) narrow the median.
 
 ## The course
 

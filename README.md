@@ -122,7 +122,7 @@ which you sign and install yourself ([docs/ios.md](docs/ios.md)). Android is bui
   from now, and the course pack keeps it going while a service doesn't answer. (TGRCode's archive, the default course source until December 2026, answered
   HTTP 502 for days; the game no longer offers it. A setup that already uses it keeps it.)
 - **Slow, or hitches?** (Windows and Linux) Close the game and run `smm2recompBenchmark.exe` from the same folder
-  (`./smm2recompBenchmark` on Linux): it plays a test course by itself, twice, and writes `benchmark-report.txt`
+  (`./smm2recompBenchmark` on Linux): it plays a test course by itself, three times, and writes `benchmark-report.txt`
   (frame rate, slowest frames and shader compiles per part of the course, with your hardware and settings) and
   `benchmark-report.zip` to attach to an issue ([recomp/docs/benchmark.md](recomp/docs/benchmark.md)). The zip holds
   the game's logs, which can show folder paths and your user name: look through them first.

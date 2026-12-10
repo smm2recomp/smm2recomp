@@ -5,7 +5,8 @@ runs from a player package's python/).
 
     python -I tools/bench_report.py <benchmark folder>     # (tools/bench.py runs it after the runs)
 
-Per part of the course and for the whole run:
+Per part of the course and for the whole run, each run's own and, with 2 or more valid runs, first the median of
+the runs and their range (lowest - highest):
   frames      frames presented
   avg fps     frames / the time they took
   1% low      the frame rate of the slowest 1% of frames (their average frame time; at least one frame)
@@ -27,6 +28,7 @@ import math
 import os
 import platform
 import re
+import statistics
 import subprocess
 import sys
 import zipfile
@@ -215,13 +217,24 @@ COLUMNS = [("frames", "frames", "{}"), ("avg_fps", "avg fps", "{:.1f}"), ("low_1
            ("mode30_pct", "30 fps", "{:.0f}%"), ("compiles", "compiles", "{}"), ("fbcopies", "fbcopy", "{}")]
 
 
-def table(rows: list[tuple[str, dict]]) -> list[str]:
-    head = ["part"] + [c[1] for c in COLUMNS]
-    body = [[name] + ([fmt.format(s[key]) for key, _, fmt in COLUMNS] if s.get("frames") else ["-"] * len(COLUMNS))
+def table(rows: list[tuple[str, dict]], columns: list[tuple] = COLUMNS) -> list[str]:
+    head = ["part"] + [c[1] for c in columns]
+    body = [[name] + ([fmt.format(s[key]) for key, _, fmt in columns] if s.get("frames") else ["-"] * len(columns))
             for name, s in rows]
     widths = [max(len(r[i]) for r in [head] + body) for i in range(len(head))]
     line = lambda r: "  " + "  ".join(c.ljust(widths[0]) if i == 0 else c.rjust(widths[i]) for i, c in enumerate(r))
     return [line(head)] + [line(r) for r in body]
+
+
+RANGE_COLUMNS = [(key, name, fmt) for key, name, fmt in COLUMNS if key not in ("frames", "compiles", "fbcopies")]
+
+
+def range_table(rows: list[tuple[str, dict]]) -> list[str]:
+    """The ranges ([lowest, highest] per number) as a table like the runs' own."""
+    cols = [(key, name, "{}") for key, name, _ in RANGE_COLUMNS]
+    cells = [(name, {"frames": bool(g), **{key: f"{fmt.format(g[key][0])}-{fmt.format(g[key][1])}"
+                                         for key, _, fmt in RANGE_COLUMNS if key in g}}) for name, g in rows]
+    return table(cells, cols)
 
 
 def build(folder: Path, root: Path, runs: list[dict], options: str | None = None) -> dict:
@@ -256,6 +269,9 @@ def build(folder: Path, root: Path, runs: list[dict], options: str | None = None
            "machine": machine, "settings": settings, "runs": out_runs}
     if options:
         rep["options"] = options
+    med, rng = medians(rep)
+    if med:
+        rep["median"], rep["range"] = med, rng
     rep["summary"] = summary(rep)
     return rep
 
@@ -266,14 +282,58 @@ def reference(rep: dict) -> dict | None:
     return valid[-1] if valid else None
 
 
+def median_runs(rep: dict) -> list[dict]:
+    """The runs the median is of: the valid ones, when there are 2 or more (else none: the reference run alone)."""
+    valid = [r for r in rep["runs"] if r["valid"] and r["whole"].get("frames")]
+    return valid if len(valid) >= 2 else []
+
+
+def median_range(stat_list: list[dict]) -> tuple[dict, dict]:
+    """Per number of COLUMNS: the median of the runs' values, and their range [lowest, highest]."""
+    med, rng = {}, {}
+    for key, _, _ in COLUMNS:
+        v = [s[key] for s in stat_list if s.get("frames")]
+        if v:
+            med[key] = round(statistics.median(v), 1)
+            rng[key] = [min(v), max(v)]
+    return med, rng
+
+
+def medians(rep: dict) -> tuple[dict | None, dict | None]:
+    """With 2 or more valid runs, "median": each part's and the whole run's numbers, the median of the runs (and the
+    load time's), and "range": the lowest and the highest of each."""
+    runs = median_runs(rep)
+    if not runs:
+        return None, None
+    med = {"runs": [r["run"] for r in runs], "parts": [], "whole": {}}
+    rng = {"runs": med["runs"], "parts": [], "whole": {}}
+    for i, p in enumerate(runs[0]["parts"]):
+        m, g = median_range([r["parts"][i] for r in runs])
+        med["parts"].append({"name": p["name"], **m})
+        rng["parts"].append({"name": p["name"], **g})
+    med["whole"], rng["whole"] = median_range([r["whole"] for r in runs])
+    loads = [r["load_s"] for r in runs if r["load_s"] is not None]
+    med["load_s"] = round(statistics.median(loads), 1) if loads else None
+    rng["load_s"] = [min(loads), max(loads)] if loads else None
+    return med, rng
+
+
 def summary(rep: dict) -> str:
-    """One line to grep (docs/benchmark.md "The summary line"), from the reference run."""
+    """One line to grep (docs/benchmark.md "The summary line"): the median of the valid runs, when there are 2 or more
+    (with the range of the avg fps), else the reference run."""
+    med = rep.get("median")
     ref = reference(rep)
-    w = ref["whole"] if ref else {}
+    src = med or ref
+    w = src["whole"] if src else {}
     v = lambda key: "-" if w.get(key) is None else w[key]
-    load = "-" if not ref or ref["load_s"] is None else ref["load_s"]
+    load = "-" if not src or src["load_s"] is None else src["load_s"]
+    run = "median" if med else ref["run"] if ref else "-"
+    spread = ""
+    if med:
+        lo, hi = rep["range"]["whole"]["avg_fps"]
+        spread = f" avg_fps_range={lo}-{hi}"
     return (f"Benchmark: result course={rep['course']} version={rep['benchmark']} runs={len(rep['runs'])}"
-            f" run={ref['run'] if ref else '-'} avg_fps={v('avg_fps')} low1_fps={v('low_1pct_fps')}"
+            f" run={run} avg_fps={v('avg_fps')}{spread} low1_fps={v('low_1pct_fps')}"
             f" low01_fps={v('low_01pct_fps')} p99_ms={v('p99_ms')} max_ms={v('slowest_ms')} load_s={load}"
             f" build={rep['machine'].get('smm2recomp', 'unknown')}")
 
@@ -314,6 +374,15 @@ def text(rep: dict) -> str:
     if dynamic(rep):
         lines += ["  ** Resolution is dynamic: the render size follows the GPU's load (Render size above), so these",
                   "     frame rates are not of a fixed amount of work. To compare, set a fixed resolution. **"]
+    if rep.get("median"):
+        med, rng = rep["median"], rep["range"]
+        runs = ", ".join(map(str, med["runs"]))
+        load = f"  load time: median {med['load_s']} s ({rng['load_s'][0]} - {rng['load_s'][1]})" \
+            if med["load_s"] is not None else "  load time unknown"
+        lines += ["", f"Median of runs {runs} (the valid ones; each run in full below)", load]
+        lines += table([(p["name"], p) for p in med["parts"]] + [("whole run", med["whole"])])
+        lines += ["", f"Range of runs {runs}: the lowest - the highest"]
+        lines += range_table([(p["name"], p) for p in rng["parts"]] + [("whole run", rng["whole"])])
     for r in rep["runs"]:
         what = "the first: what the caches did not have yet is compiled as it comes" if r["run"] == 1 \
             else "with the caches as the runs before it left them"
@@ -327,7 +396,8 @@ def text(rep: dict) -> str:
               "avg fps: frames / their time. 1% low, 0.1% low: the frame rate of the slowest 1%, 0.1% of frames.",
               "p99: 99% of frames take at most this. speed: the game's progress (player updates per second / 60;",
               "100% = full speed, less is slow motion). 30 fps: frames while the runtime asks for the game's 30 fps",
-              "mode. compiles: programs and pipelines built. fbcopy: framebuffer copies.",
+              "mode. compiles: programs and pipelines built. fbcopy: framebuffer copies. Median: each number's",
+              "median over the valid runs on its own (a row's numbers can come from different runs).",
               "Logs: run*/smm2recomp.log; every frame: run*/frames.csv (recomp/docs/benchmark.md).",
               "To report it: drag benchmark-report.zip (in this folder) into the issue. It holds the logs, which",
               "can show folder paths and your user name: look through them first."]
