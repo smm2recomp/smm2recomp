@@ -82,21 +82,13 @@ int main(void) {
 #include <limits.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 
+// Linux: the Makefile builds the starter for Windows and Linux only (macOS records no frames yet: docs/benchmark.md)
 int main(int argc, char **argv) {
     char dir[PATH_MAX], python[PATH_MAX + 32], script[PATH_MAX + 32], game[PATH_MAX + 32];
-#ifdef __APPLE__
-    uint32_t size = sizeof dir;
-    if (_NSGetExecutablePath(dir, &size) != 0 || !realpath(dir, game)) return 1;
-    snprintf(dir, sizeof dir, "%s", game);
-#else
     ssize_t len = readlink("/proc/self/exe", dir, sizeof dir - 1);
     if (len <= 0) return 1;
     dir[len] = 0;
-#endif
     char *slash = strrchr(dir, '/');
     if (slash) *slash = 0;
     snprintf(python, sizeof python, "%s/python/bin/python3", dir);
