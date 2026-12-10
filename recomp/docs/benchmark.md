@@ -19,7 +19,8 @@ start) and closes; then it does it again. Leave the window alone meanwhile: a ru
 input, but another window over it, or a minimized one, changes what is measured. The report is printed at the end and
 written as `benchmark-report.txt` (to read) and `benchmark-report.json`, next to each run's `run<n>/smm2recomp.log`
 (the full log) and `run<n>/frames.csv` (every frame); `benchmark-report.zip` holds them all (not the saves) to attach
-to an issue.
+to an issue. The logs in it are the game's own: they can show folder paths on your computer, and with them your user
+name. Look through them before you attach the zip to a public issue.
 
 From a source build: `python3 tools/bench.py --exe build/smm2/smm2recomp` (the same options; the data folder is
 found as the game finds it: `LARECOMP_DATA_ROOT`, a starting folder with `extracted/`, or the platform's own).

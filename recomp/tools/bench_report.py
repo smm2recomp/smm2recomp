@@ -325,7 +325,8 @@ def text(rep: dict) -> str:
               "100% = full speed, less is slow motion). 30 fps: frames while the runtime asks for the game's 30 fps",
               "mode. compiles: programs and pipelines built. fbcopy: framebuffer copies.",
               "Logs: run*/smm2recomp.log; every frame: run*/frames.csv (recomp/docs/benchmark.md).",
-              "To report it: drag benchmark-report.zip (in this folder) into the issue."]
+              "To report it: drag benchmark-report.zip (in this folder) into the issue. It holds the logs, which",
+              "can show folder paths and your user name: look through them first."]
     return "\n".join(lines) + "\n"
 
 

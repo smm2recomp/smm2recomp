@@ -145,8 +145,9 @@ class Stats(unittest.TestCase):
         self.assertTrue(text.startswith(rep["summary"] + "\n"))
         self.assertEqual([r["load_s"] for r in rep["runs"]], [12.3, 12.3])
         self.assertIn("loaded in 12.3 s", text)
-        self.assertEqual(text.strip().splitlines()[-1], "To report it: drag benchmark-report.zip (in this folder) "
-                         "into the issue.")
+        self.assertEqual(text.strip().splitlines()[-2:], ["To report it: drag benchmark-report.zip (in this folder) "
+                         "into the issue. It holds the logs, which", "can show folder paths and your user name: look "
+                         "through them first."])
         self.assertEqual(names, ["bench.json", "benchmark-report.json", "benchmark-report.txt", "run1/frames.csv",
                                  "run1/smm2recomp.log", "run2/frames.csv", "run2/smm2recomp.log"])  # (no saves)
 
