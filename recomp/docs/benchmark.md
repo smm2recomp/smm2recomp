@@ -42,6 +42,7 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
      by the script (`games/smm2/mods/boot.c`, `runtime/padscript.h`); the run ends with the clear, or, if the course
      was not cleared, when the script ends;
    - `RECOMP_BENCH=run<n>/frames.csv`: the frame record (`runtime/bench.c`, below);
+   - `RECOMP_BENCH_RUN=<n>/<runs>`: the window's title says which run it is ("... - benchmark run 1/3"; Vulkan only);
    - `LARECOMP_SAVE_DIR=run<n>/save`: a copy of the player's saves (the player's own are not written), removed
      when the report is written (`--keep-saves` keeps it);
    - `LARECOMP_SETTINGS=run<n>/smm2.ini`, `RECOMP_MOD_INI=run<n>/smm2mods.ini`: copies of the player's settings

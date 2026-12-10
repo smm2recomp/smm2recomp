@@ -154,6 +154,16 @@ static void add_frame(void) {
     last = now;
 }
 
+// The window's title in a run: which run of how many (RECOMP_BENCH_RUN=<n>/<runs>, tools/bench.py), so whoever
+// is watching knows how far it is
+const char *bench_title(const char *title) {
+    static char s[128];
+    const char *run = getenv("RECOMP_BENCH_RUN");
+    if (!bench_on() || !run || !*run) return title;
+    snprintf(s, sizeof s, "%s - benchmark run %s", title, run);
+    return s;
+}
+
 // Each presented frame (runtime/nvn/vulkan/device.c backend_present)
 void bench_frame(void) {
     if (!bench_on()) return;

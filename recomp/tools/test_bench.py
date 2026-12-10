@@ -259,6 +259,9 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.run_env(pace=False)["LARECOMP_PACE"], "0")
         self.assertEqual(self.run_env().get("LARECOMP_PACE"), bench.os.environ.get("LARECOMP_PACE"))  # (as it was)
 
+    def test_run_in_title(self):
+        self.assertEqual(self.run_env(runs=3)["RECOMP_BENCH_RUN"], "1/3")  # (runtime/bench.c bench_title)
+
     def test_settings_copies(self):
         with tempfile.TemporaryDirectory() as d:
             root, out = Path(d) / "game", Path(d) / "bench"

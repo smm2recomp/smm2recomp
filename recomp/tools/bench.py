@@ -81,7 +81,7 @@ ONLINE_ENV = ("LARECOMP_LAN_RELAY", "LARECOMP_LAN_ROOM", "LARECOMP_LAN_SLOT", "R
               "RECOMP_NEXTENDO_SIGN_IN", "RECOMP_NEXTENDO_API", "RECOMP_OCW_CONFIG", "RECOMP_MOD_PRELOAD_TEST_OCW")
 
 
-def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool = True) -> dict:
+def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool = True, runs: int = 1) -> dict:
     d = out / f"run{n}"
     d.mkdir(parents=True, exist_ok=True)
     save = d / "save"
@@ -104,6 +104,7 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool 
         "RECOMP_PAD_SCRIPT": str(out / "bench.pad"),
         "RECOMP_PAD_EXIT": "1",
         "RECOMP_BENCH": str(d / "frames.csv"),
+        "RECOMP_BENCH_RUN": f"{n}/{runs}",  # (the window's title says which run: runtime/bench.c bench_title)
         "LARECOMP_SAVE_DIR": str(save),
         "RECOMP_NO_UPDATE_CHECK": "1",
         # Nothing goes online, whatever smm2mods.ini / the network settings say: the mod's course server is a closed
@@ -210,7 +211,7 @@ def main() -> int:
     runs = []
     for n in range(1, a.runs + 1):
         print(f"Run {n} of {a.runs}")
-        runs.append(run_once(n, exe, root, out, a.timeout, pace=not a.no_pace))
+        runs.append(run_once(n, exe, root, out, a.timeout, pace=not a.no_pace, runs=a.runs))
     options = f"--runs {a.runs}" + (" --no-pace" if a.no_pace else "")  # (the ones that change what is measured)
     (out / "runs.json").write_text(json.dumps({"root": str(root), "exe": str(exe), "options": options, "runs": runs},
                                               indent=1) + "\n")
