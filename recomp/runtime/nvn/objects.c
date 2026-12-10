@@ -753,6 +753,7 @@ NVN(nvnQueueAcquireTexture) {
     w->next = (w->next + 1) % (w->active ? w->active : 1);
     RET(0);
 }
+extern __thread uint64_t g_blocked_ns;  // kernel.c: this thread's time blocked in waits / sleeps
 // The Switch's display takes a new image at most once per present interval (vsyncs of 1/60 s). Games that pace
 // themselves through presenting (SMM2: it doesn't wait for the vsync event) would otherwise run as fast as the host
 // can draw, their logic too (a fixed step per frame). Presents are spaced to the interval on a 60 Hz clock.
@@ -766,6 +767,7 @@ static void display_pace(int interval) {
     uint64_t now = plat_now_ns();
     if (next > now && next - now < 4 * vsync) {
         plat_sleep_until_ns(next);  // (not nanosleep: on Windows it may wake on the 15.6 ms scheduler tick)
+        g_blocked_ns += plat_now_ns() - now;  // (idle, not the frame's work: exec.c vk_pace_frame)
         now = next;
     } else if (next + 2 * vsync < now) {
         next = now;  // (a hitch or the first frame: start over from now)
