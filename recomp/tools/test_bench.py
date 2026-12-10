@@ -244,6 +244,23 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.run_env(pace=False)["LARECOMP_PACE"], "0")
         self.assertEqual(self.run_env().get("LARECOMP_PACE"), bench.os.environ.get("LARECOMP_PACE"))  # (as it was)
 
+    def test_remove_saves(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, player = Path(d) / "bench", Path(d) / "game"
+            (player / "save").mkdir(parents=True)
+            (player / "save" / "save.dat").write_text("the player's")
+            runs = []
+            for n in (1, 2):
+                (out / f"run{n}" / "save").mkdir(parents=True)
+                (out / f"run{n}" / "save" / "save.dat").write_text("a copy")
+                (out / f"run{n}" / "frames.csv").write_text("")
+                runs.append({"log": str(out / f"run{n}" / "smm2recomp.log")})
+            runs.append({"log": str(player / "smm2recomp.log")})  # (not in the benchmark's folder: left alone)
+            bench.remove_saves(out, runs)
+            self.assertFalse((out / "run1" / "save").exists() or (out / "run2" / "save").exists())
+            self.assertTrue((out / "run1" / "frames.csv").exists())
+            self.assertEqual((player / "save" / "save.dat").read_text(), "the player's")
+
     def test_options_in_report(self):
         frames = [((i + 1) * 20 * MS, i + 1, 0, 0, False) for i in range(3400)]
         with tempfile.TemporaryDirectory() as d:

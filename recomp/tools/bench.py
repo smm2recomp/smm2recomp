@@ -1,7 +1,7 @@
 """smm2recompBenchmark (recomp/docs/benchmark.md): the same course, played the same way, on any machine, and a report.
 
-    smm2recompBenchmark.exe [--runs N] [--out DIR] [--timeout S] [--no-pace]
-    python -I tools/bench.py --exe <smm2recomp> [--runs N] [--out DIR] [--timeout S] [--no-pace]   (what the .exe runs)
+    smm2recompBenchmark.exe [--runs N] [--out DIR] [--timeout S] [--no-pace] [--keep-saves]
+    python -I tools/bench.py --exe <smm2recomp> [options as above]   (what the .exe runs)
 
 It writes the benchmark's course and input (tools/bench_course.py: nothing of the game), plays it N times (3 by
 default: the first compiles the shaders this machine had not compiled yet, the others play with them cached) with
@@ -9,7 +9,8 @@ the direct boot and the pad script (RECOMP_BOOT_COURSE, RECOMP_PAD_SCRIPT), each
 (RECOMP_BENCH, runtime/bench.c), and writes benchmark-report.txt, .json and .zip (tools/bench_report.py) with each
 run's log and frames, into <data folder>/benchmark/<date-time> unless --out says otherwise.
 
-Each run plays on a copy of the saves (LARECOMP_SAVE_DIR): the player's own are never written. The settings are the
+Each run plays on a copy of the saves (LARECOMP_SAVE_DIR), removed when the report is written (--keep-saves keeps
+them): the player's own are never written. The settings are the
 player's own (read only). The shader and pipeline caches are the player's (cache/): the runs add to them, as playing
 does. Nothing goes online: no update check, the course server a closed loopback port, no account. A run that is
 not over after --timeout seconds (default 900) is stopped, with every process it started.
@@ -137,6 +138,14 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool 
     return {"record": str(d / "frames.csv"), "log": str(log), "exit": code, "seconds": secs, "launched": launched}
 
 
+def remove_saves(out: Path, runs: list[dict]) -> None:
+    """Each run's copy of the saves (run<n>/save in the benchmark's folder, nowhere else): not in the report."""
+    for r in runs:
+        save = Path(r["log"]).parent / "save"
+        if save.name == "save" and save.parent.parent == out and save.is_dir() and not save.is_symlink():
+            shutil.rmtree(save)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="smm2recompBenchmark", description=__doc__.split("\n\n")[0])
     ap.add_argument("--exe", type=Path, help="the game (default: smm2recomp[.exe] next to this program's folder)")
@@ -149,6 +158,8 @@ def main() -> int:
     ap.add_argument("--no-pace", action="store_true",
                     help="never switch the game to its 30 fps mode (LARECOMP_PACE=0): every run does the same work, "
                          "a slow machine shows in the speed column")
+    ap.add_argument("--keep-saves", action="store_true",
+                    help="keep each run's copy of the saves (run<n>/save) after the report")
     a = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # (progress as it comes, also into a pipe or a file)
     name = "smm2recomp.exe" if sys.platform == "win32" else "smm2recomp"
@@ -180,6 +191,8 @@ def main() -> int:
                                               indent=1) + "\n")
     print()
     print(bench_report.write(out, root, runs, options))
+    if not a.keep_saves:
+        remove_saves(out, runs)
     print(f"Report: {out / 'benchmark-report.txt'} (and benchmark-report.json; logs and frames in run*/)")
     print(f"To report it: drag {out / 'benchmark-report.zip'} into the issue.")
     return 0 if all(r["exit"] == 0 for r in runs) else 1

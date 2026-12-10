@@ -42,7 +42,8 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
      by the script (`games/smm2/mods/boot.c`, `runtime/padscript.h`); the run ends with the clear, or, if the course
      was not cleared, when the script ends;
    - `RECOMP_BENCH=run<n>/frames.csv`: the frame record (`runtime/bench.c`, below);
-   - `LARECOMP_SAVE_DIR=run<n>/save`: a copy of the player's saves (the player's own are not written);
+   - `LARECOMP_SAVE_DIR=run<n>/save`: a copy of the player's saves (the player's own are not written), removed
+     when the report is written (`--keep-saves` keeps it);
    - `SMM2_SEED=1`, `SMM2_SEED_ALL=1`: the course's random numbers the same every time;
    - `RECOMP_SKIP_INTRO=1`: no logo animation before the title (the record starts at the course: it changes only the
      load time);
