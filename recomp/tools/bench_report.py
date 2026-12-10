@@ -232,7 +232,7 @@ RANGE_COLUMNS = [(key, name, fmt) for key, name, fmt in COLUMNS if key not in ("
 def range_table(rows: list[tuple[str, dict]]) -> list[str]:
     """The ranges ([lowest, highest] per number) as a table like the runs' own."""
     cols = [(key, name, "{}") for key, name, _ in RANGE_COLUMNS]
-    cells = [(name, {"frames": bool(g), **{key: f"{fmt.format(g[key][0])}-{fmt.format(g[key][1])}"
+    cells = [(name, {"frames": "avg_fps" in g, **{key: f"{fmt.format(g[key][0])}-{fmt.format(g[key][1])}"
                                          for key, _, fmt in RANGE_COLUMNS if key in g}}) for name, g in rows]
     return table(cells, cols)
 

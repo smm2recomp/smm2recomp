@@ -139,7 +139,8 @@ under the settings: the render size changes with the load, so the frame rates ar
 **Three runs.** The first compiles what the shader and pipeline caches did not have yet (on a machine that has played
 the game, little; on a new install or after a driver update, a lot); the others play with it cached. The difference
 between the first and the others is what compiling costs. The median of three is not moved by one run that differs (a
-first run that compiled a lot, a background task); the range shows how much the runs differ. The compiles column
+first run that compiled a lot, a background task); the range shows how much the runs differ. With `--runs 2` the
+median is the average of the two, the first (with its compiles) included. The compiles column
 counts the same in all: every program and pipeline the renderer builds, also those it finds in the caches; the cost of
 the ones it did not find is in the frame times.
 

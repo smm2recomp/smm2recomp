@@ -211,6 +211,13 @@ class Stats(unittest.TestCase):
         m, _ = bench_report.median_range([{**rep["runs"][0]["whole"], "frames": 3401, "compiles": 3},
                                           {**rep["runs"][1]["whole"], "frames": 3400, "compiles": 4}])
         self.assertEqual((m["frames"], m["compiles"], m["avg_fps"]), (3400, 3, 37.5))
+        # a part no valid run has frames in: "-" in both tables
+        short = [((i + 1) * 20 * MS, i + 1, 0, 0, False) for i in range(2000)]  # (the input ends before the goal)
+        with tempfile.TemporaryDirectory() as d:
+            text2, rep2 = write_runs(Path(d), [("run1", short), ("run2", short)])
+        self.assertEqual(rep2["median"]["parts"][-1], {"name": "goal"})
+        self.assertEqual(rep2["range"]["parts"][-1], {"name": "goal"})
+        self.assertEqual(sum(1 for line in text2.splitlines() if line.split()[:1] == ["goal"]), 4)
         # a part no run has frames in: no numbers
         self.assertEqual(bench_report.median_range([{"frames": 0}, {"frames": 0}]), ({}, {}))
 
