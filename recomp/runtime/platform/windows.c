@@ -115,6 +115,21 @@ void plat_sleep_until_ns(uint64_t t) {
     }
 }
 
+static HANDLE alarm_timer;  // (created by the first set, before kernel.c starts the thread that waits for it)
+
+bool plat_alarm_set(uint64_t t) {
+    if (!alarm_timer) {
+        alarm_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (!alarm_timer) alarm_timer = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
+    }
+    uint64_t now = plat_now_ns();
+    LONGLONG d = t > now ? (LONGLONG)((t - now) / 100) : 0;
+    LARGE_INTEGER due = {.QuadPart = d ? -d : -1};  // relative, 100 ns units
+    return alarm_timer && SetWaitableTimer(alarm_timer, &due, 0, NULL, NULL, FALSE);
+}
+
+bool plat_alarm_wait(void) { return WaitForSingleObject(alarm_timer, INFINITE) == WAIT_OBJECT_0; }
+
 void plat_thread_realtime(uint64_t period_ns) {
     (void)period_ns;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
