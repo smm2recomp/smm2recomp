@@ -1,7 +1,7 @@
 """smm2recompBenchmark (recomp/docs/benchmark.md): the same course, played the same way, on any machine, and a report.
 
-    smm2recompBenchmark.exe [--runs N] [--out DIR] [--timeout S]
-    python -I tools/bench.py --exe <smm2recomp> [--runs N] [--out DIR] [--timeout S]   (what the .exe runs)
+    smm2recompBenchmark.exe [--runs N] [--out DIR] [--timeout S] [--no-pace]
+    python -I tools/bench.py --exe <smm2recomp> [--runs N] [--out DIR] [--timeout S] [--no-pace]   (what the .exe runs)
 
 It writes the benchmark's course and input (tools/bench_course.py: nothing of the game), plays it N times (2 by
 default: the first compiles the shaders this machine had not compiled yet, the second plays with them cached) with
@@ -79,7 +79,7 @@ ONLINE_ENV = ("LARECOMP_LAN_RELAY", "LARECOMP_LAN_ROOM", "LARECOMP_LAN_SLOT", "R
               "RECOMP_NEXTENDO_SIGN_IN", "RECOMP_NEXTENDO_API", "RECOMP_OCW_CONFIG", "RECOMP_MOD_PRELOAD_TEST_OCW")
 
 
-def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int) -> dict:
+def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool = True) -> dict:
     d = out / f"run{n}"
     d.mkdir(parents=True, exist_ok=True)
     save = d / "save"
@@ -109,6 +109,8 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int) -> dict:
         "SMM2_SEED_ALL": "1",
         "RECOMP_SKIP_INTRO": "1",  # (the logo animation: not measured, the record starts at the course)
     })
+    if not pace:  # --no-pace: the 30 fps mode switch off (runtime/nvn/vulkan/exec.c vk_pace_frame), the work fixed
+        env["LARECOMP_PACE"] = "0"
     log = d / "smm2recomp.log"
     t0 = time.monotonic()
     launched = time.time_ns()
@@ -143,6 +145,9 @@ def main() -> int:
                                              "(default: benchmark/<date-time> in the game's data folder)")
     ap.add_argument("--timeout", type=int, default=900,
                     help="seconds a run may take before it is stopped (default 900)")
+    ap.add_argument("--no-pace", action="store_true",
+                    help="never switch the game to its 30 fps mode (LARECOMP_PACE=0): every run does the same work, "
+                         "a slow machine shows in the speed column")
     a = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # (progress as it comes, also into a pipe or a file)
     name = "smm2recomp.exe" if sys.platform == "win32" else "smm2recomp"
@@ -168,10 +173,12 @@ def main() -> int:
     runs = []
     for n in range(1, a.runs + 1):
         print(f"Run {n} of {a.runs}")
-        runs.append(run_once(n, exe, root, out, a.timeout))
-    (out / "runs.json").write_text(json.dumps({"root": str(root), "exe": str(exe), "runs": runs}, indent=1) + "\n")
+        runs.append(run_once(n, exe, root, out, a.timeout, pace=not a.no_pace))
+    options = f"--runs {a.runs}" + (" --no-pace" if a.no_pace else "")  # (the ones that change what is measured)
+    (out / "runs.json").write_text(json.dumps({"root": str(root), "exe": str(exe), "options": options, "runs": runs},
+                                              indent=1) + "\n")
     print()
-    print(bench_report.write(out, root, runs))
+    print(bench_report.write(out, root, runs, options))
     print(f"Report: {out / 'benchmark-report.txt'} (and benchmark-report.json; logs and frames in run*/)")
     print(f"To report it: drag {out / 'benchmark-report.zip'} into the issue.")
     return 0 if all(r["exit"] == 0 for r in runs) else 1

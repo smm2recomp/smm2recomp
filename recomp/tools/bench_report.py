@@ -224,9 +224,9 @@ def table(rows: list[tuple[str, dict]]) -> list[str]:
     return [line(head)] + [line(r) for r in body]
 
 
-def build(folder: Path, root: Path, runs: list[dict]) -> dict:
+def build(folder: Path, root: Path, runs: list[dict], options: str | None = None) -> dict:
     """The report's data: runs = [{"record": path, "log": path, "exit": code or "timeout", "seconds": wall time,
-    "launched": the wall clock in ns when it was started}]."""
+    "launched": the wall clock in ns when it was started}]; options: the benchmark's own (tools/bench.py)."""
     course = json.loads((folder / "bench.json").read_text())
     machine = {"cpu": cpu_name(), "game_code": game_code(root), "ram_gb": ram_gb(), "os": os_name(),
                "display_hz": display_hz()}
@@ -254,6 +254,8 @@ def build(folder: Path, root: Path, runs: list[dict]) -> dict:
                          "whole": stats(frames), "log": log.name, "record": rec.name})
     rep = {"benchmark": course["version"], "course": course.get("name", "course"), "course_sha256": course["sha256"],
            "machine": machine, "settings": settings, "runs": out_runs}
+    if options:
+        rep["options"] = options
     rep["summary"] = summary(rep)
     return rep
 
@@ -306,6 +308,8 @@ def text(rep: dict) -> str:
         "",
         "Settings",
     ]
+    if rep.get("options"):
+        lines += [f"  {'Benchmark options':<20} {rep['options']}"]
     lines += [f"  {k[:1].upper() + k[1:]:<20} {v}" for k, v in rep["settings"].items()]
     if dynamic(rep):
         lines += ["  ** Resolution is dynamic: the render size follows the GPU's load (Render size above), so these",
@@ -346,8 +350,8 @@ def zip_report(folder: Path, runs: list[dict]) -> Path:
     return out
 
 
-def write(folder: Path, root: Path, runs: list[dict]) -> str:
-    rep = build(folder, root, runs)
+def write(folder: Path, root: Path, runs: list[dict], options: str | None = None) -> str:
+    rep = build(folder, root, runs, options)
     (folder / "benchmark-report.json").write_text(json.dumps(rep, indent=1) + "\n")
     t = text(rep)
     (folder / "benchmark-report.txt").write_text(t, encoding="utf-8")
@@ -358,7 +362,7 @@ def write(folder: Path, root: Path, runs: list[dict]) -> str:
 def main() -> int:
     folder = Path(sys.argv[1])
     runs = json.loads((folder / "runs.json").read_text())
-    print(write(folder, Path(runs["root"]), runs["runs"]))
+    print(write(folder, Path(runs["root"]), runs["runs"], runs.get("options")))
     return 0
 
 

@@ -1,4 +1,5 @@
-"""Tests for the benchmark's course and report (tools/bench_course.py, tools/bench_report.py; docs/benchmark.md).
+"""Tests for the benchmark's course, runs and report (tools/bench_course.py, tools/bench.py, tools/bench_report.py;
+docs/benchmark.md).
 usage: make test-bench   (python3 tools/test_bench.py)"""
 
 import json
@@ -12,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import bench  # noqa: E402
 import bench_course  # noqa: E402
 import bench_report  # noqa: E402
 
@@ -29,7 +31,7 @@ def record(frames, end="cleared", start=None, extra=()):
     return "\n".join(lines) + "\n"
 
 
-def write_runs(out, runs, launched=None):
+def write_runs(out, runs, launched=None, options=None):
     """runs: (folder, frames), each with a log and a save as tools/bench.py leaves them; the report's text and data"""
     bench_course.write(out)
     rows = []
@@ -41,7 +43,7 @@ def write_runs(out, runs, launched=None):
         (out / name / "smm2recomp.log").write_text("[vk] using Test GPU: driver T, id 1, version 1\n")
         rows.append({"record": str(out / name / "frames.csv"), "log": str(out / name / "smm2recomp.log"), "exit": 0,
                      "seconds": 140, "launched": launched})
-    text = bench_report.write(out, out, rows)
+    text = bench_report.write(out, out, rows, options)
     return text, json.loads((out / "benchmark-report.json").read_text())
 
 
@@ -172,6 +174,40 @@ class Stats(unittest.TestCase):
         self.assertIn("Render size          min 960x540, max 1920x1080, average 1500x844", text)
         self.assertIn("Resolution is dynamic", text)
         self.assertNotIn("Resolution is dynamic", fixed)
+
+
+class Runs(unittest.TestCase):
+    def run_env(self, **kw):
+        """The environment run_once starts the game with (the game not started)."""
+        seen = {}
+
+        class Game:
+            def __init__(self, args, env, **_):
+                seen.update(env)
+
+            def wait(self, timeout=None):
+                return 0
+        real = bench.subprocess.Popen
+        bench.subprocess.Popen = Game
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                bench.run_once(1, Path(d) / "smm2recomp.exe", Path(d), Path(d), 60, **kw)
+        finally:
+            bench.subprocess.Popen = real
+        return seen
+
+    def test_no_pace(self):
+        self.assertEqual(self.run_env(pace=False)["LARECOMP_PACE"], "0")
+        self.assertEqual(self.run_env().get("LARECOMP_PACE"), bench.os.environ.get("LARECOMP_PACE"))  # (as it was)
+
+    def test_options_in_report(self):
+        frames = [((i + 1) * 20 * MS, i + 1, 0, 0, False) for i in range(3400)]
+        with tempfile.TemporaryDirectory() as d:
+            text, rep = write_runs(Path(d), [("run1", frames)], options="--runs 1 --no-pace")
+            plain, _ = write_runs(Path(d) / "plain", [("run1", frames)])
+        self.assertEqual(rep["options"], "--runs 1 --no-pace")
+        self.assertIn("Settings\n  Benchmark options    --runs 1 --no-pace\n", text)
+        self.assertNotIn("Benchmark options", plain)
 
 
 class Course(unittest.TestCase):

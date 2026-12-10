@@ -12,6 +12,7 @@ In a player package (Windows; Linux the same with `./smm2recompBenchmark`), once
 ```sh
 smm2recompBenchmark.exe                      # two runs, the report in benchmark\<date-time>\ in the game's folder
 smm2recompBenchmark.exe --runs 3 --out D:\bench --timeout 1200
+smm2recompBenchmark.exe --no-pace            # the game kept in its 60 fps mode (LARECOMP_PACE=0)
 ```
 
 Run it on an idle machine: other programs using the CPU or GPU, builds included, move the numbers a lot.
@@ -45,6 +46,7 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
    - `SMM2_SEED=1`, `SMM2_SEED_ALL=1`: the course's random numbers the same every time;
    - `RECOMP_SKIP_INTRO=1`: no logo animation before the title (the record starts at the course: it changes only the
      load time);
+   - with `--no-pace`, `LARECOMP_PACE=0`: the runtime never asks the game for its 30 fps mode (below);
    - `RECOMP_NO_UPDATE_CHECK=1`, `RECOMP_MOD_COURSES=server`, `RECOMP_MOD_SERVER=http://127.0.0.1:9`,
      `RECOMP_MOD_TOKEN=benchmark`, `RECOMP_NET_BACKEND=ours`: no update check, no built-in course server (it would
      start in the player's `server/` folder and go on with a course pack's download), the mod's course server a
@@ -128,6 +130,12 @@ the game, little; on a new install or after a driver update, a lot); the second 
 between the two is what compiling costs; the second is the speed itself. The compiles column counts the same in both:
 every program and pipeline the renderer builds, also those it finds in the caches; the cost of the ones it did not
 find is in the frame times.
+
+**The 30 fps mode.** On a machine that can't hold 60 fps, the runtime asks the game for its 30 fps mode, which plays
+at full speed (`exec.c vk_pace_frame`); a run near the limit switches back and forth, so its runs can differ a lot
+(the 30 fps column). To compare two builds, or on such a machine, `--no-pace` (`LARECOMP_PACE=0`, the report's
+`30 fps mode switch: off` and `Benchmark options`) keeps the game in its 60 fps mode: every run does the same work, and
+a machine that can't keep up shows it in the speed column.
 
 ## The course
 
