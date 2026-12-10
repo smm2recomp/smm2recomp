@@ -207,6 +207,10 @@ class Stats(unittest.TestCase):
         self.assertLess(text.index("Range of runs"), text.index("\nRun 1 ("))
         self.assertIn("25.0-50.0", text)
         self.assertIn("load time: median 12.3 s (12.3 - 12.3)", text)
+        # 2 runs: the counts the lower middle one (no half frames), the rest the average of the two
+        m, _ = bench_report.median_range([{**rep["runs"][0]["whole"], "frames": 3401, "compiles": 3},
+                                          {**rep["runs"][1]["whole"], "frames": 3400, "compiles": 4}])
+        self.assertEqual((m["frames"], m["compiles"], m["avg_fps"]), (3400, 3, 37.5))
         # a part no run has frames in: no numbers
         self.assertEqual(bench_report.median_range([{"frames": 0}, {"frames": 0}]), ({}, {}))
 
@@ -217,7 +221,7 @@ class Stats(unittest.TestCase):
         self.assertNotIn("median", rep)
         self.assertNotIn("range", rep)
         self.assertIn(" run=1 avg_fps=50.0 low1_fps=", rep["summary"])
-        self.assertNotIn("Median of runs", text)
+        self.assertNotIn("Median", text)
 
 
 class Runs(unittest.TestCase):

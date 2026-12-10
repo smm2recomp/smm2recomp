@@ -289,12 +289,13 @@ def median_runs(rep: dict) -> list[dict]:
 
 
 def median_range(stat_list: list[dict]) -> tuple[dict, dict]:
-    """Per number of COLUMNS: the median of the runs' values, and their range [lowest, highest]."""
+    """Per number of COLUMNS: the median of the runs' values (for the counts, of an even number of runs, the lower
+    middle one: a whole number), and their range [lowest, highest]."""
     med, rng = {}, {}
-    for key, _, _ in COLUMNS:
+    for key, _, fmt in COLUMNS:
         v = [s[key] for s in stat_list if s.get("frames")]
         if v:
-            med[key] = round(statistics.median(v), 1)
+            med[key] = statistics.median_low(v) if fmt == "{}" else round(statistics.median(v), 1)
             rng[key] = [min(v), max(v)]
     return med, rng
 
@@ -396,8 +397,9 @@ def text(rep: dict) -> str:
               "avg fps: frames / their time. 1% low, 0.1% low: the frame rate of the slowest 1%, 0.1% of frames.",
               "p99: 99% of frames take at most this. speed: the game's progress (player updates per second / 60;",
               "100% = full speed, less is slow motion). 30 fps: frames while the runtime asks for the game's 30 fps",
-              "mode. compiles: programs and pipelines built. fbcopy: framebuffer copies. Median: each number's",
-              "median over the valid runs on its own (a row's numbers can come from different runs).",
+              "mode. compiles: programs and pipelines built. fbcopy: framebuffer copies.",
+              *(["Median: each number's median over the valid runs on its own (a row's numbers can come from",
+                 "different runs)."] if rep.get("median") else []),
               "Logs: run*/smm2recomp.log; every frame: run*/frames.csv (recomp/docs/benchmark.md).",
               "To report it: drag benchmark-report.zip (in this folder) into the issue. It holds the logs, which",
               "can show folder paths and your user name: look through them first."]
