@@ -138,7 +138,7 @@ static int vk_counter_mode(void) {
 // the 30 mode plays at full speed. The game picks its mode from these counters (GPU time per frame), as on the Switch;
 // but our frames can be slow for reasons its GPU time doesn't show (command translation, a slower CPU). So each
 // presented frame's busy time is measured (present to present, minus the time the presenting thread was blocked in
-// kernel waits and sleeps: idle - the game waits for vsync through its own threads); when
+// kernel waits and sleeps, the 60 Hz pacing sleep and the display's acquire / present (device.c): idle); when
 // frames don't fit 60 (12 of the last 60 over 16.2 ms), the counters report a frame of at least PACE_SLOW_NS: the game
 // takes its 30 fps mode, at full speed. Back to the real times after 2 s with headroom (busy under 13 ms on average,
 // at most 2 of the last 60 frames over). The game itself also tries 60 again now and then.
