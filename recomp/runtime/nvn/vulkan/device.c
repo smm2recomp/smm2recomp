@@ -830,6 +830,7 @@ static void save_image(TexBackend *img, const char *base, const char *suffix) {
 void backend_present(NvnTexture *t);
 static bool g_held;                 // (backend_present from backend_represent: no generated frame)
 static _Atomic float g_display_hz;  // the window's display refresh (ui_run)
+float renderer_display_hz(void) { return atomic_load(&g_display_hz); }  // (runtime/bench.c: the record)
 void backend_represent(void) {
     g_held = true;
     if (g_last_presented) backend_present(g_last_presented);

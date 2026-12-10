@@ -157,6 +157,7 @@ def ram_gb() -> float | None:
 
 
 def display_hz() -> int | None:
+    """The main display's refresh rate (Windows), for a run whose record has none (the game's own: display refresh)."""
     try:
         if sys.platform == "win32":
             import ctypes
@@ -229,7 +230,7 @@ def build(folder: Path, root: Path, runs: list[dict]) -> dict:
     course = json.loads((folder / "bench.json").read_text())
     machine = {"cpu": cpu_name(), "game_code": game_code(root), "ram_gb": ram_gb(), "os": os_name(),
                "display_hz": display_hz()}
-    out_runs, settings = [], {}
+    out_runs, settings, hz_game = [], {}, False
     for n, r in enumerate(runs, 1):
         rec, log = Path(r["record"]), Path(r["log"])
         log_text = log.read_text(errors="replace") if log.exists() else ""
@@ -237,8 +238,12 @@ def build(folder: Path, root: Path, runs: list[dict]) -> dict:
             machine.update(gpu_from_log(log_text))
         info, frames = read_record(rec) if rec.exists() else ({}, [])
         if info and not settings:
-            settings = {k: v for k, v in info.items() if k not in ("version", "end", "course start")}
+            settings = {k: v for k, v in info.items()
+                        if k not in ("version", "end", "course start", "display refresh")}
             machine["smm2recomp"] = info.get("version", "unknown")
+        hz = re.match(r"\d+", info.get("display refresh", ""))
+        if hz and not hz_game:  # (the game window's display, from SDL: runtime/bench.c; any OS)
+            machine["display_hz"], hz_game = int(hz.group()), True
         ok = info.get("end") == "cleared" and r["exit"] == 0
         start = re.match(r"-?\d+", info.get("course start", ""))
         load = round((int(start.group()) - r["launched"]) / 1e9, 1) if start and r.get("launched") else None
@@ -271,6 +276,11 @@ def summary(rep: dict) -> str:
             f" build={rep['machine'].get('smm2recomp', 'unknown')}")
 
 
+def dynamic(rep: dict) -> bool:
+    """The run's resolution setting is dynamic (runtime/nvn/output_scale.c): the render size changes with the load."""
+    return rep["settings"].get("internal resolution", "").endswith("(setting: dynamic)")
+
+
 def text(rep: dict) -> str:
     m = rep["machine"]
     gpu = m.get("gpu", "unknown")
@@ -297,6 +307,9 @@ def text(rep: dict) -> str:
         "Settings",
     ]
     lines += [f"  {k[:1].upper() + k[1:]:<20} {v}" for k, v in rep["settings"].items()]
+    if dynamic(rep):
+        lines += ["  ** Resolution is dynamic: the render size follows the GPU's load (Render size above), so these",
+                  "     frame rates are not of a fixed amount of work. To compare, set a fixed resolution. **"]
     for r in rep["runs"]:
         what = "the first: what the caches did not have yet is compiled as it comes" if r["run"] == 1 \
             else "with the caches as the runs before it left them"

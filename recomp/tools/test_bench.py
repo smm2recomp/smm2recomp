@@ -18,9 +18,10 @@ import bench_report  # noqa: E402
 MS = 1_000_000
 
 
-def record(frames, end="cleared", start=None):
-    """A frame record as runtime/bench.c writes it: frames are (ns, update, compiles, fbcopies, slow)."""
-    lines = ["# test", "version: test", f"end: {end}", "window: 1280x720"]
+def record(frames, end="cleared", start=None, extra=()):
+    """A frame record as runtime/bench.c writes it: frames are (ns, update, compiles, fbcopies, slow); extra: more
+    "key: value" lines"""
+    lines = ["# test", "version: test", f"end: {end}", "window: 1280x720", *extra]
     if start is not None:
         lines.append(f"course start: {start} (ns since 1970, the wall clock)")
     lines.append("frame,ns,update,compiles,fbcopies,slow")
@@ -148,6 +149,28 @@ class Stats(unittest.TestCase):
                          "into the issue.")
         self.assertEqual(names, ["bench.json", "benchmark-report.json", "benchmark-report.txt", "run1/frames.csv",
                                  "run1/smm2recomp.log", "run2/frames.csv", "run2/smm2recomp.log"])  # (no saves)
+
+    def test_report_dynamic_resolution_and_display(self):
+        frames = [((i + 1) * 20 * MS, i + 1, 0, 0, False) for i in range(3000)]
+        extra = ["internal resolution: 1440x810 at the end (setting: dynamic)",
+                 "render size: min 960x540, max 1920x1080, average 1500x844 (the frames recorded)",
+                 "display refresh: 144 Hz"]
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            bench_course.write(out)
+            (out / "r.csv").write_text(record(frames, extra=extra))
+            (out / "fixed.csv").write_text(record(frames, extra=["internal resolution: 1920x1080 at the end "
+                                                                 "(setting: match)"]))
+            runs = [{"record": str(out / "r.csv"), "log": str(out / "none.log"), "exit": 0, "seconds": 70}]
+            text = bench_report.write(out, out, runs)
+            rep = json.loads((out / "benchmark-report.json").read_text())
+            fixed = bench_report.text(bench_report.build(out, out, [dict(runs[0], record=str(out / "fixed.csv"))]))
+        self.assertEqual(rep["machine"]["display_hz"], 144)
+        self.assertNotIn("display refresh", rep["settings"])
+        self.assertIn("Display              144 Hz", text)
+        self.assertIn("Render size          min 960x540, max 1920x1080, average 1500x844", text)
+        self.assertIn("Resolution is dynamic", text)
+        self.assertNotIn("Resolution is dynamic", fixed)
 
 
 class Course(unittest.TestCase):

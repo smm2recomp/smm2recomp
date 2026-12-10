@@ -72,9 +72,11 @@ course's loading are not in it. The record is written when the run ends: `boot.c
 the next run (`device.c quick_exit_handler`; without a record those two end with `_exit()`, as before). A window closed
 by hand writes it at exit too.
 
-The file: `key: value` lines (the build, how the run ended, window and internal resolution, upscaler, anti-aliasing,
-frame generation, present mode (the window's: FIFO, and the one asked for, when the driver doesn't offer that one),
-frame pacing, the 30 fps switch, the course's start on the wall clock), then
+The file: `key: value` lines (the build, how the run ended, window and internal resolution (the last frame's, and the
+setting), the render size over the run (the smallest, the largest and the average: with `resolution = dynamic` it
+follows the GPU's load), upscaler, anti-aliasing, frame generation, present mode (the window's: FIFO, and the one asked
+for, when the driver doesn't offer that one), frame pacing, the 30 fps switch, the refresh rate of the window's display
+(from SDL), the course's start on the wall clock), then
 `frame,ns,update,compiles,fbcopies,slow`, one line per frame: `ns` since the present before the first frame, `update`
 the script's clock, `compiles` and `fbcopies` since the first frame, `slow` 1 while the runtime asks the game for its
 30 fps mode.
@@ -114,7 +116,9 @@ course's loading and the boot's own steps.
 A frame belongs to the part of the update it shows: the parts are ranges of the script's clock (the player's updates,
 `bench.json`), the same on every machine whatever its frame rate. The machine: the CPU, which game code it runs (AVX2 or
 the baseline: `extracted/smm2game.dll.id`), the GPU, its driver and Vulkan version (from the log), RAM, the OS and the
-display's refresh rate. A run that did not clear the course is marked not valid: its numbers are not comparable.
+display's refresh rate (the game window's, from the record; else, on Windows, the main display's). A run that did not
+clear the course is marked not valid: its numbers are not comparable. With `resolution = dynamic` the report says so
+under the settings: the render size changes with the load, so the frame rates are not of a fixed amount of work.
 
 **Two runs.** The first compiles what the shader and pipeline caches did not have yet (on a machine that has played
 the game, little; on a new install or after a driver update, a lot); the second plays with it cached. The difference

@@ -5,8 +5,9 @@
 // written when the run ends: bench_exit from the run's own ends (the course over: games/smm2/mods/boot.c; the script
 // done: runtime/hle/padscript.c), or at exit (the window closed). Without RECOMP_BENCH nothing here runs.
 //
-// The file: "key: value" lines (the build, how the run ended, the settings that change what is drawn, the course's
-// start on the wall clock: the report's load time), then
+// The file: "key: value" lines (the build, how the run ended, the settings that change what is drawn, the render size
+// over the run (smallest, largest, average: it changes with resolution = dynamic), the display's refresh rate, the
+// course's start on the wall clock: the report's load time), then
 // "frame,ns,update,compiles,fbcopies,slow" and one line per frame: ns since the present before the first frame,
 // compiles and fbcopies counted from the course's first frame, slow 1 while the runtime asks the game for its 30 fps
 // mode (runtime/nvn/vulkan/exec.c vk_pace_frame).
@@ -32,6 +33,8 @@ __attribute__((weak)) void renderer_bench_counts(uint64_t *compiles, uint64_t *f
 }
 // Whether the window has FIFO (V-Sync) because the present mode asked for is not offered (runtime/nvn/vulkan/device.c)
 __attribute__((weak)) bool renderer_present_fallback(void) { return false; }
+// The refresh rate of the window's display, from SDL (runtime/nvn/vulkan/device.c; 0: unknown)
+__attribute__((weak)) float renderer_display_hz(void) { return 0; }
 
 typedef struct {
     uint64_t ns;
@@ -45,6 +48,9 @@ static Frame *frames;
 static size_t nframes, cap;
 static uint64_t t0, last, compiles0, fbcopies0;
 static int64_t start_wall_ns;  // the course's first frame, on the wall clock (the report's load time)
+// The render size over the recorded frames (it changes with resolution = dynamic): the smallest and largest (by
+// pixels) and the sums for the average
+static double rmin[2], rmax[2], rsum[2];
 static bool written;
 // frames grows at each present (the present thread) and is written once, at the end (a game thread, or exit): the
 // lock keeps them apart, and once stopped (the record being written, or no memory for more) no frame is added
@@ -82,7 +88,10 @@ static void write_record(const char *why) {
     fprintf(f, "version: %s\n", RECOMP_VERSION);
     fprintf(f, "end: %s\n", why);
     fprintf(f, "window: %.0fx%.0f%s\n", dw, dh, g_settings.fullscreen ? " (fullscreen)" : "");
-    fprintf(f, "internal resolution: %.0fx%.0f (setting: %s)\n", w, h, res_name(g_settings.res_mode));
+    fprintf(f, "internal resolution: %.0fx%.0f at the end (setting: %s)\n", w, h, res_name(g_settings.res_mode));
+    if (nframes)
+        fprintf(f, "render size: min %.0fx%.0f, max %.0fx%.0f, average %.0fx%.0f (the frames recorded)\n", rmin[0],
+                rmin[1], rmax[0], rmax[1], rsum[0] / nframes, rsum[1] / nframes);
     fprintf(f, "upscaler: %s\n", g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" : g_settings.upscaler == UPSCALE_METALFX ?
             "metalfx" : "bilinear");
     fprintf(f, "antialias: %s\n", g_settings.antialias == AA_SMAA ? "smaa" : "off");
@@ -94,6 +103,8 @@ static void write_record(const char *why) {
     else fprintf(f, "present mode: %s\n", asked);
     fprintf(f, "frame pacing: %s\n", getenv("RECOMP_NO_DISPLAY_PACE") ? "off (RECOMP_NO_DISPLAY_PACE)" : "60 Hz");
     fprintf(f, "30 fps mode switch: %s\n", pace && !atoi(pace) ? "off (LARECOMP_PACE=0)" : "on");
+    const float hz = renderer_display_hz();
+    if (hz > 0) fprintf(f, "display refresh: %.0f Hz\n", hz);
     fprintf(f, "course start: %lld (ns since 1970, the wall clock)\n", (long long)start_wall_ns);
     fprintf(f, "frame,ns,update,compiles,fbcopies,slow\n");
     for (size_t i = 0; i < nframes; i++) {
@@ -134,6 +145,11 @@ static void add_frame(void) {
         }
         frames = more, cap = cap ? cap * 2 : 8192;
     }
+    double w, h, dw, dh;
+    output_scale_last(&w, &h, &dw, &dh);
+    if (!nframes || w * h < rmin[0] * rmin[1]) rmin[0] = w, rmin[1] = h;
+    if (!nframes || w * h > rmax[0] * rmax[1]) rmax[0] = w, rmax[1] = h;
+    rsum[0] += w, rsum[1] += h;
     frames[nframes++] = (Frame){now - t0, update, (uint32_t)(c - compiles0), (uint32_t)(fb - fbcopies0), slow};
     last = now;
 }
