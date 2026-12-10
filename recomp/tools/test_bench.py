@@ -221,7 +221,7 @@ class Stats(unittest.TestCase):
 
 
 class Runs(unittest.TestCase):
-    def run_env(self, **kw):
+    def run_env(self, root=None, out=None, **kw):
         """The environment run_once starts the game with (the game not started)."""
         seen = {}
 
@@ -235,7 +235,7 @@ class Runs(unittest.TestCase):
         bench.subprocess.Popen = Game
         try:
             with tempfile.TemporaryDirectory() as d:
-                bench.run_once(1, Path(d) / "smm2recomp.exe", Path(d), Path(d), 60, **kw)
+                bench.run_once(1, Path(d) / "smm2recomp.exe", root or Path(d), out or Path(d), 60, **kw)
         finally:
             bench.subprocess.Popen = real
         return seen
@@ -243,6 +243,36 @@ class Runs(unittest.TestCase):
     def test_no_pace(self):
         self.assertEqual(self.run_env(pace=False)["LARECOMP_PACE"], "0")
         self.assertEqual(self.run_env().get("LARECOMP_PACE"), bench.os.environ.get("LARECOMP_PACE"))  # (as it was)
+
+    def test_settings_copies(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, out = Path(d) / "game", Path(d) / "bench"
+            root.mkdir()
+            (root / "smm2.ini").write_text("resolution = match\n")
+            (root / "smm2mods.ini").write_text("server = https://example.invalid\n")
+            env = self.run_env(root, out)
+            self.assertEqual(env["LARECOMP_SETTINGS"], str(out / "run1" / "smm2.ini"))
+            self.assertEqual(env["RECOMP_MOD_INI"], str(out / "run1" / "smm2mods.ini"))
+            self.assertEqual((out / "run1" / "smm2.ini").read_text(), "resolution = match\n")
+            self.assertEqual((out / "run1" / "smm2mods.ini").read_text(), "server = https://example.invalid\n")
+            # none: the game's defaults, and what it writes goes to the run's folder
+            (root / "smm2mods.ini").unlink()
+            env = self.run_env(root, Path(d) / "bench2")
+            self.assertEqual(env["RECOMP_MOD_INI"], str(Path(d) / "bench2" / "run1" / "smm2mods.ini"))
+            self.assertFalse((Path(d) / "bench2" / "run1" / "smm2mods.ini").exists())
+            # a settings file named in the environment (relative: from the data folder) is the one copied
+            (root / "fixed.ini").write_text("resolution = 50%\n")
+            real = bench.os.environ.get("LARECOMP_SETTINGS")
+            bench.os.environ["LARECOMP_SETTINGS"] = "fixed.ini"
+            try:
+                env = self.run_env(root, Path(d) / "bench3")
+            finally:
+                if real is None:
+                    del bench.os.environ["LARECOMP_SETTINGS"]
+                else:
+                    bench.os.environ["LARECOMP_SETTINGS"] = real
+            self.assertEqual((Path(d) / "bench3" / "run1" / "smm2.ini").read_text(), "resolution = 50%\n")
+            self.assertEqual((root / "smm2.ini").read_text(), "resolution = match\n")
 
     def test_remove_saves(self):
         with tempfile.TemporaryDirectory() as d:

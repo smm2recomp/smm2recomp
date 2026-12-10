@@ -10,10 +10,11 @@ the direct boot and the pad script (RECOMP_BOOT_COURSE, RECOMP_PAD_SCRIPT), each
 run's log and frames, into <data folder>/benchmark/<date-time> unless --out says otherwise.
 
 Each run plays on a copy of the saves (LARECOMP_SAVE_DIR), removed when the report is written (--keep-saves keeps
-them): the player's own are never written. The settings are the
-player's own (read only). The shader and pipeline caches are the player's (cache/): the runs add to them, as playing
-does. Nothing goes online: no update check, the course server a closed loopback port, no account. A run that is
-not over after --timeout seconds (default 900) is stopped, with every process it started.
+them): the player's own are never written. The settings are the player's own, from a copy in run<n>/
+(LARECOMP_SETTINGS, RECOMP_MOD_INI): the game never writes theirs. The shader and pipeline caches are the player's
+(cache/): the runs add to them, as playing does. Nothing goes online: no update check, the course server a closed
+loopback port, no account. A run that is not over after --timeout seconds (default 900) is stopped, with every
+process it started.
 """
 
 from __future__ import annotations
@@ -89,6 +90,13 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool 
     else:
         save.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k.upper() not in ONLINE_ENV}
+    # The settings files, the game's (runtime/settings.c) and the mods' (games/smm2/mods/settings.c): a copy each,
+    # which the game reads and writes instead of the player's
+    for var, name in (("LARECOMP_SETTINGS", "smm2.ini"), ("RECOMP_MOD_INI", "smm2mods.ini")):
+        src = root / (env.get(var) or name)  # (a relative path: from the data folder, the game's starting folder)
+        if src.is_file():
+            shutil.copy2(src, d / name)
+        env[var] = str(d / name)
     env.update({
         "RECOMP_BOOT_COURSE": str(out / "course.dat"),
         "RECOMP_PAD_SCRIPT": str(out / "bench.pad"),

@@ -44,6 +44,8 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
    - `RECOMP_BENCH=run<n>/frames.csv`: the frame record (`runtime/bench.c`, below);
    - `LARECOMP_SAVE_DIR=run<n>/save`: a copy of the player's saves (the player's own are not written), removed
      when the report is written (`--keep-saves` keeps it);
+   - `LARECOMP_SETTINGS=run<n>/smm2.ini`, `RECOMP_MOD_INI=run<n>/smm2mods.ini`: copies of the player's settings
+     files (of the ones these two already name, when they are set), which the game reads and writes instead;
    - `SMM2_SEED=1`, `SMM2_SEED_ALL=1`: the course's random numbers the same every time;
    - `RECOMP_SKIP_INTRO=1`: no logo animation before the title (the record starts at the course: it changes only the
      load time);
@@ -65,8 +67,8 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
 3. writes the report (`tools/bench_report.py`).
 
 The player's settings (`smm2.ini`: resolution, upscaler, anti-aliasing, frame generation, fullscreen) apply as
-they are, and the report lists them. The shader and pipeline caches (`cache/`) are the player's: a run adds to them, as
-playing does.
+they are, from the run's copy, and the report lists them. The shader and pipeline caches (`cache/`) are the player's:
+a run adds to them, as playing does.
 
 ### The frame record (`RECOMP_BENCH`)
 
