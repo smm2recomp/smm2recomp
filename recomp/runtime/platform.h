@@ -44,6 +44,12 @@ uint64_t plat_memory_used(uint64_t *left);
 uint64_t plat_memory_available(void);
 void plat_sleep_until_ns(uint64_t t);      // precise wait for plat_now_ns() >= t
 void plat_thread_realtime(uint64_t period_ns);  // periodic timing thread (vsync): don't coalesce its timers
+#ifdef _WIN32
+// One process-wide high resolution timer for the kernel's timed waits (kernel.c kwait): set (again) to go off at
+// plat_now_ns() >= t (false: no timer), and waited for by one thread.
+bool plat_alarm_set(uint64_t t);
+void plat_alarm_wait(void);
+#endif
 
 // ---- process
 void plat_init(void);                                // first thing in main()

@@ -176,12 +176,61 @@ static void core_move(KThread *t, int core) {
     if (held && t == t_cur) core_acquire(t);
 }
 
+#ifdef _WIN32
+// winpthreads rounds a timed wait's timeout up to whole milliseconds and ends the wait only once GetTickCount64 has
+// passed it, which counts in 15.6 ms steps whatever timeBeginPeriod says: SMM2's 1 ms WaitForAddress timeouts woke
+// 1 to 16 ms late.
+// On Windows a guest thread's timed wait waits without a timeout instead, and this thread wakes it at its deadline on
+// a high resolution timer (plat_alarm_*). A waker's signal still ends the wait at once.
+static uint64_t g_alarm_at = UINT64_MAX;  // when the alarm goes off next (g_klock)
+
+static void *alarm_thread(void *arg) {
+    (void)arg;
+    plat_thread_realtime(0);
+    for (;;) {
+        plat_alarm_wait();
+        pthread_mutex_lock(&g_klock);
+        uint64_t now = plat_now_ns(), next = UINT64_MAX;
+        for (KThread *t = g_threads; t; t = t->anext)
+            if (t->deadline && t->deadline <= now) pthread_cond_signal(&t->cond);
+            else if (t->deadline && t->deadline < next) next = t->deadline;
+        g_alarm_at = next != UINT64_MAX && plat_alarm_set(next) ? next : UINT64_MAX;
+        pthread_mutex_unlock(&g_klock);
+    }
+    return NULL;
+}
+
+// Wait for a wake or ts (deadline()). Returns false on timeout. Caller holds g_klock.
+static bool alarm_wait(KThread *t, const struct timespec *ts) {
+    static bool started;
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    int64_t left = (int64_t)(ts->tv_sec - now.tv_sec) * 1000000000 + (ts->tv_nsec - now.tv_nsec);
+    if (left <= 0) return false;
+    uint64_t end = plat_now_ns() + (uint64_t)left;
+    if (end < g_alarm_at && plat_alarm_set(end)) g_alarm_at = end;
+    if (!started) {
+        pthread_t th;
+        started = pthread_create(&th, NULL, alarm_thread, NULL) == 0;
+        if (started) pthread_detach(th);
+    }
+    if (!started || g_alarm_at > end) return pthread_cond_timedwait(&t->cond, &g_klock, ts) == 0;  // (no timer)
+    t->deadline = end;
+    pthread_cond_wait(&t->cond, &g_klock);
+    t->deadline = 0;
+    return plat_now_ns() < end;
+}
+#endif
+
 static bool kwait(int64_t timeout_ns, const struct timespec *ts) {
     pthread_cond_t *cv = t_cur ? &t_cur->cond : &g_nothread_cond;
     uint64_t t0 = plat_now_ns();
     bool r = true;
     core_release(t_cur);
     if (timeout_ns < 0) pthread_cond_wait(cv, &g_klock);
+#ifdef _WIN32
+    else if (t_cur) r = alarm_wait(t_cur, ts);
+#endif
     else r = pthread_cond_timedwait(cv, &g_klock, ts) == 0;
     g_blocked_ns += plat_now_ns() - t0;
     core_acquire(t_cur);
