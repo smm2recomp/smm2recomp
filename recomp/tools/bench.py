@@ -35,6 +35,7 @@ import bench_report  # noqa: E402
 
 def data_root(exe: Path) -> Path:
     """The folder the game keeps its files in (runtime/paths.h, in the same order)."""
+    # The same choice as runtime/paths.c rt_paths_init (its log says "data root: ..."): a change there belongs here too
     env = os.environ.get("LARECOMP_DATA_ROOT")
     if env:
         return Path(env)
