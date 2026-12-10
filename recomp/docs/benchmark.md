@@ -52,7 +52,7 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
    - with `--no-pace`, `LARECOMP_PACE=0`: the runtime never asks the game for its 30 fps mode (below);
    - `RECOMP_NO_UPDATE_CHECK=1`, `RECOMP_MOD_COURSES=server`, `RECOMP_MOD_SERVER=http://127.0.0.1:9`,
      `RECOMP_MOD_TOKEN=benchmark`, `RECOMP_NET_BACKEND=ours`: no update check, no built-in course server (it would
-     start in the player's `server/` folder and go on with a course pack's download), the mod's course server a
+     start in the player's `server/` folder and, if they chose a course pack, download it), the mod's course server a
      closed loopback port with no account of the player's, and the game's network answered by the mod alone. The
      environment comes before `smm2mods.ini` and the network settings, so the run does not go online whatever they
      say. The mod's notice that its course server isn't responding is not shown in a run (`RECOMP_BENCH`,

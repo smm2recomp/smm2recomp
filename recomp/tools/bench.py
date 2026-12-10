@@ -106,10 +106,10 @@ def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool 
         "RECOMP_NO_UPDATE_CHECK": "1",
         # Nothing goes online, whatever smm2mods.ini / the network settings say: the mod's course server is a closed
         # loopback port with no account of the player's (not the built-in server, which would start in the player's
-        # server/ folder and go on with a course pack's download; not a server= of theirs, with their token), and the
-        # network backend is "ours", answered by the mod alone (runtime/net/netcfg.c). The environment comes before
-        # the ini files (games/smm2/mods/settings.c). The mod's notice that its course server isn't responding is not
-        # shown in a run (RECOMP_BENCH: games/smm2/mods/online_setup.c course_source_note).
+        # server/ folder and, if they chose a course pack, download it; not a server= of theirs, with their token),
+        # and the network backend is "ours", answered by the mod alone (runtime/net/netcfg.c). The environment comes
+        # before the ini files (games/smm2/mods/settings.c). The mod's notice that its course server isn't responding
+        # is not shown in a run (RECOMP_BENCH: games/smm2/mods/online_setup.c course_source_note).
         "RECOMP_MOD_COURSES": "server",
         "RECOMP_MOD_SERVER": "http://127.0.0.1:9",
         "RECOMP_MOD_TOKEN": "benchmark",
