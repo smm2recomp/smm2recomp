@@ -144,6 +144,9 @@ bool course_notice(const char *text) {
 // own failure. With TGRCode the built-in server answers even while TGRCode doesn't (it serves what it holds), so its
 // archive is checked in the background instead, and the notice comes when that check finds it down.
 void course_source_note(int status, const char *error) {
+    // (a benchmark's run, RECOMP_BENCH: its course server is a closed loopback port on purpose, tools/bench.py, and a
+    // notice over the run would only look like an error)
+    if (getenv("RECOMP_BENCH") && *getenv("RECOMP_BENCH")) return;
     if (!strcmp(g_mod.courses, "tgrcode")) {
         tgr_probe(true);
         char why[96];

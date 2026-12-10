@@ -44,9 +44,11 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
      load time);
    - `RECOMP_NO_UPDATE_CHECK=1`, `RECOMP_MOD_COURSES=server`, `RECOMP_MOD_SERVER=http://127.0.0.1:9`,
      `RECOMP_MOD_TOKEN=benchmark`, `RECOMP_NET_BACKEND=ours`: no update check, no built-in course server (it would
-     fetch from TGRCode), the mod's course server a closed loopback port with no account of the player's, and the
-     game's network answered by the mod alone. The environment comes before `smm2mods.ini` and the network settings,
-     so the run does not go online whatever they say. Left out of the run's environment when they are set:
+     start in the player's `server/` folder and go on with a course pack's download), the mod's course server a
+     closed loopback port with no account of the player's, and the game's network answered by the mod alone. The
+     environment comes before `smm2mods.ini` and the network settings, so the run does not go online whatever they
+     say. The mod's notice that its course server isn't responding is not shown in a run (`RECOMP_BENCH`,
+     `games/smm2/mods/online_setup.c`). Left out of the run's environment when they are set:
      `LARECOMP_LAN_RELAY`, `LARECOMP_LAN_ROOM`, `LARECOMP_LAN_SLOT` (the virtual LAN), `RECOMP_EMBED_SERVER` (the
      built-in server at boot), `RECOMP_NEXTENDO_SIGN_IN` (the Nextendo sign-in in the browser at start),
      `RECOMP_OCW_CONFIG` and `RECOMP_MOD_PRELOAD_TEST_OCW` (OpenCourse World), which would go online, and
