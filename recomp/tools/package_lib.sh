@@ -19,6 +19,8 @@ stage_common() {
     # the recompiler and the setup scripts
     cp tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py tools/simd_c.py "$dest/tools/"
     cp games/smm2/setup.py games/smm2/sysdata.py games/smm2/versions.py "$dest/tools/games/smm2/"
+    # the benchmark (smm2recompBenchmark, docs/benchmark.md): its course, its runs and its report
+    cp tools/bench.py tools/bench_course.py tools/bench_report.py "$dest/tools/"
     # what the game code is compiled against (the same files GAMELIB_ID hashes)
     cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h runtime/game.h tools/gamelib_entry.c "$dest/gamelib-src/"
     cp games/smm2/hle_symbols.txt "$dest/gamelib-src/hle_symbols.txt"

@@ -5,6 +5,7 @@
 # setup screen (runtime/ui/launcher.mm) takes the player's own dump and keys, checks and extracts it, recompiles the game
 # code (runtime/gamebuild.c: the bundled Python runs the generator, the bundled zig compiles it) and runs the game.
 #   <game id>recomp[.exe]   the runtime
+#   <game id>recompBenchmark[.exe]  the benchmark (tools/bench_launcher.c, tools/bench.py: docs/benchmark.md)
 #   <game id>recomp.dll.a   (Windows) its import library: the game code DLL links against the exe
 #   *.dll                   (Windows) SDL3 + libiconv, shaderc (Vulkan itself comes with the graphics driver)
 #   lib/libshaderc.so.1     (Linux) shaderc; SDL3 and the Vulkan loader come from the distribution
@@ -23,7 +24,7 @@ NAME="SMM2Recomp-$TARGET"
 OUT=dist/$NAME
 rm -rf "$OUT" "dist/$NAME.zip" "dist/$NAME.tar.gz"
 mkdir -p "$OUT"
-cp "$EXE" "$OUT/"
+cp "$EXE" "$(dirname "$EXE")/${ID}recompBenchmark$([ "$OS" = windows ] && echo .exe || true)" "$OUT/"
 if [ "$OS" = windows ]; then
     cp "$B/${ID}recomp.dll.a" "$OUT/"
     for d in SDL3.dll libiconv-2.dll libshaderc_shared.dll; do cp "$DEPS/bin/$d" "$OUT/"; done

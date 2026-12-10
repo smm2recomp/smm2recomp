@@ -57,6 +57,11 @@ static void dyn_update(double now, double gpu_ms) {
 
 double output_scale_dynamic_factor(void) { return g_dyn; }
 
+static double g_last[4];  // the last frame's render size (1920x1080 scaled) and window size (runtime/bench.c)
+void output_scale_last(double *w, double *h, double *dw, double *dh) {
+    *w = g_last[0], *h = g_last[1], *dw = g_last[2], *dh = g_last[3];
+}
+
 void output_scale(double dw, double dh, bool reshape_allowed, double now, double gpu_ms, OutScale *o) {
     double fit = fmin(dw / 1920.0, dh / 1080.0);
     static double forced = -1, wide_test = -1;
@@ -100,6 +105,7 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
         sy = fmax(0.2, ry);
     }
     o->sx = sx; o->sy = sy; o->shape = shape;
+    g_last[0] = 1920.0 * sx, g_last[1] = 1080.0 * sy, g_last[2] = dw, g_last[3] = dh;
     // where the image goes in the window: fills it when reshaped, else a fitted 16:9 box
     if (reshape) { o->vw = dw; o->vh = dh; }
     else { o->vw = 1920.0 * fit; o->vh = 1080.0 * fit; }

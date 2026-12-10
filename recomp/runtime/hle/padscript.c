@@ -164,7 +164,12 @@ void padscript_tick(void) {
     current = in ? frames[i] : i < 0 ? held : 0;
     if (i == nframes) {
         LOG("[pad] script done (%lld frames)\n", (long long)nframes);
-        if (getenv("RECOMP_PAD_EXIT")) { fflush(stderr); _exit(0); }  // (scripted runs that end with the script)
+        if (getenv("RECOMP_PAD_EXIT")) {  // (scripted runs that end with the script)
+            extern void bench_exit(const char *why);  // (runtime/bench.c: a benchmark's run leaves through exit())
+            bench_exit("the input ended before the course did");
+            fflush(stderr);
+            _exit(0);
+        }
     }
 }
 

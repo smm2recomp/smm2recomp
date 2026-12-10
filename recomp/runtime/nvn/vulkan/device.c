@@ -350,6 +350,7 @@ void vk_pipeline_cache_save(void) {
 
 // ================================================================== swapchain
 static int sc_present = -1;  // the Frame pacing setting the swapchain was made with (vk_frame_begin remakes it on a change)
+static bool present_fifo_fallback;  // the mode asked for is not offered: FIFO instead (renderer_present_fallback)
 
 static VkPresentModeKHR present_mode(void) {
     // MAILBOX by default: the game paces itself (vi.c's emulated 60 Hz vsync), and with FIFO every submission
@@ -376,8 +377,12 @@ static VkPresentModeKHR present_mode(void) {
         LOG("[vk] present mode %s%s\n", got == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (V-Sync)" : got == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate",
             got != want ? " (the one asked for is not offered)" : e ? " (LARECOMP_VK_PRESENT)" : "");
     }
+    present_fifo_fallback = got != want;
     return got;
 }
+
+// (runtime/bench.c) whether the swapchain has FIFO because the present mode asked for is not offered
+bool renderer_present_fallback(void) { return present_fifo_fallback; }
 
 static void surface_lost(void);
 static void create_swapchain(void) {
@@ -825,6 +830,7 @@ static void save_image(TexBackend *img, const char *base, const char *suffix) {
 void backend_present(NvnTexture *t);
 static bool g_held;                 // (backend_present from backend_represent: no generated frame)
 static _Atomic float g_display_hz;  // the window's display refresh (ui_run)
+float renderer_display_hz(void) { return atomic_load(&g_display_hz); }  // (runtime/bench.c: the record)
 void backend_represent(void) {
     g_held = true;
     if (g_last_presented) backend_present(g_last_presented);
@@ -1002,6 +1008,8 @@ presented:;  // (frame generation: no window image for this frame's own present)
     g_frame_counter++;
     extern void vk_pace_frame(void);
     vk_pace_frame();  // (exec.c: the game's 30 fps mode when frames don't fit 60)
+    extern void bench_frame(void);
+    bench_frame();  // (runtime/bench.c: RECOMP_BENCH, a benchmark's record of each frame)
     extern void input_frame(uint64_t frame);
     input_frame(total_frames);
     static long slow_ms = -1;
@@ -1133,7 +1141,8 @@ void ui_window_init(void) {
                                             getenv("LARECOMP_HOST_INPUT") || getenv("LARECOMP_BIND_TEST"));
         if (scripted) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
     }
-    window = SDL_CreateWindow(GAME_TITLE, win_w, win_h, wflags);
+    extern const char *bench_title(const char *title);  // (runtime/bench.c: in a benchmark's run, which run)
+    window = SDL_CreateWindow(bench_title(GAME_TITLE), win_w, win_h, wflags);
     if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
     rt_window_icon(window);
     // the Fullscreen setting applies from the start screen on (not only once the game runs); test windows stay windows

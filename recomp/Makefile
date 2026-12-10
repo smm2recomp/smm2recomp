@@ -413,6 +413,7 @@ RECOMP_VERSION ?= $(shell git describe --tags --match 'v[0-9]*' 2>/dev/null || e
 $(B)/rt/ui/launcher.o: CXXFLAGS += -DRECOMP_VERSION='"$(RECOMP_VERSION)"'
 $(B)/rt/games/smm2/playrec.o: RTFLAGS += -DRECOMP_VERSION='"$(RECOMP_VERSION)"'  # (a play recording's meta.json)
 $(B)/rt/ui/menu.o: CXXFLAGS += -DRECOMP_VERSION='"$(RECOMP_VERSION)"'  # (the menu's About row)
+$(B)/rt/bench.o: RTFLAGS += -DRECOMP_VERSION='"$(RECOMP_VERSION)"'  # (a benchmark's record)
 $(B)/rt/ui/launcher.o: runtime/gamebuild.h runtime/paths.h
 
 $(B)/imgui/%.o: $(IMGUI)/%.cpp
@@ -481,10 +482,20 @@ install: apk
 push-data:
 	tools/android_push_data.sh $(if $(filter 1,$(PUSH_INTERNAL)),--internal) $(DATA)
 
+# The benchmark's starter beside the game (tools/bench_launcher.c, docs/benchmark.md): smm2recompBenchmark[.exe]
+ifneq ($(filter windows linux,$(PLATFORM)),)
+BENCH_EXE := $(patsubst %recomp.exe,%recompBenchmark.exe,$(patsubst %recomp,%recompBenchmark,$(EXE)))
+$(BENCH_EXE): tools/bench_launcher.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -Wall -o $@ $< $(if $(filter windows,$(PLATFORM)),-lshell32)
+endif
+bench-launcher: $(BENCH_EXE)
+.PHONY: bench-launcher test-bench
+
 # A player package of a cross build (runtime with its setup screen, Python, recompiler, zig, hactool; nothing from the
 # game): dist/SMM2Recomp-windows-x86_64.zip, dist/SMM2Recomp-linux-<arch>.tar.gz
 #   make TARGET=windows-x86_64 GAME=smm2 DEPS=<deps> package
-package: $(EXE)
+package: $(EXE) $(BENCH_EXE)
 	$(if $(TARGET),,$(error package: pass TARGET=windows-x86_64 | linux-x86_64 | linux-aarch64 (macOS: make app-macos)))
 	RECOMP_VERSION=$(RECOMP_VERSION) tools/package.sh $(TARGET) $(B) $(GAME_ID) $(DEPS)
 
@@ -619,6 +630,9 @@ build/test_bg_mute: tools/test_bg_mute.c runtime/services/bg_mute.h
 	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_bg_mute.c -lm
 test-bg-mute: build/test_bg_mute
 	./build/test_bg_mute
+# The benchmark's course and report (tools/bench_course.py, tools/bench_report.py; docs/benchmark.md)
+test-bench:
+	python3 tools/test_bench.py -q
 
 # Controls: which player a larecomp.ini bind_pad_* key is for (runtime/input_bind.h), no game files
 build/test_bind_ini: tools/test_bind_ini.c runtime/input_bind.h
