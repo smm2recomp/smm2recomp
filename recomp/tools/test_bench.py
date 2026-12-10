@@ -324,8 +324,10 @@ class Runs(unittest.TestCase):
             (out / "run1" / "save").mkdir()
             self.assertFalse(bench.own_copy(out, out / "run1", out / "run1" / "save"))
             self.assertTrue(bench.own_copy(out, player, out / "run1" / "save"))
-            if junction.exists():
-                os.rmdir(junction)  # (the link only)
+            if junction.is_symlink():
+                junction.unlink()  # (the link only)
+            elif junction.exists():
+                os.rmdir(junction)  # (the junction only)
 
     def test_remove_copies_failing(self):
         with tempfile.TemporaryDirectory() as d:
