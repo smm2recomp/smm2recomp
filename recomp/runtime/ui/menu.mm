@@ -67,6 +67,7 @@ struct QEvent {
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::vector<QEvent> q_events;
 static float g_pixel_density = 1;
+extern "C" float ui_window_density(SDL_Window *w);  // runtime/ui/tvout_ios.mm
 
 static void push(const QEvent &e) {
     pthread_mutex_lock(&q_lock);
@@ -329,7 +330,7 @@ bool menu_handle_event(const SDL_Event *e) {
 
 void menu_apply_window_requests(void *win) {
     SDL_Window *w = (SDL_Window *)win;
-    g_pixel_density = SDL_GetWindowPixelDensity(w);
+    g_pixel_density = ui_window_density(w);  // (runtime/ui/tvout_ios.mm: the TV's real pixels when on one)
     // (Controls > Controller order: the controllers change players on this thread)
     input_pad_order_tick(g_open.load());
     static bool text_input;

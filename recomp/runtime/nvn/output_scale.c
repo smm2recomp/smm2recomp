@@ -9,6 +9,9 @@
 //                  (each change reallocates the render targets: a short hitch, so it changes rarely, with hysteresis)
 // Test overrides: LARECOMP_SCALE=<f> (render height = 1080 x f), LARECOMP_WIDE_TEST=<f> (forced shape).
 #include <math.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <stdlib.h>
 
 #include "../hle.h"
@@ -82,6 +85,11 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
         else if (mode == RES_Q25) h *= 0.25;
         else if (mode == RES_Q50) h *= 0.5;
     }
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // iPhone / iPad: Match display and its fractions render at most 2160 lines (4K). The device's own screens are
+    // below it; a TV on iPadOS 27 can report twice its size (runtime/ui/tvout_ios.mm), and 4x ran out of memory.
+    if (forced <= 0 && !(mode >= 1 && mode <= 8)) h = fmin(h, 2.0);
+#endif
     h = fmax(h, 0.1);  // (.25x of a small window)
     double sx = h * shape, sy = h;
     double cap = fmin(MAX_TEX / (1920.0 * sx), MAX_TEX / (1080.0 * sy));
