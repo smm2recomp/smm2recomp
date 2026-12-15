@@ -477,15 +477,43 @@ static LFont *ld_font(const char *name) {
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_state;  // 0 not tried, 1 ready, -1 unavailable
+static bool g_super_expert;
+
+// Super Expert came with the update (v208): its map (Nwk_WorldMapSpExp_00) and the select's fourth tab
+// (Nwk_ListTitleSub_00's L_ListSelectBtnSub_08, a third state of its OpenType). The base game alone (v16) has Easy,
+// Normal and Expert only, so a cache made from it shows three tabs whatever is unlocked (#145).
+static bool cache_has_super_expert(void) {
+    size_t n;
+    uint8_t *b = smm1_read_file(CACHE "/layout/Nwk_WorldMapSpExp_00.arc", &n);
+    free(b);
+    return b != NULL;
+}
+// A cache without Super Expert made from an older dump than the one there now (the update added since): made again.
+// ("done" says which title was the newest: generate)
+static bool dump_newer_than_cache(const uint8_t *done, size_t n) {
+    char text[128];
+    snprintf(text, sizeof text, "%.*s", (int)(n < sizeof text ? n : sizeof text - 1), (const char *)done);
+    const char *v = strstr(text, "newest v");
+    int had = v ? atoi(v + 8) : 0;
+    ensure_dump();
+    return g_ntitles > 0 && g_titles[g_ntitles - 1].version > had;
+}
 
 bool smm1_data_open(void) {
     pthread_mutex_lock(&g_lock);
     if (g_state == 0) {
-        size_t n;
+        size_t n = 0;
         uint8_t *done = smm1_read_file(CACHE "/done", &n);
         bool ok = done != NULL;
+        if (ok && !cache_has_super_expert() && dump_newer_than_cache(done, n)) {
+            fprintf(stderr, LOGP "the SMM1 dump has a newer title than the screens' files were made from: made again\n");
+            (void)generate();  // (should it fail, the files from before stay)
+        }
         free(done);
         if (!ok) ok = generate();
+        if (ok && !(g_super_expert = cache_has_super_expert()))
+            fprintf(stderr, LOGP "no Super Expert in the SMM1 dump (the base game without its update, v208): 100 Mario's "
+                            "select has Easy, Normal and Expert only. Add the update next to the base game for it\n");
         if (ok) {
             LLoader l = {ld_arc, ld_font, ld_msbt};
             lyt_set_loader(&l);
@@ -497,6 +525,7 @@ bool smm1_data_open(void) {
     return ok;
 }
 bool smm1_data_ready(void) { return __atomic_load_n(&g_state, __ATOMIC_RELAXED) == 1; }
+bool smm1_has_super_expert(void) { return smm1_data_ready() && g_super_expert; }
 
 // A model the first generation didn't take (the rescue scene's power-ups, mounts and theme backdrops, added later):
 // from Pack/StaticSkin.pack, else the loose Model/<name>.szs, into the cache the first time it is asked for.

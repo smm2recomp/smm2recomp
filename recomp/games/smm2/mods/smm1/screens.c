@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "smm1_audio.h"
+#include "smm1_data.h"
 
 const int RUN_LENGTHS[4] = {8, 16, 16, 6};
 static const char *SUFFIX[4] = {"Esy", "Nml", "Exp", "SpExp"};
@@ -124,7 +125,11 @@ static void wm_pose(WorldMap *m, bool cont, int lives, int cleared) {
 static const char *TABS[4] = {"L_Sub_00/L_ListSelectBtnSub_10", "L_Sub_00/L_ListSelectBtnSub_00",
                               "L_Sub_00/L_ListSelectBtnSub_01", "L_Sub_00/L_ListSelectBtnSub_08"};
 
-static int open_tabs(const struct hundred_status *st) { return st->unlocked[3] ? 4 : st->unlocked[2] ? 3 : 2; }
+// (Super Expert's tab and map come with SMM1's update: a base game dump stops at Expert whatever is open, #145)
+static int open_tabs(const struct hundred_status *st) {
+    int n = st->unlocked[3] ? 4 : st->unlocked[2] ? 3 : 2;
+    return n == 4 && !smm1_has_super_expert() ? 3 : n;
+}
 
 static void btn(Lay *l, int tick, const char *part, const char *anim, bool play) {
     static const char *all[6] = {"OnOff", "Valid", "Invalid", "Decide", "Cancel", "DecideLoop"};
