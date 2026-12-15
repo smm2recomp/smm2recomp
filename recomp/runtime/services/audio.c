@@ -304,7 +304,13 @@ static int decode_voice(Voice *v, int ch, ChanState *cs, int16_t *out, int need)
 static int voice_prepare(Renderer *r, Voice *v) {
     int nch = v->chans > 6 ? 6 : v->chans;
     if (v->is_new) {
-        for (int c = 0; c < nch; c++) memset(&r->chst[v->chan_ids[c] % r->voices], 0, sizeof(ChanState));
+        // a new voice on a channel resource starts from that resource's current mix volumes, not
+        // the last ones the previous voice played with (VoiceChannelResource.UpdateState; #150)
+        for (int c = 0; c < nch; c++) {
+            memset(&r->chst[v->chan_ids[c] % r->voices], 0, sizeof(ChanState));
+            ChanRes *cr = &r->chres[v->chan_ids[c] % r->voices];
+            memcpy(cr->prev, cr->mix, sizeof cr->prev);
+        }
         if (g_nswap) swap_voice_new(v);
         v->prev_volume = v->volume;
         v->is_new = 0;
