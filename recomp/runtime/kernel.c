@@ -381,7 +381,11 @@ static void thread_start(KThread *t) {
     threads_reap();
     pthread_attr_t attr;
     pthread_attr_init(&attr);
+#ifndef _WIN32
     pthread_attr_setstacksize(&attr, 256ull << 20);  // guest recursion runs on the host stack
+#endif
+    // (Windows: the exe's default stack, 256 MB reserved, committed as it grows - the Makefile's --stack. A size set
+    // here is committed whole by winpthreads' _beginthreadex: 29 guest threads held 7.4 GB of commit for 1.3 MB used.)
     t->started = true;
     int err = pthread_create(&t->host, &attr, thread_main, t);
     if (err) {

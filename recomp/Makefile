@@ -250,7 +250,8 @@ DEPINC   := $(if $(DEPS),-I$(DEPS)/include)
 OSFLAGS  := -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S -DWIN32_LEAN_AND_MEAN -DNOMINMAX
 GENARCH  ?= $(if $(CROSS_CC),-mcpu=x86_64_v2,-march=x86-64-v2)  # (baseline; gamebuild.c upgrades to v3 where available)
 GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
-LDFLAGS  := $(LLD) -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 $(FFMPEG_LIBS) \
+# (--stack: every thread's stack reserve, committed as it grows; the guest threads' 256 MB - runtime/kernel.c thread_start)
+LDFLAGS  := $(LLD) -Wl,--stack,268435456 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 $(FFMPEG_LIBS) \
             -lwinmm -lole32 -lshell32 -lcomdlg32 -luuid -lshaderc_shared -lws2_32 -lbcrypt
 RES_OBJ  := $(B)/windows.res  # (the exe's icon: runtime/platform/windows.rc)
 # (vulkan-1.dll is looked up at run time, not imported: without it, the exe still starts and says what to install -
