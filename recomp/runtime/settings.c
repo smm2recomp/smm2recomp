@@ -20,6 +20,7 @@ Settings g_settings = {
     .aspect = ASPECT_UNLOCKED,
     .present = PRESENT_DEFAULT,
     .fullscreen = false,
+    .screen_fit = FIT_FIT,
     .volume = 1.0f,
     .reverb = true,
     .movie_audio = true,
@@ -97,6 +98,8 @@ void settings_load(void) {
         }
         if (!strcmp(key, "aspect")) g_settings.aspect = !strcmp(val, "original") ? ASPECT_ORIGINAL : ASPECT_UNLOCKED;
         else if (!strcmp(key, "fullscreen")) g_settings.fullscreen = atoi(val) != 0;
+        else if (!strcmp(key, "screen_fit"))
+            g_settings.screen_fit = !strcmp(val, "fill") ? FIT_FILL : !strcmp(val, "zoom") ? FIT_ZOOM : FIT_FIT;
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
@@ -177,6 +180,7 @@ void settings_save(void) {
     fprintf(f, "# " GAME_TITLE " settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
+    fprintf(f, "screen_fit = %s\n", g_settings.screen_fit == FIT_FILL ? "fill" : g_settings.screen_fit == FIT_ZOOM ? "zoom" : "fit");
     fprintf(f, "volume = %.2f\n", g_settings.volume);
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
