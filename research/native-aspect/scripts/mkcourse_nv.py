@@ -4,7 +4,8 @@
 #        short|low] [theme=0]
 #   sub: normal (240 x 27 tiles), vertical (24 x 60 tiles, orientation 1), short (40 x 27), low (240 wide, low camera)
 #   env (the main area): NIGHT=1 (area flags bit 1), SCROLL=<autoscroll type 1..3>, LIQ=<mode>,<speed>,<start>,<end>
-#   (liquid: castle lava, forest water...), NORULER=1 (no ruler column), PIT=1 (a pit at columns 20-22)
+#   (liquid: castle lava, forest water...), NORULER=1 (no ruler column), PIT=1 (a pit at columns 20-22), BOSS=<id>
+#   (62: Bowser at column 30)
 import importlib.util, os, struct, sys
 R = '/Users/adriansmith/Documents/Dev/Mario Maker/.claude/worktrees/agent-a8f0e3d121055f929/recomp/tools/bench_course.py'
 spec = importlib.util.spec_from_file_location('bc', R)
@@ -46,6 +47,8 @@ main.ground |= {(x, y) for x in range(7, main_cols - 10) for y in range(G)}
 main.ground |= {(16, y) for y in range(G + 3, 13 if main_low else 27) if y < 13 or y % 2 == 0} if main_cols > 20 and not os.environ.get("NORULER") else set()
 if os.environ.get('PIT'):  # a 3-column pit at columns 20-22 (the death sequence)
     main.ground -= {(x, y) for x in range(20, 23) for y in range(G)}
+if os.environ.get('BOSS'):  # BOSS=<object id> (62 Bowser) at column 30
+    main.put(int(os.environ['BOSS']), 30, G, 2, 2)
 if main_cols >= 70:
     if not main_low:
         main.ground |= {(x, 15) for x in range(20, 31)}

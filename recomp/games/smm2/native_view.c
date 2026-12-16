@@ -104,8 +104,14 @@ static int scene_allows(const char **why) {
     if (!pi || !readable(pi + 0x10, 8)) { *why = "no scene"; return 0; }
     uint32_t mode = g32(pi + 0x10), sub = g32(pi + 0x14);
     if (mode == 1 && sub == 6) { *why = "title"; return 1; }
+    if (mode == 1 && sub == 5) { *why = "test play"; return 1; }  // (the Course Maker's Play)
     if (mode == 0 && sub_is_maker(sub)) { *why = "Course Maker"; return 2; }
-    if (mode != 2) { *why = mode == 0 ? "Course Maker (other)" : "not course play"; return 0; }
+    if (mode != 2) {
+        static char buf[48];
+        snprintf(buf, sizeof buf, "not course play (mode %u sub %#x)", mode, sub);
+        *why = buf;
+        return 0;
+    }
     uint64_t ps = ptr_at(PLAY_STATE);
     uint32_t play_mode = ps && readable(ps + 0xe0, 4) ? g32(ps + 0xe0) : 0;
     if (play_mode == 2 || (sub >= 0xc && sub <= 0xe) || sub == 0x13) { *why = "online multiplayer"; return 0; }
@@ -451,15 +457,32 @@ static void ui_rect_note(const float r[4]) {
     if (g_ui_n[0] < MAX_UI_RECTS) memcpy(g_ui_rects[0][g_ui_n[0]++], r, sizeof(float) * 4);
     pthread_mutex_unlock(&g_ui_lock);
 }
-bool widescreen_touch_boxed(double bx, double by) {
-    if (!atomic_load(&g_on)) return false;
-    if (!atomic_load(&g_maker)) return true;
-    float x = (float)bx - 640, y = 360 - (float)by;  // (layout space: origin in the centre, y up)
+static bool ui_hit(float x, float y) {  // (game screen pixels) on a layout pane drawn in the last whole frame
+    x -= 640, y = 360 - y;  // (layout space: origin in the centre, y up)
     bool hit = false;
     pthread_mutex_lock(&g_ui_lock);
     int k = renderer_present_count() == g_ui_frame ? 1 : 0;  // (the last whole frame)
     for (int i = 0; i < g_ui_n[k] && !hit; i++)
-        hit = x >= g_ui_rects[k][i][0] && x <= g_ui_rects[k][i][2] && y >= g_ui_rects[k][i][1] && y <= g_ui_rects[k][i][3];
+        if ((hit = x >= g_ui_rects[k][i][0] && x <= g_ui_rects[k][i][2] && y >= g_ui_rects[k][i][1] && y <= g_ui_rects[k][i][3]) &&
+            env_int("RECOMP_NATIVE_VIEW_LOG", 0))
+            LOG("[view] touch on pane %.0f,%.0f..%.0f,%.0f\n", g_ui_rects[k][i][0], g_ui_rects[k][i][1], g_ui_rects[k][i][2], g_ui_rects[k][i][3]);
     pthread_mutex_unlock(&g_ui_lock);
     return hit;
+}
+// The Course Maker turns a touch into a course position through the view (the whole image) [obs: a part placed at
+// 21:9 lands under the finger through the whole image, 1.9 tiles off through the box], but tests it against its
+// layout's panes first. So: over a pane (through the box) -> through the box; elsewhere inside the box -> through the
+// whole image; in the strips beside or above / below the box, through the whole image unless that point is on a pane
+// (it would press a button the finger isn't on): then the game doesn't get the touch.
+int widescreen_touch_map(double bx, double by, double wx, double wy) {
+    if (!atomic_load(&g_on)) return 0;
+    if (!atomic_load(&g_maker)) return 1;
+    static int force = -2;  // (tests: RECOMP_NATIVE_VIEW_TOUCH=1 always through the box, 0 always the whole image)
+    if (force == -2) force = env_int("RECOMP_NATIVE_VIEW_TOUCH", -1);
+    if (force >= 0) return force != 0;
+    bool in_box = bx >= 0 && bx < 1280 && by >= 0 && by < 720;
+    int m = in_box ? (ui_hit((float)bx, (float)by) ? 1 : 0) : ui_hit((float)wx, (float)wy) ? 2 : 0;
+    if (env_int("RECOMP_NATIVE_VIEW_LOG", 0))
+        LOG("[view] touch box %.0f,%.0f whole %.0f,%.0f -> %s\n", bx, by, wx, wy, m == 1 ? "box" : m == 2 ? "dropped" : "whole");
+    return m;
 }

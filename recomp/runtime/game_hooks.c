@@ -167,8 +167,9 @@ WEAK int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
 }
 // (a draw into a plain target that reads the reshaped scene: true if the game scaled its texture coordinates, in its
 // uniform buffer 0's snapshot, to read through the 16:9 box)
-// (a touch at game point bx, by through the image's 16:9 box maps through the box: hle/touch.c)
-WEAK bool widescreen_touch_boxed(double bx, double by) { (void)bx, (void)by; return false; }
+// (a touch at game point bx, by through the image's 16:9 box, wx, wy through the whole image: 0 through the whole
+// image, 1 through the box, 2 not to the game: hle/touch.c)
+WEAK int widescreen_touch_map(double bx, double by, double wx, double wy) { (void)bx, (void)by, (void)wx, (void)wy; return 0; }
 WEAK bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
     (void)vs_hash, (void)fs_hash, (void)ub0, (void)ub0_size, (void)fx, (void)fy;
     return false;
