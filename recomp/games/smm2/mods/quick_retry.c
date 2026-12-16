@@ -166,9 +166,59 @@ static uint64_t course_in(void) {  // the CourseIn scene when it is the current 
     return heap_ptr(sc) && g64(sc) == COURSE_IN_VT ? sc : 0;
 }
 
+// ---- 100 Mario with SMM1's course card (#145): SMM2's course-in hidden under the card, without its waits
+// The course loads underneath SMM1's map and card through SMM2's own course-in: the Endless menu leaves (scene fade out,
+// the scene manager's wait for the master volume), the CourseIn scene (fade in, the lives card's ~180-frame appear,
+// its leave, fade out, the manager's wait again), then the Course scene (its load, its fade in). None of it is seen
+// (the flow covers the screen, hundred_flow_active, and the game's sound is off), but SMM1's card held until it was
+// over: about 6 s from Play on SMM2's map to the course, 3.5 of them those waits. While the flow covers it, the same
+// writes as the quick level return's (above) end them: the fade page's Out / In types (8: instant), the master volume
+// at its target, CourseIn's main state 5 -> 8 once it has seen its fade in, the card page's appear (3) and leave (5)
+// not waited for. The game still does every step (the course start request, the lives, the course set-up); only the
+// waiting goes. Only in the scenes of a course start (the manager leaving for CourseIn, CourseIn, the Course scene
+// after CourseIn until its first play frame), only with the flow's screens up: SMM2's own course-in card (the "SMM1
+// course card" setting off, a retry after a miss, the course after a skip) is untouched.
+#define SCENE_COURSE_IN 3  // the scene manager's indices (+0x338 current, +0x33c requested, +0x340 previous) [obs]
+#define SCENE_COURSE 4
+extern bool bridge_start_hidden(void);  // bridge.c: a 100 Mario course is starting under SMM1's card
+static void hidden_start_frame(void) {
+    uint64_t m = g64(SCENE_MGR);
+    if (!heap_ptr(m) || !bridge_start_hidden()) return;
+    uint32_t cur = g32(m + 0x338), req = g32(m + 0x33c), prev = g32(m + 0x340), ph = g32(m + MGR_PHASE);
+    bool leaving_for_ci = ph == 2 && req == SCENE_COURSE_IN && cur != SCENE_COURSE_IN;
+    uint64_t ci = course_in();
+    bool course_after_ci = cur == SCENE_COURSE && prev == SCENE_COURSE_IN;
+    if (!leaving_for_ci && !ci && !course_after_ci) return;
+    uint64_t pg = g_page > 1 ? g_page : 0;
+    if (pg) {  // the scene fades: Out ended on its next frame, In instant (the In's end puts both types back to 0)
+        if (g32(pg + PAGE_STATE) == 2 && g32(pg + PAGE_OUT_TYPE) != 8) s32(pg + PAGE_OUT_TYPE, 8);
+        if (g32(pg + PAGE_STATE) == 4 && g32(pg + PAGE_IN_TYPE) != 8) s32(pg + PAGE_IN_TYPE, 8);
+    }
+    if (ph == 2) {  // the manager's wait for the master volume's fade (about 0.5 s)
+        uint64_t au = g64(AUDIO), v = heap_ptr(au) ? g64(au + 0x7e0) : 0;
+        if (heap_ptr(v) && g32(v + 8) != g32(v + 0x10)) {
+            uint32_t target = g32(v + 0x10);
+            s32(v + 8, target), s32(v + 0xc, target), s32(v + 0x14, 0);
+        }
+    }
+    if (!ci) return;
+    if (g32(ci + CI_MAIN) == 5 && g8(ci + CI_FADE_SEEN) == 1) {
+        s32(ci + CI_MAIN, 8);
+        LOG("[mod] SMM1 card: SMM2's hidden lives card not waited for\n");
+    }
+    uint64_t card = g64(ci + CI_PAGE);
+    if (g32(ci + CI_MAIN) == 0xb && heap_ptr(card) && g32(card + PAGE_STATE) == 3 && g32(card + PAGE_STATE + 4) >= 1)
+        s32(card + PAGE_STATE, 4);
+    if (g32(ci + CI_MAIN) == 0xb && heap_ptr(card) && g32(card + PAGE_STATE) == 5 && g32(card + PAGE_STATE + 4) >= 1)
+        s32(card + PAGE_STATE, 6);
+}
+// (bridge.c, from a hook with a Cpu, before a course start under SMM1's card: the fade page for the writes above)
+void quick_retry_find_fade_page(Cpu *c) { find_page(c); }
+
 // Each presented frame, hidden or not (from the overlay's tick: the render thread; the writes are single words the
 // game reads each frame, made only in the states they end)
 void quick_retry_frame(void) {
+    hidden_start_frame();
     if (!short_on()) return;
     bool active = g_ff && atomic_load(&g_present_hidden) > 0;  // (a fast-forward that lapsed with no player: over)
     if (active) g_tail = 120;

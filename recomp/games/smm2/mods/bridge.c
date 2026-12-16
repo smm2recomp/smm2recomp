@@ -71,6 +71,7 @@ static int test_difficulty(void);
 static void mod_shot(const char *what, uint64_t after_frames);
 static void result(int outcome);
 static volatile bool started_pending;    // a course start / retry not yet seen playing
+static volatile bool course_waiting;     // ... and it waits at its first play frame for the flow (play_exec)
 static volatile uint64_t g_scene;       // the course's play scene (its state machine: current state at +0x280)
 static volatile uint64_t started_since;
 static void course_started(const char *why);
@@ -426,7 +427,7 @@ static void *driver(void *arg) {
                 MLOG("bridge: course scene state %u, %llu frames after the start\n", st, (unsigned long long)(now - started_since));
             }
         }
-        if (started_pending && now - started_since > 600 && hundred_flow_ready_to_start()) {
+        if (started_pending && !course_waiting && now - started_since > 600 && hundred_flow_ready_to_start()) {
             char d[256];
             hundred_flow_describe(d, sizeof d);
             LOG("[mod] bridge: no play state 10 s after the start: course scene %#llx in state %u (flow: %s)\n",
@@ -673,7 +674,26 @@ static void fade_black(Cpu *c) {
 // (course_scene_due, above: the CourseIn was let go, the next course scene goes to the flow)
 __attribute__((weak)) void hundred_flow_course_in(void) {}
 
+bool bridge_start_hidden(void);
 static void menu_course_in(Cpu *c) {
+    if (run_d >= 0 && mod_hundred_rules() && test_difficulty() < 0 && hundred_smm1_card()) {
+        extern void quick_retry_find_fade_page(Cpu *c);  // (for bridge_start_hidden's writes, quick_retry.c)
+        quick_retry_find_fade_page(c);
+        // Under SMM1's map and card (#145) SMM2's map isn't seen: its Mario's Decide animation (130 frames), which the
+        // exec waits for before it posts 0x80, isn't waited for. The exec looks the animation up through the map
+        // (its +0x288, then +0x238; none: no wait [obs 0x7101a258f0]); that pointer reads 0 for this one call, and the
+        // game's own exec posts 0x80 as it does once the animation is over.
+        uint64_t map = g64(c->x[0] + 0x288);
+        if (bridge_start_hidden() && map) {
+            static uint64_t said;
+            if (said != started_since + 1) said = started_since + 1, LOG("[mod] SMM1 card: SMM2's hidden map Play not waited for\n");
+            uint64_t anim = g64(map + 0x238);
+            s64(map + 0x238, 0);
+            guest_call_orig(c, MENU_COURSEIN_EXEC);
+            s64(map + 0x238, anim);
+            return;
+        }
+    }
     if (run_d >= 0 && mod_hundred_rules() && test_difficulty() < 0 && !hundred_smm1_card()) {
         static bool held;
         if (!hundred_flow_ready_to_start()) {
@@ -841,29 +861,75 @@ static void test_pit(void) {
     s32(pl + 0x234, w), s32(pl + 0x240, wv);  // (y: lanky.c / smw_goal.c's +0x234; vy +0x240), for a second
 }
 
-static void play_exec(Cpu *c) {
-    g_scene = c->x[0];
-    test_pit();
-    // A course loaded underneath the flow's map waits at its first play frame until the flow's card is up
-    // (hundred_flow_ready_to_start), so it doesn't run hidden.
-    static bool holding;
-    static uint64_t held_since;
+__attribute__((weak)) void hundred_flow_course_ready(void) {}
+__attribute__((weak)) bool hundred_flow_card_shown(void) { return false; }
+
+static bool froze;  // (course_held set the pause's world stop)
+static bool course_held(void) {
+    // A course loaded underneath the flow's screens waits at its first play frame until the flow lets it go
+    // (hundred_flow_ready_to_start), so it doesn't run hidden: with SMM2's card once the flow's iris has closed, with
+    // SMM1's card once that card has gone. SMM1 plays its card's Out (150 frames) after the course has loaded and
+    // starts the course after it [obs SMM1 0x02547e40: MarioClubIn -> MarioClubOut -> Out; research/specs/
+    // smm1-100mario-screens.md 4.2]: the flow hears that the course is here (hundred_flow_course_ready) on the first
+    // held frame. (#145: the course used to play under the card's Out, 2.5 s of a still card while Mario could move.)
+    static uint64_t held_since, first_held;
+    static bool card_was;
     if (started_pending && run_d >= 0 && mod_hundred_rules() && test_difficulty() < 0 && !hundred_flow_ready_to_start()) {
-        if (!holding) holding = true, held_since = renderer_present_count(), LOG("[mod] bridge: the course waits for the flow's card\n");
-        if (renderer_present_count() - held_since < 600) return;
+        uint64_t now = renderer_present_count();
+        bool card = hundred_flow_card_shown();
+        if (!course_waiting) {
+            course_waiting = true, held_since = first_held = now, card_was = card;
+            LOG("[mod] bridge: the course waits for the flow's card\n");
+            if (hundred_smm1_card()) hundred_flow_course_ready();
+        }
+        if (card && !card_was) held_since = now;  // (10 s from the card's coming: the flow's map before it is timed)
+        card_was = card;
+        if (now - held_since < 600 && now - first_held < 2400) {
+            // Holding the play state doesn't stop the course: the player and the objects are updated by the course
+            // scene whatever the Endless scene's state, and Mario ran under the card [obs: his x moved through the
+            // hold, 2026-12-16]. The pause's world stop does: bit 0 of *PAUSE_FLAGS + 0x330, set while SMM2's pause is
+            // open and cleared when it closes (pause_exec). Set while the course waits under SMM1's card (Mario stood
+            // still through the card's Out [obs]); cleared when it goes.
+            uint64_t pf = g64(PAUSE_FLAGS);
+            if (pf && hundred_smm1_card() && !(g32(pf + 0x330) & 1)) s32(pf + 0x330, g32(pf + 0x330) | 1), froze = true;
+            return true;
+        }
         // (10 s: never in a good run; owner, 2026-10-22, once stayed black after a miss) say why, and let it go
         char d[256];
         hundred_flow_describe(d, sizeof d);
-        LOG("[mod] bridge: the course waited 10 s for the flow: let go (flow: %s)\n", d);
+        LOG("[mod] bridge: the course waited %llu s for the flow: let go (flow: %s)\n",
+            (unsigned long long)(now - first_held) / 60, d);
         started_pending = false;
         if (test_difficulty() < 0) hundred_flow_course_started();
     }
-    if (holding) holding = false, LOG("[mod] bridge: the course starts\n");
+    if (froze) {
+        uint64_t pf = g64(PAUSE_FLAGS);
+        if (pf) s32(pf + 0x330, g32(pf + 0x330) & ~1u);
+        froze = false;
+    }
+    return false;
+}
+
+static void play_exec(Cpu *c) {
+    g_scene = c->x[0];
+    test_pit();
+    if (course_held()) return;
+    if (course_waiting) course_waiting = false, LOG("[mod] bridge: the course starts\n");
     extern void quick_retry_play_state(void);  // (quick_retry.c: the course is playing again after a miss)
     quick_retry_play_state();
     endless_play_at = renderer_present_count();
     if (started_pending) course_started("play state");
     guest_call_orig(c, PLAY_EXEC);
+}
+
+// A 100 Mario course is on its way under SMM1's map and card: the run side is taking SMM2 to it (New Game / Continue,
+// the map's Play, after a clear's Next) or SMM2 has started it, the flow covers the screen, and the course hasn't
+// reached its first play frame yet (menu_course_in and quick_retry.c end SMM2's hidden waits then)
+bool bridge_start_hidden(void) {
+    int d = drv;
+    bool on_way = started_pending || d == DRV_NEW_GAME || d == DRV_CONTINUE || d == DRV_PLAY || d == DRV_AFTER_CLEAR;
+    return run_d >= 0 && mod_hundred_rules() && test_difficulty() < 0 && hundred_smm1_card() && on_way &&
+           hundred_flow_active() && !course_waiting;
 }
 
 // ---- SMM2's skip hint (cExplainSlidePass, play state 0x10): on the 4th attempt at a course (after 3 misses) SMM2

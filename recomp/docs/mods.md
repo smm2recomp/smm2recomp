@@ -765,8 +765,14 @@ also at a course's start): the map Mario's Play is pressed on SMM2's map underne
 under the flow's black, and the course scene's first state (cCourseListDownLoad enter main+0x1bbb820 or
 cCourseDataDownLoad enter main+0x1bbb9a0, else the course start request) goes to the flow as
 `hundred_flow_course_in()`, which lets the black go: SMM2's card comes up out of it. With the "SMM1 course card"
-setting (`hundred_smm1_card=1`) the flow shows SMM1's card instead, and a course SMM2 loads underneath the map waits
-at its first play frame until `hundred_flow_ready_to_start()` (the card is up). **Transitions:** after the result screen's
+setting (`hundred_smm1_card=1`) the flow shows SMM1's card instead, timed as SMM1's (#145): the card holds until the
+course has loaded, then plays its Out (150 frames), then the course starts [obs SMM1 MarioClubIn -> MarioClubOut ->
+Out]. A course SMM2 loads underneath the map and card waits at its first play frame (`hundred_flow_course_ready()` lets
+the card go) with the pause's world stop set (bit 0 of *main+0x2a37ed8 + 0x330: holding the play state alone doesn't
+stop Mario) until `hundred_flow_ready_to_start()` (the card has gone). SMM2's own course-in under the card has its
+waits cut while the flow covers it (`bridge_start_hidden()`): the map Mario's Decide animation (the CourseIn exec reads
+the map's +0x238 as 0 for one call), the scene fades (types 8), the manager's master-volume wait, and the hidden lives
+card's appear / leave (mods/quick_retry.c `hidden_start_frame`). **Transitions:** after the result screen's
 Next SMM2's own block wipe (`Cmn_Fade_00` OutBlock / InBlock from the game's romfs, drawn by the flow) covers it and
 uncovers the map (or the ending); the ending goes to the select the same way; the
 select fades in over Course World when it opens (SMM2's Activate is held until the select is in, so SMM2's Endless
