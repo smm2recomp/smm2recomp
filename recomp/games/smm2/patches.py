@@ -23,7 +23,8 @@ PATCHES = {PLAYER_UPDATE: player_update_hook}
 
 # Mods (games/smm2/mods/patches.py): host hooks after single instructions; they change nothing unless a mod is on.
 import importlib.util as _ilu, os as _os
-for _name in ('patches', 'smm1_extras', 'relax'):  # (smm1_extras: the SMM1 feature settings; relax: relaxed checks)
+for _name in ('patches', 'smm1_extras', 'relax', 'native_view'):  # (smm1_extras: the SMM1 feature settings; relax:
+    # relaxed checks; native_view: the 3D cameras in the native view's shape)
     _spec = _ilu.spec_from_file_location('smm2_mod_' + _name, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
                                                                             'mods', _name + '.py'))
     _mods = _ilu.module_from_spec(_spec)

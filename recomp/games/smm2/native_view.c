@@ -200,6 +200,72 @@ void game_view_tick(void) {
     }
 }
 
+// ---- the 3D cameras (game code hooks: games/smm2/mods/native_view.py), on the game thread
+// 3D World's play field and the 3D backgrounds (NSMBU, 3D World) are perspective cameras updated by main+0x132ee70.
+// Their aspect is a constant 16:9 and their zoom is the view rect's width over 384, so with a taller view they drew a
+// 16:9 picture stretched to the view's shape. In the view's shape: aspect = w / h; the field's zoom (its distance)
+// times h / 216, so its visible plane is w x h; the background's vertical field of view widened to tan(fov / 2) * h /
+// 216, so it keeps the 16:9 picture's scale and a taller view shows more of it.
+static bool view_size(float *w, float *h) {
+    if (!atomic_load(&g_on)) return false;
+    uint64_t H = ptr_at(CAMERAS);
+    if (!H || !readable(H + 0x70, 8)) return false;
+    *w = f32_at(H + 0x70), *h = f32_at(H + 0x74);
+    return *w >= BASE_W * 0.5f && *h >= BASE_H * 0.5f && *w < 8192 && *h < 8192;
+}
+static void put_s(Cpu *c, int r, float f) { uint32_t w; memcpy(&w, &f, 4); c->v[r] = w; }
+static float get_s(Cpu *c, int r) { float f; uint32_t w = (uint32_t)c->v[r]; memcpy(&f, &w, 4); return f; }
+
+void native_view_after(Cpu *c, uint64_t addr) {
+    float w, h;
+    if (!view_size(&w, &h) || (w == BASE_W && h == BASE_H)) return;
+    uint32_t off = (uint32_t)(addr - MAIN_ADDR(0));
+    static int other = -2, log3d = -1;
+    if (other == -2) other = env_int("RECOMP_NATIVE_VIEW_3D", 0), log3d = env_int("RECOMP_NATIVE_VIEW_LOG", 0);
+    if (log3d) {
+        static uint32_t seen[16];
+        static int nseen;
+        bool found = false;
+        for (int i = 0; i < nseen && !found; i++) found = seen[i] == off;
+        if (!found && nseen < 16) {
+            seen[nseen++] = off;
+            LOG("[view] 3D hook main+%#x first hit (x19 %#llx, frame %llu)\n", off, (unsigned long long)c->x[19],
+                (unsigned long long)renderer_present_count());
+        }
+    }
+    if (off >= 0x1626000 && off < 0x162d000) {  // the other perspective cameras: only when asked (tests)
+        if (!other) return;
+        float a = w / h;
+        uint32_t bits;
+        memcpy(&bits, &a, 4);
+        c->x[8] = bits;
+        return;
+    }
+    switch (off) {
+    case 0x132ef3c: {  // str s4, [x19, #0x468]: the zoom, the view rect's width / 384 (times +0x478)
+        // The game's own zoom is the view rect over H's size (s4 * 384 / w); the play field's distance is that times
+        // h / 216, and the next instruction stores s4 (now the game's own zoom) to +0x29c for the background.
+        float own = get_s(c, 4) * (BASE_W / w);
+        f32_put(c->x[19] + 0x468, own * (h / BASE_H));
+        put_s(c, 4, own);
+        break;
+    }
+    case 0x132fec0: {  // fmul s0, s0, s11: the background's vertical field of view (radians), widened by h / 216
+        float fov = get_s(c, 0), t = tanf(fov * 0.5f) * (h / BASE_H);
+        if (fov > 0.0f && fov < 3.0f) put_s(c, 0, 2.0f * atanf(t));
+        break;
+    }
+    case 0x132f414:  // movk w8: the play field's aspect
+    case 0x132fee8: {  // movk w8: the background's aspect
+        float a = w / h;
+        uint32_t bits;
+        memcpy(&bits, &a, 4);
+        c->x[8] = bits;
+        break;
+    }
+    }
+}
+
 // ---- the renderers' side (runtime/game_hooks.c), on the present / render threads
 bool widescreen_allowed(void) { return atomic_load(&g_on); }
 double widescreen_shape(double window_shape) {

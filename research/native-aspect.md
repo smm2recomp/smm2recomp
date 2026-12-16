@@ -19,8 +19,17 @@
   `scripts/sq.sh` (shot sequences; `EXTRA` env adds args); courses `scripts/mkcourse_nv.py`. v0.8.0 reference exe
   `/tmp/smm2recomp-v080` (rebuild from fc27dac6 with the 66b5 id if gone); pixel compare `/tmp/na_tools/imgcmp`;
   GPU ms `/tmp/na_tools/perf.py`.
-- **Next:** stage 2: game-code hooks at the two aspect stores (new mods .py, merged via patches.py), host code in
-  native_view.c, `make gen` + library, test 3D World + NSMBU backgrounds at Duo/4:3/21:9.
+- **Stage 2 in progress:** `recomp/games/smm2/mods/native_view.py` hooks: field zoom store 0x132ef3c (+0x468 *=
+  h/216), field aspect 0x132f414, background aspect 0x132fee8, background fov 0x132fec0 (tan *= h/216), plus 5 other
+  16:9 perspective cameras 0x1626f30.. (classes with a vtable; logged, changed only with RECOMP_NATIVE_VIEW_3D=1; not
+  hit in 3w/wu course play so far). Host: `native_view_after()` in native_view.c. First try (zoom at the fdiv, which
+  also fed the background's zoom) gave correct proportions but magnified the NSMBU background ~1.11 at Duo, so the
+  background keeps the game's zoom and gets its fov widened instead. tools/venv is a symlink to the main checkout's
+  venv. Gen 40 s: `cd recomp && make -s GAME=smm2 DATA=../research/native-aspect/data gen`; build 13.5 min:
+  `make -s GAME=smm2 DATA=../research/native-aspect/data -j6 all` (exe + build/smm2/smm2game.dylib, found next to the
+  exe). The scratch `data/extracted/smm2game.dylib` symlink to the shared library was REMOVED (v0.8.0 runs need a
+  copy of the shared lib next to /tmp/smm2recomp-v080).
+- **Next:** test 3w + wu at duo/43/219 (+ 169 identical to off), sub-areas/night themes in 3D styles, perf, commit.
 
 # Stage 1 implementation (2026-12-16)
 
