@@ -3507,8 +3507,13 @@ static void draw_(CmdRec *r, bool indexed) {
         if (!composite) box_16_9();
     } else if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {
         // the game's own reshaped targets: the game picks the draws that go into the 16:9 box (renderer.m)
+        // (never a draw that samples a reshaped texture: that is the scene itself, or part of it, drawn by a layout
+        // pane - the course-in and multiplayer play draw the course that way - and it keeps the whole image)
+        bool reads_reshaped = false;
+        for (int i = 0; i < pr->fi->ntex && i < 64; i++)
+            if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
         extern bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash);
-        if (widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash)) box_16_9();
+        if (!reads_reshaped && widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash)) box_16_9();
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);

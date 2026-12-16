@@ -3,7 +3,9 @@
 # usage: python3 -I mkcourse_nv.py <style M1|M3|MW|WU|3W> <out.dat> [main_cols=120] [main_low=0] [sub=normal|vertical|
 #        short|low] [theme=0]
 #   sub: normal (240 x 27 tiles), vertical (24 x 60 tiles, orientation 1), short (40 x 27), low (240 wide, low camera)
-import importlib.util, struct, sys
+#   env (the main area): NIGHT=1 (area flags bit 1), SCROLL=<autoscroll type 1..3>, LIQ=<mode>,<speed>,<start>,<end>
+#   (liquid: castle lava, forest water...), NORULER=1 (no ruler column), PIT=1 (a pit at columns 20-22)
+import importlib.util, os, struct, sys
 R = '/Users/adriansmith/Documents/Dev/Mario Maker/.claude/worktrees/agent-a8f0e3d121055f929/recomp/tools/bench_course.py'
 spec = importlib.util.spec_from_file_location('bc', R)
 bc = importlib.util.module_from_spec(spec)
@@ -20,18 +22,30 @@ class Area(bc.Area):
         super().__init__(theme, columns)
         self.rows, self.low, self.vertical = rows, low, vertical
 
+    night = scroll = 0
+    liq = None
+
     def to_bytes(self):
         b = bytearray(super().to_bytes())
         b[2], b[3] = self.low, self.vertical
+        b[1] = self.scroll
+        if self.liq:
+            b[5], b[6], b[7], b[4] = self.liq
+        struct.pack_into("<I", b, 0x18, 2 if self.night else 0)
         struct.pack_into("<ii", b, 8, self.columns * 16, self.rows * 16)
         return bytes(b)
 
 
 main = Area(theme, main_cols, low=main_low)
+main.night = int(os.environ.get('NIGHT', '0'))
+main.scroll = int(os.environ.get('SCROLL', '0'))
+main.liq = tuple(int(v) for v in os.environ['LIQ'].split(',')) if os.environ.get('LIQ') else None
 G = bc.GROUND
 main.ground |= {(x, y) for x in range(7, main_cols - 10) for y in range(G)}
 # a floating ruler at column 16 (rows 8-12, and to 26 when not low camera): walked under
-main.ground |= {(16, y) for y in range(G + 3, 13 if main_low else 27) if y < 13 or y % 2 == 0} if main_cols > 20 else set()
+main.ground |= {(16, y) for y in range(G + 3, 13 if main_low else 27) if y < 13 or y % 2 == 0} if main_cols > 20 and not os.environ.get("NORULER") else set()
+if os.environ.get('PIT'):  # a 3-column pit at columns 20-22 (the death sequence)
+    main.ground -= {(x, y) for x in range(20, 23) for y in range(G)}
 if main_cols >= 70:
     if not main_low:
         main.ground |= {(x, 15) for x in range(20, 31)}

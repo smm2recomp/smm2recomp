@@ -305,12 +305,8 @@ static const uint64_t k_ui_vs[] = {
     0x339c0a26cf48a81cull,  // untextured panes (the title's "Ver." box)
     0xf1fcbd6b38454340ull,  // masked panes (the pause menu's buttons and their shadows)
 };
-// ... but not these fragment programs with them: panes that show a copy of the scene itself (the course-in and
-// multiplayer play draw the course through a full-screen pane: boxed, the whole view came out squeezed into the
-// middle 16:9 with the live picture beside it)
-static const uint64_t k_scene_fs[] = {
-    0xdc2faa3b45ad597bull,  // (with 0x7fa5a6247c63472d: the course drawn by a full-screen pane)
-};
+// (The renderers never box a draw that samples a reshaped texture: a pane that draws the scene itself, as the
+// course-in and multiplayer play do with 0x7fa5a6247c63472d, keeps the whole image.)
 bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
     if (!atomic_load(&g_on)) return false;
     static uint64_t extra[16];
@@ -334,7 +330,18 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
     }
     bool box = false;
     for (size_t i = 0; i < sizeof k_ui_vs / sizeof k_ui_vs[0] && !box; i++) box = vs_hash == k_ui_vs[i];
-    for (size_t i = 0; i < sizeof k_scene_fs / sizeof k_scene_fs[0] && box; i++) box = fs_hash != k_scene_fs[i];
+    {   // (tests: RECOMP_NATIVE_VIEW_BOXFS=<fs hash>,...: box these fragment programs' draws too, to find a draw)
+        static uint64_t boxfs[32];
+        static int nboxfs = -1;
+        if (nboxfs < 0) {
+            nboxfs = 0;
+            for (const char *p = getenv("RECOMP_NATIVE_VIEW_BOXFS"); p && *p && nboxfs < 32;) {
+                boxfs[nboxfs++] = strtoull(p, (char **)&p, 16);
+                while (*p == ',') p++;
+            }
+        }
+        for (int i = 0; i < nboxfs && !box; i++) box = fs_hash == boxfs[i];
+    }
     for (int i = 0; i < nnobox && box; i++) box = fs_hash != nobox[i];
     for (int i = 0; i < nextra && !box; i++) box = vs_hash == extra[i];
     if (log_draws) {

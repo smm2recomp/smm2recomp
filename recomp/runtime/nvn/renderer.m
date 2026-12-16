@@ -3351,6 +3351,26 @@ static void draw(CmdRec *r, bool indexed) {
     extern bool pets_hide_item_cursor(void);  // (the cursor is on the companion card: runtime/hle/pets.c)
     if (draw_item_cursor && pets_hide_item_cursor()) { stat_skipped++; return; }
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
+    static int trace_targets = -1;  // (LARECOMP_TRACE_TARGETS: each new program pair per target size and pass scale)
+    if (trace_targets < 0) trace_targets = getenv("LARECOMP_TRACE_TARGETS") != NULL;
+    if (trace_targets && st.rt.ncolor && st.rt.color[0]) {
+        static uint64_t seen[2048];
+        static int nseen;
+        uint64_t key = g_cur_vs_hash * 31 + g_cur_fs_hash * 7 + st.rt.color[0]->width * 65537ull + st.rt.color[0]->height +
+                       (uint64_t)(pass_sx * 1000) * 13 + (uint64_t)(pass_sy * 1000) * 17;
+        bool found = false;
+        for (int i = 0; i < nseen && !found; i++) found = seen[i] == key;
+        if (!found && nseen < 2048) {
+            seen[nseen++] = key;
+            extern uint64_t renderer_present_count(void);
+            LOG("[target] vs %016llx fs %016llx rt %ux%u scale %.3f,%.3f presented %d vp %.0f,%.0f %.0fx%.0f ntex %d "
+                "t0 %dx%d (frame %llu)\n", (unsigned long long)g_cur_vs_hash, (unsigned long long)g_cur_fs_hash,
+                st.rt.color[0]->width, st.rt.color[0]->height, pass_sx, pass_sy,
+                (int)renderer_texture_presented(st.rt.color[0]), vp[0], vp[1], vp[2], vp[3], pr->fi->ntex,
+                pr->fi->ntex ? tex_wh[1][0][0] : 0, pr->fi->ntex ? tex_wh[1][0][1] : 0,
+                (unsigned long long)renderer_present_count());
+        }
+    }
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
         // Draws into the swapchain image: draws that sample the full-size reshaped scene (the final
         // composite, blurred menu backgrounds) and untextured full-screen fades fill the window; everything
@@ -3407,8 +3427,33 @@ static void draw(CmdRec *r, bool indexed) {
     } else if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {
         // Draws into the game's own reshaped targets: the game picks the ones that go into the 16:9 box (SMM2's
         // layouts, drawn into the scene image before its copy to the window: games/smm2/native_view.c)
+        // (never a draw that samples a reshaped texture: that is the scene itself, or part of it, drawn by a layout
+        // pane - the course-in and multiplayer play draw the course that way - and it keeps the whole image)
+        bool reads_reshaped = false;
+        for (int i = 0; i < pr->fi->ntex && i < 64; i++)
+            if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
         extern bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash);
-        if (widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash)) box_16_9();
+        if (!reads_reshaped && widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash)) box_16_9();
+        if (getenv("NV_DUMP") && g_cur_vs_hash == 0x339c0a26cf48a81cull) {  // TEMP
+            extern uint64_t renderer_present_count(void);
+            static uint64_t lf; static int n;
+            if (renderer_present_count() != lf) { lf = renderer_present_count(); n = 0; }
+            if (lf % 20 == 0 && lf > 600 && n++ < 12) {
+                LOG("[nvdump] frame %llu fs %llx count %llu rt %ux%u vp %.0f,%.0f %.0fx%.0f\n", (unsigned long long)lf,
+                    (unsigned long long)g_cur_fs_hash, r->x[2], st.rt.color[0]->width, st.rt.color[0]->height,
+                    st.viewport[0][0], st.viewport[0][1], st.viewport[0][2], st.viewport[0][3]);
+                for (int b = 0; b < 1; b++) if (st.ubuf[0][b].addr && st.ubuf[0][b].size >= 16) {
+                    const float *u = (const float *)(uintptr_t)st.ubuf[0][b].addr;
+                    LOG("[nvdump]  vub%d size %u:", b, (unsigned)st.ubuf[0][b].size);
+                    for (int i = 16; i < 140 && i * 4 < (int)st.ubuf[0][b].size; i++) LOG(" %g", u[i]);
+                    LOG("\n");
+                }
+                if (st.ubuf[1][0].addr) { const float *u = (const float *)(uintptr_t)st.ubuf[1][0].addr;
+                    LOG("[nvdump]  fub0 size %u:", (unsigned)st.ubuf[1][0].size);
+                    for (int i = 0; i < 24 && i * 4 < (int)st.ubuf[1][0].size; i++) LOG(" %g", u[i]);
+                    LOG("\n"); }
+            }
+        }
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
