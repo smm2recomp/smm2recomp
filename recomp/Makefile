@@ -712,6 +712,15 @@ test-log-limit: build/test_log_limit
 	./build/test_log_limit
 .PHONY: test-log-limit
 
+# The setup screen's SMM1 (Wii U) dump check: a decrypted title, or an encrypted disc image (runtime/smm1_dump.h),
+# on temp folders with dummy files, no game files
+build/test_smm1_dump: tools/test_smm1_dump.c runtime/smm1_dump.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_smm1_dump.c
+test-smm1-dump: build/test_smm1_dump
+	./build/test_smm1_dump
+.PHONY: test-smm1-dump
+
 # guest_call gives the caller its x30 and pc back (runtime/dispatch.c on its own, #138), no game files
 build/test_guest_call: tools/test_guest_call.c runtime/dispatch.c runtime/rt.h runtime/hle.h runtime/cpu.h
 	@mkdir -p build
