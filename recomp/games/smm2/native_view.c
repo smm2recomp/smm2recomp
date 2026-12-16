@@ -70,6 +70,8 @@ static void f32_put(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); *(vola
 static _Atomic bool g_on;
 static _Atomic float g_w = BASE_W, g_h = BASE_H;
 static _Atomic bool g_maker;  // (the scene is the Course Maker)
+static _Atomic bool g_play;   // (course play or test play: its HUD goes to the image's corners)
+static bool s_play;           // (scene_allows: the scene is course play or test play)
 
 static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
 
@@ -103,6 +105,7 @@ static int scene_allows(const char **why) {
     uint64_t gpm = ptr_at(GPM), pi = gpm ? ptr_at(gpm + 0x30) : 0;
     if (!pi || !readable(pi + 0x10, 8)) { *why = "no scene"; return 0; }
     uint32_t mode = g32(pi + 0x10), sub = g32(pi + 0x14);
+    s_play = (mode == 1 && sub == 5) || mode == 2;
     if (mode == 1 && sub == 6) { *why = "title"; return 1; }
     if (mode == 1 && sub == 5) { *why = "test play"; return 1; }  // (the Course Maker's Play)
     if (mode == 0 && sub_is_maker(sub)) { *why = "Course Maker"; return 2; }
@@ -184,6 +187,7 @@ void game_view_tick(void) {
             }
     }
     atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on), atomic_store(&g_maker, on && allow == 2);
+    atomic_store(&g_play, on && allow == 1 && s_play);
     if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
         uint64_t V = ptr_at(H + 0x88);
         if (V && readable(V + 0x0c, 16))
@@ -384,7 +388,17 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 //     past the screen (circle and star wipes, the course clear's banners) goes on into the rest of the image instead
 //     of being cut at the box's edge.
 //   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
-static void ui_rect_note(const float r[4]);
+static void ui_rect_note(const float r[4], int ax, int ay);
+static int ui_neighbour_anchor(const float r[4]);
+static _Atomic uint64_t g_menu_frame;  // (the last frame a menu's frosted panel was drawn)
+static float g_box_fx = 1, g_box_fy = 1;  // (the box's share of the image, last seen: for touches on moved panes)
+#define MENU_MID 64.0f  // (layout px: a menu pane centred within this of the middle stays in the middle)
+static bool menu_up(void) { return renderer_present_count() - atomic_load(&g_menu_frame) <= 3; }
+static bool anchor_on(void) {  // (tests: RECOMP_NATIVE_VIEW_ANCHOR=0 leaves the HUD in the box)
+    static int on = -1;
+    if (on < 0) on = env_int("RECOMP_NATIVE_VIEW_ANCHOR", 1) != 0;
+    return on;
+}
 static bool layout_rect(const float *u, uint64_t size, float r[4]) {
     if (!u || size < 0x220) return false;
     float W = u[132], Hh = u[133], ox = u[134], oy = u[135];
@@ -408,16 +422,55 @@ static bool layout_projection(const float *u, uint64_t size) {
 static bool ui2d_projection(const float *u, uint64_t size) {
     return layout_projection(u, size) && u[14] == -1 && fabsf(u[0] - 1.54546f) < 0.002f && fabsf(u[5] / u[0] - 16.0f / 9.0f) < 0.002f;
 }
+// Course play's HUD at the image's corners: in course play and test play, with no menu up (no frosted panel in the
+// last frames), a pane near an edge of the screen (within 200 of it, not reaching past the centre line) moves with
+// that edge: rows 0 / 1 of the projection scaled into the box, plus the box's offset (1 - f) times row 3 (w). The pause
+// menu and other menus stay in the box (their panes don't all sit near the edge their panel does: they'd come apart).
+// Notes the pane for touches (with how it moved). True: moved (drawn with the whole image's viewport).
+static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool note) {
+    int ax = 0, ay = 0;
+    bool full_w = false, full_h = false;  // (a menu's pane as wide / tall as the screen: as wide / tall as the image)
+    if (atomic_load(&g_play) && anchor_on() && r[1] < 360 && r[3] > -360 && r[0] < 640 && r[2] > -640) {
+        const float EDGE = 200;
+        if (!menu_up()) {
+            ax = fx >= 1 ? 0 : r[0] < -640 + EDGE && r[2] < 0 ? -1 : r[2] > 640 - EDGE && r[0] > 0 ? 1 : 0;
+            ay = fy >= 1 ? 0 : r[1] < -360 + EDGE && r[3] < 0 ? -1 : r[3] > 360 - EDGE && r[1] > 0 ? 1 : 0;
+        } else if (fx < 1 && r[2] - r[0] < 0.6f * 1280) {  // (a menu: each side of it goes to its side of the image)
+            float cx = (r[0] + r[2]) * 0.5f;
+            ax = cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0;
+            int nb = r[2] - r[0] <= 16 ? ui_neighbour_anchor(r) : 0;  // (a line's end cap goes with its line)
+            if (nb) ax = nb;
+        }
+        if (menu_up()) full_w = fx < 1 && r[0] <= -638 && r[2] >= 638, full_h = fy < 1 && r[1] <= -358 && r[3] >= 358;
+    }
+    if (note) ui_rect_note(r, ax, ay);
+    if (env_int("NV_ANCHORLOG", 0) && renderer_present_count() % 100 == 0)  // TEMP
+        LOG("[anchor] rect %.0f,%.0f..%.0f,%.0f -> %d,%d%s\n", r[0], r[1], r[2], r[3], ax, ay, menu_up() ? " menu" : "");
+    if (!ax && !ay && !full_w && !full_h) return false;
+    float sx = ax * (1 - fx), sy = ay * (1 - fy), kx = full_w ? 1 : fx, ky = full_h ? 1 : fy;
+    for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * kx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * ky + sy * ub0[12 + i];
+    return true;
+}
 int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
     if (!widescreen_box_draw(vs_hash, fs_hash) && !(atomic_load(&g_on) && ui2d_projection(ub0, ub0_size))) return 0;
     static int mode = -1;  // (tests: RECOMP_NATIVE_VIEW_BOXMODE=1 boxes every UI draw by the viewport, as before)
     if (mode < 0) mode = env_int("RECOMP_NATIVE_VIEW_BOXMODE", 2);
-    if (mode == 1 || !layout_projection(ub0, ub0_size)) return 1;
+    if (mode == 1) return 1;
+    g_box_fx = fx, g_box_fy = fy;
     float r[4];
+    if (!layout_projection(ub0, ub0_size)) {
+        // A glyph or digit program with projection and model-view in one (vs 0x7fa5a6247c63472d: row 3 0 0 -1 d, the
+        // pane's place in column 3): boxed by the viewport, or moved to the HUD's corner as a point at its origin.
+        if (!ub0 || ub0_size < 64 || ub0[1] != 0 || ub0[4] != 0 || ub0[12] != 0 || ub0[13] != 0 || !(ub0[14] < 0) ||
+            !(ub0[15] > 0))
+            return 1;
+        r[0] = r[2] = ub0[3] / ub0[15] * 640, r[1] = r[3] = ub0[7] / ub0[15] * 360;
+        return hud_anchor(r, ub0, fx, fy, false) ? 2 : 1;
+    }
     if (!layout_rect(ub0, ub0_size, r)) return 1;
     if (fabsf(r[0] + 640) < 2 && fabsf(r[2] - 640) < 2 && fabsf(r[1] + 360) < 2 && fabsf(r[3] - 360) < 2)
         return 0;  // the whole screen: the whole image
-    ui_rect_note(r);
+    if (hud_anchor(r, ub0, fx, fy, true)) return 2;
     // Only panes that are on the screen and reach well past it (wipes, bands) go on past the box; the rest stay cut at
     // the box's edge as on a 16:9 screen (a button parked just below the screen, the pause menu's header that runs a
     // little past its right edge).
@@ -437,7 +490,18 @@ bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
     (void)fs_hash;
     if (!atomic_load(&g_on) || vs_hash != 0x33067840cc99b18aull || !ub0 || ub0_size < 0x70) return false;
     if (ub0[24] == 1 && ub0[25] == 1 && ub0[22] == 0 && ub0[23] == 0) return false;  // the whole scene
-    ub0[24] *= fx, ub0[25] *= fy;
+    atomic_store(&g_menu_frame, renderer_present_count());
+    // (in course play the menu's sides go to the image's sides (hud_anchor): the panel then reads the scene there)
+    float cx = ub0[24] * ub0[22] * 1280;
+    int ax = atomic_load(&g_play) && anchor_on() && fx < 1 && ub0[26] == 0 ? (cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0) : 0;
+    if (env_int("NV_ANCHORLOG", 0) && renderer_present_count() % 100 == 0)  // TEMP
+        LOG("[anchor] sample S %g %g ang %g off %g %g  u16.. %g %g %g %g %g %g %g %g\n", ub0[24], ub0[25], ub0[26], ub0[22], ub0[23],
+            ub0[16], ub0[17], ub0[18], ub0[19], ub0[20], ub0[21], ub0[22], ub0[23]);
+    // (a menu panel as tall / wide as the screen is drawn as tall / wide as the image: it reads all of it)
+    bool menu = atomic_load(&g_play) && anchor_on() && ub0[26] == 0;
+    if (!(menu && ub0[24] == 1 && ub0[22] == 0)) ub0[24] *= fx;
+    if (!(menu && ub0[25] == 1 && ub0[23] == 0)) ub0[25] *= fy;
+    if (ax && ub0[24] != 0) ub0[22] += ax * (1 - fx) * 0.5f / ub0[24];
     return true;
 }
 
@@ -449,10 +513,10 @@ bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
 #include <pthread.h>
 #define MAX_UI_RECTS 512
 static pthread_mutex_t g_ui_lock = PTHREAD_MUTEX_INITIALIZER;
-static float g_ui_rects[2][MAX_UI_RECTS][4];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1)
+static float g_ui_rects[2][MAX_UI_RECTS][6];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1, ax, ay)
 static int g_ui_n[2];
 static uint64_t g_ui_frame;
-static void ui_rect_note(const float r[4]) {
+static void ui_rect_note(const float r[4], int ax, int ay) {
     if ((r[2] - r[0]) * (r[3] - r[1]) > 0.4f * 1280 * 720) return;  // (backgrounds, frames round the course)
     pthread_mutex_lock(&g_ui_lock);
     uint64_t f = renderer_present_count();
@@ -460,18 +524,44 @@ static void ui_rect_note(const float r[4]) {
         memcpy(g_ui_rects[1], g_ui_rects[0], sizeof g_ui_rects[0]), g_ui_n[1] = g_ui_n[0], g_ui_n[0] = 0;
         g_ui_frame = f;
     }
-    if (g_ui_n[0] < MAX_UI_RECTS) memcpy(g_ui_rects[0][g_ui_n[0]++], r, sizeof(float) * 4);
+    if (g_ui_n[0] < MAX_UI_RECTS) {
+        float *o = g_ui_rects[0][g_ui_n[0]++];
+        memcpy(o, r, sizeof(float) * 4), o[4] = (float)ax, o[5] = (float)ay;
+    }
     pthread_mutex_unlock(&g_ui_lock);
 }
-static bool ui_hit(float x, float y) {  // (game screen pixels) on a layout pane drawn in the last whole frame
+// The horizontal anchor of a much wider pane in the last frame that this narrow one continues (touching its left or
+// right end, overlapping it vertically): 0 if none
+static int ui_neighbour_anchor(const float r[4]) {
+    int a = 0;
+    pthread_mutex_lock(&g_ui_lock);
+    int k = renderer_present_count() == g_ui_frame ? 1 : 0;
+    for (int i = 0; i < g_ui_n[k] && !a; i++) {
+        const float *q = g_ui_rects[k][i];
+        if (q[4] != 0 && q[2] - q[0] > 4 * (r[2] - r[0]) && q[1] < r[3] && q[3] > r[1] &&
+            (fabsf(q[2] - r[0]) <= 1 || fabsf(q[0] - r[2]) <= 1))
+            a = (int)q[4];
+    }
+    pthread_mutex_unlock(&g_ui_lock);
+    return a;
+}
+// (game screen pixels, through the box) on a layout pane drawn in the last whole frame; a pane moved to an edge of
+// the image is hit where it is shown, and *dx, *dy (when given) get how far it was moved (game pixels)
+static bool ui_hit(float x, float y, float *dx, float *dy) {
     x -= 640, y = 360 - y;  // (layout space: origin in the centre, y up)
+    float mx = g_box_fx > 0 ? (1 - g_box_fx) / g_box_fx * 640 : 0, my = g_box_fy > 0 ? (1 - g_box_fy) / g_box_fy * 360 : 0;
     bool hit = false;
     pthread_mutex_lock(&g_ui_lock);
     int k = renderer_present_count() == g_ui_frame ? 1 : 0;  // (the last whole frame)
-    for (int i = 0; i < g_ui_n[k] && !hit; i++)
-        if ((hit = x >= g_ui_rects[k][i][0] && x <= g_ui_rects[k][i][2] && y >= g_ui_rects[k][i][1] && y <= g_ui_rects[k][i][3]) &&
-            env_int("RECOMP_NATIVE_VIEW_LOG", 0))
-            LOG("[view] touch on pane %.0f,%.0f..%.0f,%.0f\n", g_ui_rects[k][i][0], g_ui_rects[k][i][1], g_ui_rects[k][i][2], g_ui_rects[k][i][3]);
+    for (int i = 0; i < g_ui_n[k] && !hit; i++) {
+        const float *q = g_ui_rects[k][i];
+        float ox = q[4] * mx, oy = q[5] * my;
+        if ((hit = x - ox >= q[0] && x - ox <= q[2] && y - oy >= q[1] && y - oy <= q[3])) {
+            if (dx) *dx = ox, *dy = -oy;
+            if (env_int("RECOMP_NATIVE_VIEW_LOG", 0))
+                LOG("[view] touch on pane %.0f,%.0f..%.0f,%.0f moved %.0f,%.0f\n", q[0], q[1], q[2], q[3], ox, oy);
+        }
+    }
     pthread_mutex_unlock(&g_ui_lock);
     return hit;
 }
@@ -480,14 +570,18 @@ static bool ui_hit(float x, float y) {  // (game screen pixels) on a layout pane
 // layout's panes first. So: over a pane (through the box) -> through the box; elsewhere inside the box -> through the
 // whole image; in the strips beside or above / below the box, through the whole image unless that point is on a pane
 // (it would press a button the finger isn't on): then the game doesn't get the touch.
-int widescreen_touch_map(double bx, double by, double wx, double wy) {
+int widescreen_touch_map(double bx, double by, double wx, double wy, double *dx, double *dy) {
     if (!atomic_load(&g_on)) return 0;
-    if (!atomic_load(&g_maker)) return 1;
+    if (!atomic_load(&g_maker)) {  // (course play: through the box, or onto a HUD pane moved to an edge where it shows)
+        float mx = 0, my = 0;
+        if (atomic_load(&g_play) && ui_hit((float)bx, (float)by, &mx, &my)) *dx = mx, *dy = my;
+        return 1;
+    }
     static int force = -2;  // (tests: RECOMP_NATIVE_VIEW_TOUCH=1 always through the box, 0 always the whole image)
     if (force == -2) force = env_int("RECOMP_NATIVE_VIEW_TOUCH", -1);
     if (force >= 0) return force != 0;
     bool in_box = bx >= 0 && bx < 1280 && by >= 0 && by < 720;
-    int m = in_box ? (ui_hit((float)bx, (float)by) ? 1 : 0) : ui_hit((float)wx, (float)wy) ? 2 : 0;
+    int m = in_box ? (ui_hit((float)bx, (float)by, NULL, NULL) ? 1 : 0) : ui_hit((float)wx, (float)wy, NULL, NULL) ? 2 : 0;
     if (env_int("RECOMP_NATIVE_VIEW_LOG", 0))
         LOG("[view] touch box %.0f,%.0f whole %.0f,%.0f -> %s\n", bx, by, wx, wy, m == 1 ? "box" : m == 2 ? "dropped" : "whole");
     return m;

@@ -169,7 +169,7 @@ WEAK int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
 // uniform buffer 0's snapshot, to read through the 16:9 box)
 // (a touch at game point bx, by through the image's 16:9 box, wx, wy through the whole image: 0 through the whole
 // image, 1 through the box, 2 not to the game: hle/touch.c)
-WEAK int widescreen_touch_map(double bx, double by, double wx, double wy) { (void)bx, (void)by, (void)wx, (void)wy; return 0; }
+WEAK int widescreen_touch_map(double bx, double by, double wx, double wy, double *dx, double *dy) { (void)bx, (void)by, (void)wx, (void)wy, (void)dx, (void)dy; return 0; }
 WEAK bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
     (void)vs_hash, (void)fs_hash, (void)ub0, (void)ub0_size, (void)fx, (void)fy;
     return false;

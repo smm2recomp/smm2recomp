@@ -50,14 +50,15 @@ void input_game_visible(float out[4]) {
 static bool to_game(float fx, float fy, int32_t *gx, int32_t *gy) {
     double px = fx * rect[4], py = fy * rect[5];
     double rx = rect[0], ry = rect[1], rw = rect[2], rh = rect[3];
-    extern int widescreen_touch_map(double bx, double by, double wx, double wy);
+    extern int widescreen_touch_map(double bx, double by, double wx, double wy, double *dx, double *dy);
     if (rw > 0 && rh > 0 && fabs(rw / rh - 16.0 / 9.0) > 0.01) {
         double bw = rw / rh > 16.0 / 9.0 ? rh * 16.0 / 9.0 : rw, bh = bw * 9.0 / 16.0;
         double bx = rx + (rw - bw) * 0.5, by = ry + (rh - bh) * 0.5;
+        double dx = 0, dy = 0;  // (a pane the game moved: how far, game pixels)
         int m = widescreen_touch_map((px - bx) / bw * 1280.0, (py - by) / bh * 720.0, (px - rx) / rw * 1280.0,
-                                     (py - ry) / rh * 720.0);
+                                     (py - ry) / rh * 720.0, &dx, &dy);
         if (m == 2) return false;
-        if (m == 1) rx = bx, ry = by, rw = bw, rh = bh;
+        if (m == 1) rx = bx + dx / 1280.0 * bw, ry = by + dy / 720.0 * bh, rw = bw, rh = bh;
     }
     double x = rw > 0 ? (px - rx) / rw * 1280.0 : 0, y = rh > 0 ? (py - ry) / rh * 720.0 : 0;
     *gx = x < 0 ? 0 : x > 1279 ? 1279 : (int32_t)x;
