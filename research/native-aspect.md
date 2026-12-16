@@ -1,7 +1,7 @@
 # RESUME NOTE (implementation, branch feat/native-aspect) - keep this block updated
 
-- **Stage:** 1 (2D styles + title) DONE (commits 56ff3142, 006f49f6 and the f1fc-boxing commit after). Stage 2 (3D
-  World + 3D backgrounds) next. Stages 3-5 not started.
+- **Stage:** 1 DONE, 2 DONE (commits 06f07655 3D hooks, daee5fad locks per owner + scene-copy panes). Stage 3
+  (effects and course types) next, then 4 (Course Maker), 5 (HUD corners, menus).
 - **What stage 1 is:** `recomp/games/smm2/native_view.c` (H write on the game thread via `game_view_tick` from
   `runtime/hle/input.c`; scene/fairness locks; per-axis area clamp; the course camera's own view-size object kept in
   sync; ui2d boxing by vertex-shader hash), `runtime/nvn/output_scale.c` (`widescreen_shape` hook), `renderer.m` /
@@ -19,17 +19,30 @@
   `scripts/sq.sh` (shot sequences; `EXTRA` env adds args); courses `scripts/mkcourse_nv.py`. v0.8.0 reference exe
   `/tmp/smm2recomp-v080` (rebuild from fc27dac6 with the 66b5 id if gone); pixel compare `/tmp/na_tools/imgcmp`;
   GPU ms `/tmp/na_tools/perf.py`.
-- **Stage 2 in progress:** `recomp/games/smm2/mods/native_view.py` hooks: field zoom store 0x132ef3c (+0x468 *=
-  h/216), field aspect 0x132f414, background aspect 0x132fee8, background fov 0x132fec0 (tan *= h/216), plus 5 other
-  16:9 perspective cameras 0x1626f30.. (classes with a vtable; logged, changed only with RECOMP_NATIVE_VIEW_3D=1; not
-  hit in 3w/wu course play so far). Host: `native_view_after()` in native_view.c. First try (zoom at the fdiv, which
-  also fed the background's zoom) gave correct proportions but magnified the NSMBU background ~1.11 at Duo, so the
-  background keeps the game's zoom and gets its fov widened instead. tools/venv is a symlink to the main checkout's
-  venv. Gen 40 s: `cd recomp && make -s GAME=smm2 DATA=../research/native-aspect/data gen`; build 13.5 min:
-  `make -s GAME=smm2 DATA=../research/native-aspect/data -j6 all` (exe + build/smm2/smm2game.dylib, found next to the
-  exe). The scratch `data/extracted/smm2game.dylib` symlink to the shared library was REMOVED (v0.8.0 runs need a
-  copy of the shared lib next to /tmp/smm2recomp-v080).
-- **Next:** test 3w + wu at duo/43/219 (+ 169 identical to off), sub-areas/night themes in 3D styles, perf, commit.
+- **Stage 2 (done):** `recomp/games/smm2/mods/native_view.py` hooks in the 3D camera update main+0x132ee70: zoom
+  store 0x132ef3c (field distance = the game's own zoom * h/216, and s4 normalised to the game's own zoom = V.w/H.w
+  before it goes to +0x29c for the background), field aspect 0x132f414 (w/h; not hit in 3D World course play - its
+  field still comes out right), background aspect 0x132fee8 (w/h), background fov 0x132fec0 (tan(fov/2) * h/216: the
+  16:9 picture's scale, more shown). 5 other 16:9 perspective cameras (0x1626f30, 0x1626fdc, 0x162a4b4, 0x162be0c,
+  0x162c67c; a class with a vtable, FUN_7101626d00 etc.) are hooked but only changed with RECOMP_NATIVE_VIEW_3D=1:
+  never hit in course play, 100 Mario or Course World so far (watch for them in stage 3/4: editor, clear sequences).
+  Setting off: the hooks do nothing (generated code runs the original instruction, then returns at once); base build
+  without hooks (/tmp/na_base, id 961da227) vs ours: field and HUD identical, the backgrounds differ only by their
+  own run-to-run animation (base vs base differs as much). Perf (GPU ms/frame, Duo / 21:9): 3D World 4.00 -> 4.56
+  (+14%) / 4.14 -> 4.46 (+8%); NSMBU 2.32 -> 2.37 / 2.27 -> 2.36.
+- **Locks per owner 2026-12-16** (see "Locks" below): everything but online multiplayer, recordings/replays/pad
+  scripts and the benchmark. Tested: 100 Mario (Easy, autoplay) at 16:9 / Duo / 4:3 / 21:9 + setting off, SMM1
+  screens (select, map, card) unchanged (pillarboxed 16:9, host-drawn); co-op (2 players, RECOMP_COOP_TEST=2) at
+  21:9; Course World play of a server course at Duo. Found and fixed: a full-screen pane that draws the course itself
+  (vs 0x7fa5a6247c63472d with fs 0xdc2faa3b45ad597b; course-in and multiplayer play) was being boxed (k_scene_fs).
+- **Test server for 100 Mario / Course World:** `core/target/release/mmk` (main checkout's binary) `server --dir
+  research/native-aspect/data/server --addr 127.0.0.1:8661` (300 courses copied from the shared server folder, no
+  accounts), account in data/account.txt, `scripts/hundred.sh <tag> <WxH> [secs] [ENV...]`. Kill the server when done.
+  zsh: write `${f}:shot` not `$f:shot` (`:s` is a modifier).
+- **Build:** gen 40 s `cd recomp && make -s GAME=smm2 DATA=../research/native-aspect/data gen`; `make -s GAME=smm2
+  DATA=../research/native-aspect/data -j6 all` (only changed chunks rebuild). tools/venv is a symlink to the main
+  checkout's venv. The scratch `data/extracted/smm2game.dylib` link was removed (own lib is next to the exe).
+- **Next:** stage 3.
 
 # Stage 1 implementation (2026-12-16)
 
