@@ -391,6 +391,7 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 static void ui_rect_note(const float r[4], int ax, int ay);
 static int ui_neighbour_anchor(const float r[4], float gap, float wider);
 static _Atomic uint64_t g_menu_frame;  // (the last frame a menu's frosted panel was drawn)
+static _Atomic uint64_t g_fill_frame = ~0ull;  // (the frame a screen-sized pane - a dimming - was last drawn in)
 static float g_box_fx = 1, g_box_fy = 1;  // (the box's share of the image, last seen: for touches on moved panes)
 #define MENU_MID 64.0f  // (layout px: a menu pane centred within this of the middle stays in the middle)
 static bool menu_up(void) { return renderer_present_count() - atomic_load(&g_menu_frame) <= 3; }
@@ -433,6 +434,9 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
     if (atomic_load(&g_play) && anchor_on() && r[1] < 360 && r[3] > -360 && r[0] < 640 && r[2] > -640) {
         const float EDGE = 200;
         if (!menu_up()) {
+            // (over a dimming drawn earlier in this frame is a dialog - 100 Mario's hint, a confirmation - whose side
+            // pieces would come apart from it: it and everything after it stay in the box)
+            if (atomic_load(&g_fill_frame) == renderer_present_count()) goto done;
             ax = fx >= 1 ? 0 : r[0] < -640 + EDGE && r[2] < 0 ? -1 : r[2] > 640 - EDGE && r[0] > 0 ? 1 : 0;
             if (!ax && fx < 1 && (r[2] < 0 || r[0] > 0)) ax = ui_neighbour_anchor(r, 24, 0);  // (the next in a row: the P meter's P)
             ay = fy >= 1 ? 0 : r[1] < -360 + EDGE && r[3] < 0 ? -1 : r[3] > 360 - EDGE && r[1] > 0 ? 1 : 0;
@@ -442,6 +446,7 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
             int nb = r[2] - r[0] <= 16 ? ui_neighbour_anchor(r, 1, 4) : 0;  // (a line's end cap goes with its line)
             if (nb) ax = nb;
         }
+    done:
         if (menu_up()) full_w = fx < 1 && r[0] <= -638 && r[2] >= 638, full_h = fy < 1 && r[1] <= -358 && r[3] >= 358;
     }
     if (note) ui_rect_note(r, ax, ay);
@@ -467,8 +472,10 @@ int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t u
         return hud_anchor(r, ub0, fx, fy, false) ? 2 : 1;
     }
     if (!layout_rect(ub0, ub0_size, r)) return 1;
-    if (fabsf(r[0] + 640) < 2 && fabsf(r[2] - 640) < 2 && fabsf(r[1] + 360) < 2 && fabsf(r[3] - 360) < 2)
+    if (fabsf(r[0] + 640) < 2 && fabsf(r[2] - 640) < 2 && fabsf(r[1] + 360) < 2 && fabsf(r[3] - 360) < 2) {
+        atomic_store(&g_fill_frame, renderer_present_count());
         return 0;  // the whole screen: the whole image
+    }
     if (hud_anchor(r, ub0, fx, fy, true)) return 2;
     // Only panes that are on the screen and reach well past it (wipes, bands) go on past the box; the rest stay cut at
     // the box's edge as on a 16:9 screen (a button parked just below the screen, the pause menu's header that runs a
