@@ -165,6 +165,12 @@ WEAK int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
     (void)ub0, (void)ub0_size, (void)fx, (void)fy;
     return widescreen_box_draw(vs_hash, fs_hash) ? 1 : 0;
 }
+// (a draw into a plain target that reads the reshaped scene: true if the game scaled its texture coordinates, in its
+// uniform buffer 0's snapshot, to read through the 16:9 box)
+WEAK bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    (void)vs_hash, (void)fs_hash, (void)ub0, (void)ub0_size, (void)fx, (void)fy;
+    return false;
+}
 WEAK void widescreen_set_factor(float f) { (void)f; }
 WEAK void widescreen_frame_end(uint64_t frame) { (void)frame; }
 WEAK void widescreen_present_crop(uint64_t frame, double shape, float *crop, double *vx, double *vy, double *vw,

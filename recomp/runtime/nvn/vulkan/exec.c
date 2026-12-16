@@ -3548,6 +3548,26 @@ static void draw_(CmdRec *r, bool indexed) {
             vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL);
             g_vs_ub0_patch = NULL;
         }
+    } else if (st.rt.ncolor && st.rt.color[0] && st.ubuf[0][0].addr) {
+        // a plain target filled from the reshaped scene: a copy of part of the screen for a layout pane reads it
+        // through the 16:9 box (renderer.m, widescreen_box_sample)
+        bool reads_reshaped = false;
+        for (int i = 0; i < pr->fi->ntex && i < 64; i++)
+            if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
+        if (reads_reshaped) {
+            extern bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
+            static float ub0[1024];
+            Range u0 = st.ubuf[0][0];
+            uint64_t n = u0.size < sizeof ub0 ? u0.size : sizeof ub0;
+            memcpy(ub0, (const void *)(uintptr_t)u0.addr, n);
+            float bfx, bfy;
+            box_factors(&bfx, &bfy);
+            if (widescreen_box_sample(g_cur_vs_hash, g_cur_fs_hash, ub0, n, bfx, bfy)) {
+                g_vs_ub0_patch = ub0, g_vs_ub0_patch_size = n;
+                vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL);
+                g_vs_ub0_patch = NULL;
+            }
+        }
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);

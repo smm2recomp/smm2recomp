@@ -397,3 +397,16 @@ int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t u
     for (int i = 0; i < 4; i++) ub0[i] *= fx, ub0[4 + i] *= fy;
     return 2;
 }
+
+// A copy of part of the screen for a layout pane (the pause menu's frosted panel: program 0x33067840cc99b18a into a
+// 753 x 1079 target) reads the scene where the pane is shown, i.e. through the 16:9 box. Its texture coordinates are
+// 0.5 + S * R(angle) * (corner + offset), S at +0x60 (u[24], u[25]), the angle at u[26] [obs: its vertex program,
+// 2026-12-17]; scaling S by the box's share of the image maps them into the box. A copy of the whole scene (S = 1,
+// no offset: the blurred background behind menus, shown over the whole image) is left alone.
+bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    (void)fs_hash;
+    if (!atomic_load(&g_on) || vs_hash != 0x33067840cc99b18aull || !ub0 || ub0_size < 0x70) return false;
+    if (ub0[24] == 1 && ub0[25] == 1 && ub0[22] == 0 && ub0[23] == 0) return false;  // the whole scene
+    ub0[24] *= fx, ub0[25] *= fy;
+    return true;
+}
