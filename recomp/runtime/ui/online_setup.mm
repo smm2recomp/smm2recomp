@@ -3,12 +3,12 @@
 // (owner, 2026-12-08: a new player's default course source, TGRCode, had stopped answering - #131), and from the
 // Online tab's first row. Option rows, so the mouse, the keyboard, a controller and touch all work it.
 //
-// Each service is a radio row with one plain sentence under it, its live state (Nextendo: signed in or not), and its
-// own settings while it is picked: the Nextendo Network sign-in (online_rows.mm), OpenCourse World's domain and token,
-// a course server's address and token (the game's rows, mods_page.mm game_rows_draw); then the game's optional
+// Each service is a radio row with one plain sentence under it, its live state, and its own settings while it is
+// picked: OpenCourse World's domain and token, a course server's address and token (the game's rows, mods_page.mm game_rows_draw); then the game's optional
 // offline course pack, "Offline courses (optional)" (mods_page.mm course_pack_rows). (TGRCode's archive, offered
 // here at first, is hidden since the same day - DECISIONS.md "TGRCode hidden"; a player who uses it sees it under
-// "Keep what I have".) "Use ..." saves the choice;
+// "Keep what I have". Nextendo Network, offered until it shut down for good in December 2026, is gone: #152.)
+// "Use ..." saves the choice;
 // a backend change then wants the game restarted (the same action as the Online tab's). "Later" closes it until the
 // next start, "Don't ask again" for good; closing the menu is "Later".
 #include <stdio.h>
@@ -21,7 +21,6 @@ extern "C" {
 #include "../net/netcfg.h"
 }
 
-extern "C" void online_account_rows(void);    // online_rows.mm: the Nextendo account's sign-in / sign out
 extern "C" void rt_request_reboot(int kind);  // runtime/main.c
 extern "C" uint32_t menu_muted(void);         // menu.mm
 bool game_rows_draw(const GameModRow *r, int n, int set);  // mods_page.mm
@@ -66,8 +65,9 @@ bool online_setup_page(float scale) {
     bool close = false;
     opt_begin("##online_setup", scale);
     opt_section("Choose your online service");
-    line("Course World, the Endless Challenge and Network Play need an online service. Pick one; you can change it "
-         "later in the menu (Online).", menu_muted(), scale);
+    line("Course World and the Endless Challenge need an online service. Pick one; you can change it later in the "
+         "menu (Online).", menu_muted(), scale);
+    if (s.notice && s.notice[0]) line(s.notice, IM_COL32(255, 130, 110, 255), scale);
     int was = g_pick;
     if (s.keep) {
         ImGui::PushID(-1);  // (the button below has the same label: a row's id is its label)
@@ -86,7 +86,6 @@ bool online_setup_page(float scale) {
         if (c.status && c.status[0]) line(c.status, c.warn ? IM_COL32(255, 130, 110, 255) : menu_muted(), scale);
         if (g_pick != i) continue;
         opt_indent(1);
-        if (c.account) online_account_rows();
         const GameModRow *r;
         int n = game_online_setup_rows(i, &r);
         ImGui::PushID(100 + i);

@@ -5,7 +5,6 @@
 #include "../hle.h"
 #include "../ipc.h"
 #include "../net/netcfg.h"
-#include "../net/nextendo.h"
 #include "../settings.h"
 
 #define AM_NO_MESSAGE MAKE_RESULT(128, 3)
@@ -147,45 +146,13 @@ static Service *new_am_storage(const void *data, uint64_t size) {
 // ------------------------------------------------------------------ library applets
 // ILibraryAppletCreator / ILibraryAppletAccessor: an applet the game launches ends at once, with no output. The error
 // applet (0x0E: the system's error dialog) shows its message as a notice over the game (runtime/ui/menu.mm) instead:
-// the game waits for it (Super Mario Bros. 35 froze on the matching screen when Nextendo refused a login).
+// the game waits for it (Super Mario Bros. 35 froze on the matching screen when its online service refused a login).
 // The error applet's argument [obs: Ryujinx ErrorApplet, MIT]: a common header (type u8, ..., message flag at 6), then
 // type 0 (ErrorCommonArg) module u32 @8, description u32 @12, result u32 @16 (used when the message flag is 0);
 // type 2 (ApplicationErrorArg) error number u32 @8, the dialog message (UTF-8, 0x800) @0x14.
 #define APPLET_ERROR 0x0E
 
 typedef struct { uint32_t id; bool started; } AmApplet;
-
-// The notice, with Nextendo's reason when the backend is Nextendo and it refuses this account (its own thread: the
-// question goes over the network)
-static void *explain_thread(void *arg) {
-    extern void menu_notice(const char *text, double seconds);
-    char *t = arg, full[900], reason[64] = "";
-    bool allow = true;
-    const char *why = NULL;
-    if (net_backend() == NET_BACKEND_NEXTENDO && nextendo_online_status(5000, &allow, reason, sizeof reason) && !allow) {
-        why = !strcmp(reason, "unverified") ? "Nextendo Network refuses this account online: its e-mail address isn't "
-                                              "verified yet (see the e-mail from Nextendo, or nextendo.network)."
-            : !strcmp(reason, "discord_unlinked") ? "Nextendo Network refuses this account online: it needs a linked "
-                                                    "Discord account (nextendo.network, your account page)."
-            : !strcmp(reason, "elsewhere") ? "Nextendo Network refuses this account online: it is playing on another "
-                                             "device right now."
-            : !strcmp(reason, "disabled") ? "Nextendo Network refuses this account online: the account is disabled."
-            : !strcmp(reason, "unknown") ? "Nextendo Network doesn't know this account: sign out and in again (menu, Online)."
-            : NULL;
-        if (!why) why = "Nextendo Network refuses this account online.";
-    }
-    // (the Nextendo hint only with Nextendo chosen: with our server or TGRCode an online error has nothing to do with it,
-    // and a player read the hint as "Course World needs a Nextendo account", owner 2026-10-23)
-    if (why) snprintf(full, sizeof full, "%s %s", t, why);
-    else if (net_backend_setting() == NET_BACKEND_NEXTENDO)
-        snprintf(full, sizeof full, "%s If it's an online error: check that you're online and that your Nextendo account "
-                 "can play (a verified e-mail on nextendo.network).", t);
-    else snprintf(full, sizeof full, "%s If it's an online error: check that you're online, and that your online "
-                  "service answers (menu, Online, Choose a service).", t);
-    menu_notice(full, 12);
-    free(t);
-    return NULL;
-}
 
 static void error_notice(const uint8_t *a, uint64_t n) {
     char t[600] = "";
@@ -205,10 +172,10 @@ static void error_notice(const uint8_t *a, uint64_t n) {
     extern bool game_online_error(char *msg, size_t cap);  // runtime/game_hooks.c
     char own[400];
     if (game_online_error(own, sizeof own)) { menu_notice(own, 15); return; }
-    pthread_t th;
-    char *copy = strdup(t);
-    if (pthread_create(&th, NULL, explain_thread, copy) == 0) pthread_detach(th);
-    else free(copy);
+    char full[900];
+    snprintf(full, sizeof full, "%s If it's an online error: check that you're online, and that your online service "
+             "answers (menu, Online, Choose a service).", t);
+    menu_notice(full, 12);
 }
 
 static void applet_accessor(Service *s, IpcReq *req, IpcResp *resp) {

@@ -1,8 +1,8 @@
 // The course supply in split mode (0.7.20; recomp/docs/course-supply.md, mod.h): which Challenge Modes the settings
 // give, and the courses the player's own native play brings in for the hub (harvest).
 //
-// Harvest makes no request of its own to the service (OWNER_DECISIONS 7: no extra Nextendo requests with the player's
-// account in 0.7.20): what the game itself just downloaded or listed, on Nextendo or OCW in split mode
+// Harvest makes no request of its own to the service (OWNER_DECISIONS 7: no extra requests to the service with the
+// player's account in 0.7.20): what the game itself just downloaded or listed, on OCW in split mode
 // (supply_rules.h sr_harvest), is copied at once on the game's network worker (its buffers are written over by the
 // next request) and handed to the built-in server on a host thread of its own, one request at a time, so the worker
 // never waits on the hub. The hub holds the files (PUT /api/remote/<source>/<data_id>/data) and lists the records as
@@ -23,7 +23,7 @@ bool mod_endless_ours_now(void) { return false; }  // (the entry fallback is not
 
 static HyMode mode_now(void) { return (HyMode){mod_hundred(), mod_answers_login(), mod_hybrid(), mod_part()}; }
 
-static const char *source_of(int backend) { return backend == 2 ? "nextendo" : backend == 3 ? "ocw" : NULL; }
+static const char *source_of(int backend) { return backend == 2 ? "ocw" : NULL; }  // (hybrid.h's numbers: 2 ocw)
 
 // ---- the queue: one host thread sends the jobs in order. Bounded: when the hub is slow, the newest are dropped
 // (they are the player's own play: it brings more), never the game made to wait.

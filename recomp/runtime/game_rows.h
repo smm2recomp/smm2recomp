@@ -47,7 +47,6 @@ typedef struct {
     const char *desc;    // more, in the description pane: what it needs, what choosing it changes
     const char *status;  // a live state, shown under the line ("" none): "Not responding right now."
     bool warn;           // ... and it is bad news (drawn as a warning)
-    bool account;        // the Nextendo Network account's sign-in goes under it while it is picked
 } GameOnlineChoice;
 typedef struct {
     int n;                      // the choices
@@ -61,6 +60,8 @@ typedef struct {
     bool answered;              // a choice is made already (the page opened again from the Online tab)
     int pick;                   // the choice picked as the page opens: -1 "Keep what I have" when offered, else the
                                 // one in use, else the recommended one (SMM2: OpenCourse World, 0.7.20)
+    const char *notice;         // a sentence at the top of the page, drawn as a warning (NULL: none). SMM2: the
+                                // service the settings named is gone (Nextendo Network, #152)
 } GameOnlineSetup;
 bool game_online_setup_due(void);              // show the page at this start
 bool game_online_setup(GameOnlineSetup *out);  // the page's contents now (false: the game has none)
@@ -116,7 +117,7 @@ typedef struct {
     int n;                        // the online service's choices: the first-start page's (GameOnlineSetup), in order
     const char *const *label;     // ... their names ("OpenCourse World (recommended)")
     const char *const *line;      // ... the page's sentence under each
-    const char *const *more;      // ... what the card adds under it ("" nothing): Nextendo's sign-in at the start
+    const char *const *more;      // ... what the card adds under it ("" nothing)
     bool keep;                    // "Keep what I have" (-2) offered: what the player has is none of the choices
     const char *kept;             // ... its sentence
     const char *later;            // the sentence under "Decide when the game starts" (-1)

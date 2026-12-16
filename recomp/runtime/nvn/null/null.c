@@ -143,7 +143,6 @@ int menu_keyboard_run(const char *initial, int max_len, char *out, int cap) {  /
 }
 void menu_keyboard_title(const char *title) { (void)title; }
 void menu_notice(const char *text, double seconds) { (void)seconds; LOG("[notice] %s\n", text ? text : ""); }
-void online_sign_in_at_start(void) {}  // (no online sign-in at start headless)
 void online_offline_notice(void) { LOG("[notice] offline\n"); }
 bool touchpad_handle_event(const SDL_Event *e) { (void)e; return false; }
 void touchpad_state(uint64_t *buttons, int32_t *lx, int32_t *ly) { *buttons = 0, *lx = 0, *ly = 0; }

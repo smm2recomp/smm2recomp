@@ -1,5 +1,5 @@
 // ssl (the system's TLS service) on Mbed TLS (third_party/mbedtls, Apache-2.0): TLS 1.2 client connections over the
-// game's own host sockets (bsd_host.c, backends local-nex / nextendo). Interfaces as switchbrew documents them: ISslService
+// game's own host sockets (bsd_host.c, backends local-nex / ocw). Interfaces as switchbrew documents them: ISslService
 // (0 CreateContext, 5 SetInterfaceVersion), ISslContext (options, PKI imports, 2 CreateConnection) and
 // ISslConnection (0 SetSocketDescriptor, 1 SetHostName, 2 SetVerifyOption, 3 SetIoMode, 8 DoHandshake,
 // 9 DoHandshakeGetServerCert, 10 Read, 11 Write, 12 Pending, 13 Peek, 14 Poll, 22 SetOption, 26 SetNextAlpnProto ...).
@@ -15,10 +15,6 @@
 //                       ocw-config.json names (net_tls_any_allowed). Never a default: it is for a server of one's
 //                       own - a self-hosted OCW on a LAN, or OCW itself under development, where no public root can
 //                       vouch for the certificate
-//   backend nextendo    pinned: Nextendo's game server presents a self-signed certificate, so the chain is not
-//                       checked (verify optional); after the handshake the certificate's public key
-//                       (SubjectPublicKeyInfo, DER) must hash (SHA-256) to the pin (net_tls_pin), or the connection is
-//                       refused (R_VERIFY_FAILED) before the game sends anything. Never a fallback to "any".
 // Host name: when the game names an address (it connects by IP), the name last resolved to that address is used for
 // SNI and the check instead ("rebuilt"). ALPN: only http/1.1 is offered (the game's WebSocket upgrade is HTTP/1.1).
 //
@@ -32,8 +28,6 @@
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/error.h"
-#include "mbedtls/md.h"
-#include "mbedtls/pk.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
@@ -162,18 +156,6 @@ static bool is_ip(const char *s) {
     return sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &t) == 4;
 }
 
-bool ssl_pin_check(const mbedtls_x509_crt *peer, const uint8_t pin[32]) {
-    if (!peer || !peer->version) return false;
-    unsigned char der[2048];  // (mbedtls writes the DER at the end of the buffer)
-    int n = mbedtls_pk_write_pubkey_der(&peer->pk, der, sizeof der);
-    if (n <= 0) return false;
-    uint8_t h[32];
-    if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), der + sizeof der - n, (size_t)n, h)) return false;
-    uint8_t diff = 0;
-    for (int i = 0; i < 32; i++) diff |= h[i] ^ pin[i];
-    return diff == 0;
-}
-
 // The public roots (tls_trust=roots), parsed once for the process. A parsed chain is only read during a handshake,
 // so every connection can share one - and a reconnect costs nothing, where parsing the system bundle per connection
 // meant several hundred certificates each time. Never freed: it lives as long as the connections that point at it.
@@ -199,7 +181,6 @@ static void roots_load(void) {
 
 static const char *trust_name(NetTrust t) {
     return t == NET_TRUST_ANY     ? "any certificate (local test server)"
-           : t == NET_TRUST_PINNED ? "Nextendo's certificate (pinned)"
            : t == NET_TRUST_ROOTS  ? "the public roots and the host name"
                                    : "local test CA";
 }
@@ -253,10 +234,6 @@ static bool conn_setup(SslConn *c) {
         }
         mbedtls_ssl_conf_ca_chain(&c->conf, &g_roots, NULL);  // (shared: c->ca stays empty, see roots_load)
         mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-    } else if (trust == NET_TRUST_PINNED) {
-        uint8_t pin[32];
-        if (!net_tls_pin(pin)) { LOG("[ssl] %s: no certificate pin: refused\n", c->sni); return false; }
-        mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_OPTIONAL);  // (self-signed: the pin is the check)
     } else {
         int r = mbedtls_x509_crt_parse_file(&c->ca, net_tls_ca_path());
         if (r) {
@@ -350,13 +327,6 @@ static void handshake(SslConn *c, IpcReq *req, IpcResp *resp) {
     uint32_t res;
     int r = run(c, op_handshake, NULL, 0, &res);
     if (r < 0) { resp->result = res; return; }
-    uint8_t pin[32];
-    if (net_tls_trust() == NET_TRUST_PINNED && (!net_tls_pin(pin) || !ssl_pin_check(mbedtls_ssl_get_peer_cert(&c->ssl), pin))) {
-        LOG("[ssl] %s: certificate pin mismatch (expected Nextendo's game server); refused\n", c->sni);
-        c->verify_result = R_VERIFY_FAILED;  // (not done: no read or write goes through)
-        resp->result = R_VERIFY_FAILED;
-        return;
-    }
     c->done = true;
     const char *alpn = mbedtls_ssl_get_alpn_protocol(&c->ssl);
     LOG("[ssl] %s: handshake done (%s, %s%s%s)\n", c->sni, mbedtls_ssl_get_version(&c->ssl),

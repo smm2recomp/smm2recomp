@@ -7,8 +7,10 @@
 //              the page and "Keep what I have" is theirs to choose (their old defaults: TGRCode).
 //   later      a new player closed it with "Later": it shows again at the next start
 //   never      "Don't ask again": it never shows again (the Online tab still opens it)
-//   nextendo | ocw | tgrcode | server | kept   what was chosen: it never shows again (tgrcode: chosen on the page
-//              before TGRCode was hidden, the same day)
+//   ocw | tgrcode | server | kept   what was chosen: it never shows again (tgrcode: chosen on the page before TGRCode
+//              was hidden, the same day)
+//   nextendo   chosen while Nextendo Network was offered. It shut down for good (December 2026, #152): read as
+//              "later" (os_setup_read), so the page shows again for a new choice, and settings.c writes it so.
 //
 // TGRCode is hidden (owner, 2026-12-08, DECISIONS.md "TGRCode hidden"): its archive answered 502 for days, so the page
 // doesn't offer it and nothing checks it unless the player's settings already use it (courses=tgrcode, or
@@ -19,9 +21,13 @@
 #include <stddef.h>
 
 // The page's choices in the order it shows them. OpenCourse World first: it is the recommended, pre-selected one
-// since 0.7.20 (owner, 2026-12-08: about 70,000 courses against Nextendo's about 1,600; recomp/docs/course-supply.md);
-// Nextendo stays offered. Only the names are written to smm2mods.ini, never these numbers.
-typedef enum { OS_OCW, OS_NEXTENDO, OS_SERVER, OS_PAGE_COUNT, OS_TGRCODE = OS_PAGE_COUNT, OS_COUNT } OsChoice;
+// since 0.7.20 (owner, 2026-12-08; recomp/docs/course-supply.md). Nextendo Network, offered until it shut down for
+// good (#152), is gone. Only the names are written to smm2mods.ini, never these numbers.
+typedef enum { OS_OCW, OS_SERVER, OS_PAGE_COUNT, OS_TGRCODE = OS_PAGE_COUNT, OS_COUNT } OsChoice;
+
+// online_setup= as the rules take it: "nextendo" (a service that is gone) reads as "later", so the page shows again;
+// anything else as it is (NULL stays NULL).
+const char *os_setup_read(const char *setup);
 
 // The choice the page has picked when it opens: "Keep what I have" (-1) when offered, else the one in use
 // (current: os_page_current's answer), else the recommended one (OS_OCW).
@@ -61,9 +67,9 @@ typedef struct { const char *key, *val; } OsWrite;
 int os_choice_writes(OsChoice c, OsWrite out[OS_MAX_WRITES]);
 
 // "Keep what I have" (a player from before the page): the lines that keep what their settings meant before
-// 2026-12-08 - courses=tgrcode where courses= was unset (the old default), and with backend=nextendo and neither
-// course_world= nor courses= set course_world=mod (that was hybrid: Network Play on Nextendo, Course World from
-// TGRCode) - then online_setup=kept. backend_setting: the NetBackend set (0 ours, 1 local-nex, 2 nextendo, 3 ocw).
+// 2026-12-08 - courses=tgrcode where courses= was unset (the old default) - then online_setup=kept.
+// backend_setting: the NetBackend set (0 ours, 1 local-nex, 2 ocw); course_world: as read. (Both only mattered for
+// the nextendo backend, which is gone: #152.)
 int os_keep_writes(int backend_setting, bool courses_set, const char *course_world, OsWrite out[OS_MAX_WRITES]);
 
 // "Later" (and closing the page): nothing for a player from before the page (so they keep "Keep what I have" until
@@ -71,7 +77,7 @@ int os_keep_writes(int backend_setting, bool courses_set, const char *course_wor
 // once a choice is made (the page opened again from the Online tab and left). "Don't ask again": online_setup=never,
 // unless a choice is made already - and for a player from before the page what "Keep what I have" writes, with
 // online_setup=never (they would read it as "leave my setup alone": without it the page's new defaults would take
-// their Course World away from TGRCode, or from Nextendo hybrid to Nextendo's own, for good and with nothing said).
+// their Course World away from TGRCode, for good and with nothing said).
 // setup: online_setup= as read; ini_found: smm2mods.ini was there; the rest as os_keep_writes.
 int os_later_writes(const char *setup, bool ini_found, bool never, int backend_setting, bool courses_set,
                     const char *course_world, OsWrite out[OS_MAX_WRITES]);
@@ -81,22 +87,24 @@ int os_later_writes(const char *setup, bool ini_found, bool never, int backend_s
 int os_current(int backend_setting, const char *courses, bool courses_set, const char *course_world);
 
 // The notice as the game logs in to Course World while the backend set isn't used this session (games/smm2/mods/
-// online.c): why (net_backend_fallback_why(): Nextendo refuses the account, its login failed...) or, with none,
-// unsigned (backend=nextendo set but no Nextendo account signed in: netcfg.c runs the session as ours and says
-// nothing). What Course World has then is the mod's course source (courses: as resolved): TGRCode's or the player's
-// server's courses as usual, or with "local" - Nextendo chosen on the page, so courses= unset - only this device's
-// own courses, which it says, with where to sign in (before 2026-12-08 it said "work as usual" there too). With
-// TGRCode (hidden) it says TGRCode's archive, as before, and where to choose another service (not "as usual": its
-// archive has stopped answering for days at a time).
+// online.c): why (net_backend_fallback_why(): its login failed...). What Course World has then is the mod's course
+// source (courses: as resolved): TGRCode's or the player's server's courses as usual, or with "local" only this
+// device's own courses, which it says, with where to choose a service. With TGRCode (hidden) it says TGRCode's
+// archive, as before, and where to choose another service (not "as usual": its archive has stopped answering for
+// days at a time).
 // Returns false (out untouched) when there is nothing to say. hint: where the menu's Online tab is.
-bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, const char *hint, char *out, size_t cap);
+bool os_fallback_notice(const char *why, const char *courses, const char *hint, char *out, size_t cap);
+
+// The notice, once, in the session whose settings still named Nextendo Network (retired: net_backend_retired(), NULL
+// or "" for none) - it shut down for good (#152): Network Play is gone, and what Course World has now (courses: as
+// resolved; as os_fallback_notice). Returns false (out untouched) when there is nothing to say.
+bool os_retired_notice(const char *retired, const char *courses, const char *hint, char *out, size_t cap);
 
 // ---- The setup screen's "Online and settings" card (runtime/ui/launcher.mm, before the game starts; owner,
 // 2026-12-08: "have the most useful settings show up ... including setting up OCW from the start"). It offers the
 // page's choices, plus "Decide when the game starts" (OS_CARD_LATER) and, for a player who has something none of them
 // is, "Keep what I have" (OS_CARD_KEEP). A choice there writes what the page would, so the page doesn't show again -
-// except Nextendo Network before its account is signed in (the sign-in is on the page) and "Decide when the game
-// starts".
+// except "Decide when the game starts".
 #define OS_CARD_LATER (-1)
 #define OS_CARD_KEEP (-2)
 
@@ -108,15 +116,14 @@ int os_card_pick(bool ini_found, const char *setup, int current);
 
 // What the card's choice writes into smm2mods.ini (online_setup= last; 0: nothing), when the player presses Set up
 // and play / Play. pick: the card's choice now; initial: os_card_pick's; ready: the choice's own fields are filled
-// in (OpenCourse World: the domain and the token; the others: true, as on the page); nx_signed_in: a Nextendo
-// account is signed in already; other_writes: the card writes other settings into smm2mods.ini too.
+// in (OpenCourse World: the domain and the token; the others: true, as on the page); other_writes: the card writes
+// other settings into smm2mods.ini too.
 //   - unchanged with an smm2mods.ini there (a returning player): nothing, whatever it is
 //   - "Keep what I have": nothing
-//   - a choice (ready): what the page writes (os_choice_writes) - Nextendo without an account with online_setup=later,
-//     so the page shows at the start for the sign-in, with Nextendo picked (os_preselect: the one in use)
+//   - a choice (ready): what the page writes (os_choice_writes)
 //   - "Decide when the game starts", or OpenCourse World without its domain and token: online_setup=later for a
 //     player who had answered (the page shows again); for a new player only when other settings create the
 //     smm2mods.ini (without online_setup= they would be taken for one from before the page, os_existing_player);
 //     nothing for a player from before the page (the page shows, with "Keep what I have", as before)
-int os_card_writes(int pick, int initial, bool ini_found, const char *setup, bool ready, bool nx_signed_in,
-                   bool other_writes, OsWrite out[OS_MAX_WRITES]);
+int os_card_writes(int pick, int initial, bool ini_found, const char *setup, bool ready, bool other_writes,
+                   OsWrite out[OS_MAX_WRITES]);

@@ -3,7 +3,7 @@
 //! serves on 127.0.0.1 only, from a folder in the app's data, with one local account; with an
 //! upstream source (`tgrcode`) the Endless Challenge and 100 Mario courses come from there
 //! ([`mmk_server::upstream`]). Since 0.7.20 it is the hub ([`mmk_server::hub`]): a feed
-//! (TGRCode, OpenCourse World's public API, Nextendo's courses from the player's own play, or
+//! (TGRCode, OpenCourse World's public API, or
 //! none) and the optional course pack.
 
 use std::ffi::{CStr, c_char};
@@ -98,7 +98,7 @@ pub struct MmkEmbedConfig {
     pub dir: *const c_char,
     /// The local account's name.
     pub name: *const c_char,
-    /// `"tgrcode"`, `"ocw:<base>"`, `"nextendo"` or `""` ([`mmk_server::hub::Feed`]).
+    /// `"tgrcode"`, `"ocw:<base>"` or `""` ([`mmk_server::hub::Feed`]).
     pub feed: *const c_char,
     /// The course pack's folder; null: no pack.
     pub pack_dir: *const c_char,
@@ -312,7 +312,6 @@ fn start(dir: &Path, config: HubConfig, image: Option<&[u8]>, name: &str) -> Opt
                 match feed {
                     Feed::TgrCode => " (courses also from tgrcode.com/mm2)",
                     Feed::Ocw { .. } => " (courses also from OpenCourse World's public list)",
-                    Feed::Nextendo => " (courses from the player's own Nextendo play)",
                     Feed::None => "",
                 },
                 if pack { ", then the course pack" } else { "" }
@@ -361,6 +360,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let d = CString::new(dir.to_str().unwrap()).unwrap();
         let name = CString::new("Player").unwrap();
+        // (Nextendo Network's feed, gone since #152: not one it knows, so no feed)
         let feed = CString::new("nextendo").unwrap();
         let never = CString::new("never").unwrap();
         let mut tok = [0 as c_char; 128];
@@ -394,11 +394,11 @@ mod tests {
             )
         };
         assert_eq!(again, port);
-        // the hub: Nextendo's push feed, nothing held yet
+        // the hub: no feed, nothing held yet
         assert!(unsafe { mmk_hub_status(&mut status) });
         assert_eq!(
             (status.feed_state, status.service, status.pack),
-            (mmk_server::hub::FeedState::Push as i32, [0; 4], [0; 4])
+            (mmk_server::hub::FeedState::None as i32, [0; 4], [0; 4])
         );
         let store = STORE.get().unwrap();
         assert_eq!(
@@ -428,7 +428,7 @@ mod tests {
         let mut out = String::new();
         c.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 200"), "{out}");
-        assert!(out.contains("\"feed\":\"nextendo\""), "{out}");
+        assert!(out.contains("\"feed\":\"none\""), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -74,11 +74,10 @@ def stop(p: subprocess.Popen) -> None:
 
 
 # Inherited settings left out of a run's environment: those that would take it online - the virtual LAN's relay
-# (runtime/net/vlan.c), the built-in server at boot (runtime/net/embed_server.c), the Nextendo sign-in at start (the
-# browser: runtime/ui/online_rows.mm), an OpenCourse World config and its preload test (games/smm2/mods/ocw.c) - and
-# a local Nextendo test server (RECOMP_NEXTENDO_API takes only a local address): none of them is what a run measures
+# (runtime/net/vlan.c), the built-in server at boot (runtime/net/embed_server.c), an OpenCourse World config and its
+# preload test (games/smm2/mods/ocw.c): none of them is what a run measures
 ONLINE_ENV = ("LARECOMP_LAN_RELAY", "LARECOMP_LAN_ROOM", "LARECOMP_LAN_SLOT", "RECOMP_EMBED_SERVER",
-              "RECOMP_NEXTENDO_SIGN_IN", "RECOMP_NEXTENDO_API", "RECOMP_OCW_CONFIG", "RECOMP_MOD_PRELOAD_TEST_OCW")
+              "RECOMP_OCW_CONFIG", "RECOMP_MOD_PRELOAD_TEST_OCW")
 
 
 def run_once(n: int, exe: Path, root: Path, out: Path, timeout: int, pace: bool = True, runs: int = 1) -> dict:

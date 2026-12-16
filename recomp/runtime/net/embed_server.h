@@ -26,11 +26,11 @@ bool embed_server_start(const char *data_dir, const char *upstream, const char *
 void embed_server_boot(void);
 
 // ---- 0.7.20 course supply (the contract: recomp/docs/course-supply.md, "I4"). WP0 skeleton: embed_server_start2
-// starts the server as embed_server_start does (a "tgrcode" feed or none; the pack, OCW and Nextendo feeds are WP2-4's),
+// starts the server as embed_server_start does (a "tgrcode" feed or none; the pack and OCW feeds are WP2-4's),
 // the pack and hub calls return false. Without the library all of them return false.
 
 // The hub's feed state (GET /api/hub "feed_state"; the numbers are the Rust side's too: core/crates/embed)
-enum { EMBED_FEED_NONE = 0, EMBED_FEED_OK = 1, EMBED_FEED_SLOW = 2, EMBED_FEED_DOWN = 3, EMBED_FEED_PUSH = 4 };
+enum { EMBED_FEED_NONE = 0, EMBED_FEED_OK = 1, EMBED_FEED_SLOW = 2, EMBED_FEED_DOWN = 3 };
 // The course pack's state (GET /api/pack "state")
 enum {
     EMBED_PACK_NONE = 0,         // no pack (course_pack=none)
@@ -45,7 +45,7 @@ enum {
 typedef struct {
     const char *dir;       // the server's folder ("server", relative to the data folder)
     const char *name;      // the local account's name
-    const char *feed;      // games/smm2/mods/hybrid.h hy_feed: "tgrcode", "ocw:<base>", "nextendo", "" (none)
+    const char *feed;      // games/smm2/mods/hybrid.h hy_feed: "tgrcode", "ocw:<base>", "" (none)
     const char *pack_dir;  // the course pack's folder ("coursepack"), NULL: no pack
     const char *pack_use;  // "fallback" (course_pack_use=, "When needed") or "never"
 } EmbedServerConfig;

@@ -1,6 +1,13 @@
 # Progress
 
 ## PAUSED 2026-10-25 after v0.5.5 (owner's call); resume from here
+- **Nextendo Network removed (2026-12-16, branch remove-nextendo, #152):** the service shut down for good, so the
+  `nextendo` backend, its sign-in, settings, TLS pin, RS256 token and the hub's push feed are deleted; the page, the
+  setup card and the Online tab offer OpenCourse World and the player's own server. A saved `backend=nextendo` /
+  `online_setup=nextendo` is rewritten once (`backend=ours`, `online_setup=later`) and the page comes back with
+  OpenCourse World pre-selected and a line saying why. Network Play has no service now. Tests: test_online_setup
+  (`nextendo_gone`), test_net.sh (`nextendo_retired_falls_back`), test_hybrid, test_supply_rules, cargo test.
+  DECISIONS.md 2026-12-16.
 - **Setup screen: Online and settings (2026-12-08, branch feat/setup-card, owner's request):** the launcher's fourth
   card asks the online service (the first-start page's choices; OpenCourse World's domain and token on the card) and
   100 Mario, All difficulties open, the costumes, the course pack's size, full screen and (Windows / Linux) frame

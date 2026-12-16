@@ -2033,10 +2033,6 @@ mod tests {
             draw(&set(F::Ok), Difficulty::Easy, pick_hundred),
             (vec!["svc_wide".into()], true)
         );
-        assert_eq!(
-            draw(&set(F::Push), Difficulty::Easy, pick_hundred).0,
-            ["svc_wide"]
-        );
         // the feed slow, down or none: the pack's band before the service's widened one
         for feed in [F::Slow, F::Down, F::None] {
             assert_eq!(

@@ -1,7 +1,7 @@
 // The online backend for SMM2 (runtime/net/netcfg.h): its settings live in smm2mods.ini with the mod's, under these
 // keys (environment variables win, as for the mod's own settings):
 //
-//   backend=ours | local-nex | nextendo | ocw   RECOMP_NET_BACKEND
+//   backend=ours | local-nex | ocw          RECOMP_NET_BACKEND (nextendo, gone since #152: read as ours)
 //   nex_test_server=<ip>                    RECOMP_NET_TEST_SERVER
 //   net_hosts=<name=ip;...>                 RECOMP_NET_HOSTS
 //   tls_trust=local-ca | any                RECOMP_NET_TLS_TRUST
@@ -16,14 +16,13 @@
 // backend=ours (default) is the mod's path: the overrides answer Course World and the login from the course source
 // (with hundred=1; courses=, settings.c). Any other backend runs the game's own NEX client on the runtime's network
 // stack, and the mod answers less (hybrid.h, settings.c):
-// - nextendo: Course World, the Endless Challenge and Network Play are Nextendo's (course_world=backend, what the
-//   first-start Online service page writes, and what course_world= unset means while courses= is unset too: nothing
-//   of the mod's would feed Course World since TGRCode stopped being a default, DECISIONS.md 2026-12-08). Hybrid
-//   ("Nextendo for multiplayer only", course_world=mod or courses= set): the game's NEX client logs in to Nextendo
-//   (Network Play is theirs) while the mod's overrides answer Course World, the Endless Challenge and 100 Mario from
-//   the course source. Either way a login that fails before it ever succeeded sends the session to ours (online.c).
-// - local-nex: the mod's online overrides are off (mod_hundred() is false); course_world=mod makes it hybrid, as
-//   with nextendo (offline tests against tools/nex_test_server).
+// - ocw: OpenCourse World answers Course World and SMM2's Endless Challenge (ocw.c); the mod answers only SMM1's 100
+//   Mario Challenge (split).
+// - local-nex: the mod's online overrides are off (mod_hundred() is false); course_world=mod makes it hybrid: the
+//   game's NEX client logs in to the test server while the mod answers Course World (offline tests against
+//   tools/nex_test_server). A login that fails before it ever succeeded sends the session to ours (online.c).
+// (nextendo - Nextendo Network's servers, with its own hybrid "Nextendo for multiplayer only" - is gone: it shut down
+// for good in December 2026, #152.)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,8 +35,7 @@ static const char *ini_path(void) { return getenv("RECOMP_MOD_INI") ? getenv("RE
 
 bool game_net_config(const char *key, char *out, size_t cap) {
     static const char *const keys[] = {"backend", "nex_test_server", "net_hosts", "tls_trust", "tls_ca",
-                                       "id_token_file", "nex_token_file", "net_log", "net_log_data",
-                                       "nextendo_server", "nextendo_nat", "nextendo_tls_pin"};
+                                       "id_token_file", "nex_token_file", "net_log", "net_log_data"};
     bool known = false;
     for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) known |= !strcmp(keys[i], key);
     FILE *f = known ? fopen(ini_path(), "r") : NULL;

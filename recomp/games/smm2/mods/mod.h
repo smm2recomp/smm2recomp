@@ -27,9 +27,8 @@ typedef struct {
     bool log;            // RECOMP_MOD_LOG / log=1: log every request and override
     bool mode_endless;   // challenge_mode=endless: Challenge Modes opens on SMM2's Endless Challenge (the last one used)
     char course_world[16];  // RECOMP_MOD_COURSE_WORLD / course_world=: with another backend than ours, who answers
-                            // Course World: "mod" or "backend" ("" unset: nextendo -> the backend unless courses= is
-                            // set; hybrid.h)
-    bool courses_set;    // courses= was given (ini or environment); with nextendo it asks for hybrid (hybrid.h)
+                            // Course World: "mod" (local-nex: hybrid) or "backend" (hybrid.h)
+    bool courses_set;    // courses= was given (ini or environment)
     bool server_set;     // server= was given (ini or environment)
     char online_setup[16];  // online_setup=: the first-start "Online service" page's answer ("" never answered;
                             // online_rules.h)
@@ -39,7 +38,7 @@ typedef struct {
     bool preload;        // RECOMP_MOD_PRELOAD / preload=: the next Endless courses are fetched ahead (default on;
                          // course_preload.h)
     bool challenge_service;  // RECOMP_MOD_CHALLENGE / challenge=service: Challenge Modes all the backend's, as before
-                             // 0.7.20 (no split, no 100 Mario with Nextendo / OCW; hybrid.h hy_mode_split)
+                             // 0.7.20 (no split, no 100 Mario with OCW; hybrid.h hy_mode_split)
     bool ocw_cache;      // ocw_cache=0: OCW's GetObject is not answered from the preload's cache (the kill switch;
                          // default on; ocw.c)
     int course_pack;     // RECOMP_MOD_COURSE_PACK / course_pack=: the offline course pack's size, as the SIZE ring's
@@ -66,7 +65,7 @@ bool mod_hybrid(void);          // ... while the game's own NEX client is logged
 bool mod_answers_login(void);   // the mod answers the login too (backend ours: no NEX connection)
 bool mod_part(void);            // split (hybrid.h HyMode.part): the mod answers only the 100 Mario part of Challenge
                                 // Modes, from the built-in server; everything else is the backend's
-int mod_hy_backend(void);       // the backend number hybrid.h's rules take (0 ours, 1 local-nex, 2 nextendo, 3 ocw)
+int mod_hy_backend(void);       // the backend number hybrid.h's rules take (0 ours, 1 local-nex, 2 ocw)
 bool mod_hundred_offered(void); // ... and 100 Mario is offered (ruleset "hundred": the Endless button opens it)
 bool mod_hundred_rules(void);   // ... and the player is in the 100 Mario part now: SMM1's rules
 bool mod_smm2_session(void);    // Challenge Modes is on SMM2's own Endless Challenge (SMM2's rules)
@@ -141,6 +140,9 @@ void course_pack_settings_loaded(void);
 // online_setup.c: a notice about the courses over the game (the course source not answering, the pack ready...), at
 // most one every 5 minutes between them all, never while the menu is up; true when it was shown
 bool course_notice(const char *text);
+// online_setup.c: the first-start "Online service" page comes up this session (as game_online_setup_due decides; not
+// logged)
+bool online_setup_page_due(void);
 
 // ---- the overlay menu's "Try it now" rows (triggers.c; the type is runtime/game_hooks.c's): a mod adds its own from a
 // constructor. available() and trigger() are called on the UI thread: trigger() only records a request, the mod

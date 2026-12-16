@@ -1,5 +1,12 @@
 # Course supply for Challenge Modes (0.7.20): the contract
 
+> **Nextendo Network is gone** (December 2026, #152; DECISIONS.md 2026-12-16). It shut down for good, and the
+> `nextendo` backend, its feed (`"nextendo"`, feed state `push`) and its hybrid were taken out. The tables below
+> describe the services that are left: OpenCourse World, the player's own server, and none (the built-in server); the
+> backend numbers are now ours 0, local-nex 1, ocw 2. The store still reads courses tagged `source = nextendo` that
+> split mode harvested while Nextendo ran (they keep their aliases and display codes); nothing adds more. Other
+> mentions of Nextendo below are this contract's history.
+
 TGRCode's archive (tgrcode.com/mm2) answered HTTP 502 for days (#131). It was where the mod's 100 Mario Challenge,
 and by default Course World and the Endless Challenge, got their courses. Since the first-start Online service page,
 players choose Nextendo Network, OpenCourse World (OCW) or their own server, and with the first two the mod answered
@@ -34,17 +41,16 @@ Challenge stay the service's exactly as today. The new **split mode** (`HyMode.p
 | Choice (settings) | Course World, Network Play | SMM2's Endless | 100 Mario run | 100 Mario's courses, in order |
 |---|---|---|---|---|
 | **OpenCourse World** (`backend=ocw`) | OCW | OCW (native; its reserve and file preload as today, plus GetObject answered from the preload cache, WP6a) | **split**: mod -> hub, kept on the device | the hub's OCW feed (public `/api/latest/courses` + `/level_data`, no login), files harvested from native play, then the pack (tiers below) |
-| **Nextendo** (`backend=nextendo`, `course_world=backend` or unset with `courses=` unset) | Nextendo | Nextendo (native, unchanged) | **split** | courses **harvested** from the player's own native play (every native GetObject file and native list result goes to the hub), then the pack. **No request of our own to Nextendo** in 0.7.20 |
 | **Own server** (`backend=ours`, `courses=server`) | mod -> the player's server | mod -> the player's server | mod -> the player's server | that server (unchanged; no hub, no pack) |
 | **None chosen** (`backend=ours`, `courses=local`) | mod -> hub | mod -> hub | mod -> hub | held courses, then the pack |
-| **Hybrid** (`nextendo` + `course_world=mod`, or `courses=` set) | Network Play Nextendo's, Course World the mod's | mod | mod | its `courses=` as today; with `tgrcode` or `local` the pack after it |
+| **Hybrid** (`local-nex` + `course_world=mod`: the offline test only) | Network Play the test server's, Course World the mod's | mod | mod | its `courses=` as today; with `tgrcode` or `local` the pack after it |
 | **TGRCode** (`courses=tgrcode`, hidden) | mod -> hub | mod -> hub | mod -> hub | `Chain(tgrcode, pack)` |
 | `challenge=service` (escape hatch, any service) | service | service | **none** (as before 0.7.20) | - |
 
 Players with `ruleset=smm2` (100 Mario turned off on the Mods tab) keep it off: split mode then answers nothing,
 because the 100 Mario part is never entered (`mod_hundred_offered` needs `ruleset=hundred`).
 
-Runs and bests of 100 Mario on Nextendo and OCW stay on the device (OWNER_DECISIONS 4): the hub's `endless.json` /
+Runs and bests of 100 Mario on OCW stay on the device (OWNER_DECISIONS 4): the hub's `endless.json` /
 `social.json`, as today for our server. Nothing of a 100 Mario run reaches the service.
 
 A change of service while the app runs moves 100 Mario's source at the next start (one hub per process, its feed
@@ -67,10 +73,8 @@ const char *hy_feed(int backend, HyMode m, const char *courses, const char *ocw_
 | ours (0) | any | any | as `hy_mode` (`part` never) |
 | local-nex (1) | `course_world=backend` | no | part (the leak test's setup) |
 | local-nex (1) | `mod` | - | hybrid as today |
-| nextendo (2) | `backend`, or unset with `courses=` unset (whatever `hundred=` says) | no | part |
-| nextendo (2) | `mod`, or `courses=` set without `course_world=backend` | - | hybrid as today |
-| ocw (3) | anything | no | part |
-| nextendo / ocw / local-nex | as above | yes | none (all the service's, no 100 Mario) |
+| ocw (2) | anything | no | part |
+| ocw / local-nex | as above | yes | none (all the service's, no 100 Mario) |
 
 `hy_mod_answers`: `world` -> true (unchanged). `part` -> `HY_RUN`: `hundred_part`; `HY_COURSE`: `hundred_part &&
 mod_course`; `HY_WORLD`: false. Neither -> false. Callers: `hundred_part = mod_hundred_rules()`, `mod_course =
@@ -84,7 +88,6 @@ to share with the service.
 | ours / hybrid, `courses=tgrcode` | `"tgrcode"` |
 | ours / hybrid, `courses=local` | `""` (no feed: held courses and the pack) |
 | ours / hybrid, `courses=server` | NULL: no hub |
-| nextendo, part | `"nextendo"` (push only) |
 | ocw, part | `"ocw:https://<domain>"`, or `"ocw:https://<domain>@<ip>"` when ocw-config.json has an `"ip"`; `""` when no domain is known. Never a token |
 | local-nex, part | `""` |
 | `challenge=service` | NULL |
@@ -106,7 +109,7 @@ Every wrapper the mod overrides, and who answers it while the player is in the 1
 | Pass (skip) 0x14ed5e0 | 112 | RUN | hub | never |
 | Suspend / Finish 0x14ed360 / 0x14ed4a0 | 113 / 114 | RUN | hub | never |
 | GetEndlessModeRank 0x14eddc0 | 116 | RUN | hub (`hundred_<d>` board) | never |
-| Search type 0xE 0x14d8550 | 79 | RUN | hub (`/next`) | **no native search** in 0.7.20 (no extra Nextendo or OCW requests) |
+| Search type 0xE 0x14d8550 | 79 | RUN | hub (`/next`) | **no native search** in 0.7.20 (no extra OCW requests) |
 | GetObject 0x14de010 | 25 + HTTP | COURSE | hub (`/api/courses/<code>/data`) | every dealt course is held |
 | GetCourses 0x14dbae0 | 70 | COURSE | hub | |
 | course list info 0x14ec0d0, id check 0x14f17a0, comments 0x14e8ec0 | - | COURSE | mod (empty, as today) | |
@@ -125,7 +128,7 @@ split mode, by the service's player id: `online.c` passes the id the service's o
 (`mod_set_backend_pid`, now also in split mode) to `supply_note_service_pid`, which sends `PUT /api/hub/me`. It is a
 secret: never logged; kept in the hub's memory only.
 
-**Harvest** (no request of its own): in split mode on Nextendo and OCW (`sr_harvest`), every native GetObject's file
+**Harvest** (no request of its own): in split mode on OCW (`sr_harvest`), every native GetObject's file
 goes to the hub (`PUT /api/remote/<source>/<data_id>/data`, on a host thread, after the game has its file), and every
 native list (`capture_list`, Course World lists) goes to it as candidates (`POST /api/endless/candidates`).
 
@@ -141,7 +144,7 @@ Mario run it sees no 109-116, no 79, no 70, no 142, no rating or play result for
 | 3,000,004 - about 40,000,000 | Nintendo's: TGRCode's, the pack's (the dataset ends at 35,899,543) |
 | 1,000,000,000 and up | OCW's uploads (1,000,073,490 seen) |
 | 0xC000_0000 and up (`ALIAS_BASE`) | aliases: a course whose own id can't be used |
-| unknown | Nextendo's (its codes are not Nintendo-format codes) |
+| unknown | Nextendo's, held from before #152 (its codes are not Nintendo-format codes) |
 
 Rules (WP2, `hub.rs` `game_id`, `lib.rs` `Store`):
 - Every held course has `Meta.source` (`local`, `tgrcode`, `archive`, `ocw`, `nextendo`), `Meta.src_id` (the source's
@@ -164,18 +167,18 @@ All need `Authorization: Bearer <token>` (401 without). WP0: 501 `{"error": "not
  "stock": {"easy": {"service": 37, "pack": 1430}, "normal": {...}, "expert": {...}, "super_expert": {...}},
  "pack": { ...as GET /api/pack... }}
 ```
-`feed`: `none|tgrcode|ocw|nextendo`; `feed_state`: `none|ok|slow|down|push`; `stock`: held, unplayed courses of the
+`feed`: `none|tgrcode|ocw`; `feed_state`: `none|ok|slow|down`; `stock`: held, unplayed courses of the
 100 Mario bands per difficulty (`service`: every source but the pack; `pack`: pack courses not dealt yet).
 
 **`POST /api/hub/warm?d=<easy|normal|expert|super_expert>&ruleset=<hundred|smm2>`** -> 202 `{"held_ahead": 10}`.
 Challenge Modes opened: queues `Job::Short(d)` below the low-water mark and makes the run's first batch (if a run is
 active) held, so the first course is instant.
 
-**`PUT /api/hub/me`** body `{"service": "nextendo"|"ocw", "pid": "<decimal>"}` -> 204. Kept in memory.
+**`PUT /api/hub/me`** body `{"service": "ocw", "pid": "<decimal>"}` -> 204. Kept in memory.
 
 **`POST /api/endless/candidates`** body
 ```json
-{"source": "nextendo", "courses": [{"data_id": 123456, "code": "<the service's code string>", "name": "...",
+{"source": "ocw", "courses": [{"data_id": 1000000123, "code": "<the service's code string>", "name": "...",
   "maker": "...", "maker_pid": "<decimal>", "style": 0, "theme": 2, "class": -1, "searched_d": -1,
   "plays": 40, "clears": 10, "attempts": 120, "likes": 3, "boos": 1, "uploaded": 1765000000}]}
 ```
@@ -185,11 +188,11 @@ ratings). A candidate is listed, not held: it is dealt only once its file is hel
 
 **`PUT /api/remote/<source>/<data_id>/data`** body: the game's file (0x5C000, decrypted with the key table found in
 the game, as TGRCode's) or the plain body (0x5BFC0) -> 200 `{"code": "...", "game_id": 123456, "known": false}`;
-422 not a course / can't decrypt; 400 an unknown source; 413 too large. Stored compressed in `server/cache/`; its
+422 not a course / can't decrypt; 400 an unknown source (`local`, and `nextendo` since #152); 413 too large. Stored compressed in `server/cache/`; its
 metadata from the candidate with that (source, data_id), else from the body (unrated).
 
 **`GET /api/endless/<d>/wants?ruleset=&source=`** -> 200 `{"search": 0, "files": [], "held_ahead": n}`. Reserved
-for the Nextendo in-flow requests (WP5, not in 0.7.20): always nothing to do.
+for in-flow requests (WP5, not in 0.7.20): always nothing to do.
 
 **`/api/endless/<d>/start`, `/next`** (existing): no new parameters (the feed and the pack's use are the hub's
 configuration). Each course object gains `"source"`, `"display_code"`, `"game_id"` and `"held": true`.
@@ -211,7 +214,7 @@ size starts or continues the download, a smaller one deletes pieces from the pla
 - Own uploads stay `courses/<code>.bin`, plain and uncompressed (a downgrade still reads them, CRITIQUE B9).
 - Every other source's course is `cache/<code>.z` (deflate of the plain body). Existing upstream `.bin` files are
   read as before and moved to `cache/` compressed the first time they are read.
-- Cap: `CACHE_CAP` = 3,000 courses each for `nextendo`, `ocw` and `archive`, least recently used out first; never one
+- Cap: `CACHE_CAP` = 3,000 courses each for `ocw`, `archive` and (held from before #152) `nextendo`, least recently used out first; never one
   in any run's queue, never the player's own, never `tgrcode` (they can't be fetched again).
 - iOS backup exclusion: `server/cache/` and `coursepack/` only (never `server/`: bests, own courses, the token).
 
@@ -236,8 +239,8 @@ dealt. The pack's courses are counted, not imported: one is imported into `cache
   Kept across restarts (it is the store).
 - Feed state of a pull source: **slow** after 2 slow answers in a row (a listing over 8 s, a course file over 20 s:
   OCW's healthy files took 5-6.3 s, #61) or busy (429); back to **ok** after 3 in time. **down** after 3 failures in a
-  row (no connection, timeout, 5xx) or failures only for 120 s; nothing asked for 300 s, then one probe. **push** for
-  Nextendo (never slow or down), **none** with no feed.
+  row (no connection, timeout, 5xx) or failures only for 120 s; nothing asked for 300 s, then one probe. **none**
+  with no feed.
 - The C side shows it (CHALLENGE COURSES row) and the notices (at most one every 5 minutes): "OpenCourse World isn't
   answering, so 100 Mario plays courses from your course pack."
 
@@ -377,7 +380,6 @@ Nothing in smm2mods.ini is rewritten; behaviour follows from `hy_mode_split` and
 
 | Settings | After |
 |---|---|
-| `backend=nextendo`, `course_world=backend` | split; 100 Mario appears (one notice) |
 | `backend=ocw` | split, feed `ocw:<domain>` |
 | `courses=tgrcode` | `Chain(tgrcode, pack)` |
 | `courses=local` | the pack added after held courses |
@@ -387,16 +389,14 @@ Nothing in smm2mods.ini is rewritten; behaviour follows from `hy_mode_split` and
 | existing `hundred_runs` | kept |
 
 The first-start page offers OpenCourse World first, marked recommended and pre-selected; its line: "SMM1's 100 Mario
-Challenge plays OpenCourse World's courses too; its runs stay on this device." Nextendo's: "...and SMM1's 100 Mario
-Challenge with courses from your own play and the course pack, kept on this device." Then the section
+Challenge plays OpenCourse World's courses too; its runs stay on this device." Then the section
 `OFFLINE COURSES (OPTIONAL)` with `COURSE PACK ◀ None ▶`.
 
 ## Not in this release
 
-- Nextendo in-flow searches and downloads with the player's account (design WP5 1-2; `/wants` stays empty), and
-  Detailed Search as a source.
-- Nextendo SMM2 Endless preload (design WP6b), and the spike that would decide it (WP-S).
-- Android's built-in server (design WP-A): no 100 Mario on Nextendo / OCW on Android in 0.7.20.
+- Detailed Search as a source. (Nextendo's in-flow searches and SMM2 Endless preload, design WP5 / WP6b, are off
+  the list: Nextendo Network shut down, #152.)
+- Android's built-in server (design WP-A): no 100 Mario on OCW on Android in 0.7.20.
 - The SMM2 Endless entry fallback to the hub (`mod_endless_ours_now` stays false), and the OCW login fallback.
 - A project-hosted pack, the pack builder tool (design WP8), parquet reads on the device, "Always" use of the pack.
 - Course pictures from the pack (Endless and 100 Mario don't use them).
@@ -496,7 +496,7 @@ it is changed here first.
 - **Owns:** `supply_rules.c` (all but `sr_harvest`); `course_pack.c` (all: the rows, the ini keys, the SDL
   background / foreground watch, free space, backup exclusion); `runtime/game_rows.h` `GameCoursePack` (its users);
   `runtime/ui/online_setup.mm`, `mods_page.mm`, `online_rows.mm` (the rows); `online_setup.c` and `online_rules.c`
-  (OCW first and pre-selected, the new texts; `OsChoice` order: `OS_OCW` before `OS_NEXTENDO`); `settings.c`
+  (OCW first and pre-selected, the new texts; `OsChoice` order: `OS_OCW` first); `settings.c`
   `mod_toggles` texts and `set()`'s `course_pack` keys; `runtime/platform/*.c` `plat_free_bytes` (iOS) and
   `plat_exclude_from_backup` (iOS); notices; DECISIONS / PROGRESS / `mods.md` / the third-party notices / README.
 - **Consumes:** I4 (stubs answer "no pack" until WP3 lands). **Provides:** everything the player sees.

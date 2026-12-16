@@ -60,9 +60,8 @@ so the benchmark plays through it. The starter runs `tools/bench.py` with the pa
      say. The mod's notice that its course server isn't responding is not shown in a run (`RECOMP_BENCH`,
      `games/smm2/mods/online_setup.c`). Left out of the run's environment when they are set:
      `LARECOMP_LAN_RELAY`, `LARECOMP_LAN_ROOM`, `LARECOMP_LAN_SLOT` (the virtual LAN), `RECOMP_EMBED_SERVER` (the
-     built-in server at boot), `RECOMP_NEXTENDO_SIGN_IN` (the Nextendo sign-in in the browser at start),
-     `RECOMP_OCW_CONFIG` and `RECOMP_MOD_PRELOAD_TEST_OCW` (OpenCourse World), which would go online, and
-     `RECOMP_NEXTENDO_API` (a local Nextendo test server only);
+     built-in server at boot), `RECOMP_OCW_CONFIG` and `RECOMP_MOD_PRELOAD_TEST_OCW` (OpenCourse World), which
+     would go online;
 
    and the game's output into `run<n>/smm2recomp.log` (the player's `smm2recomp.log` is left as it was). A run not
    over after `--timeout` seconds (900 by default) is stopped, with every process it started, and the report marks it;

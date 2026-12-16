@@ -186,7 +186,6 @@ static void boot(const char *root) {
                                                                     // the mods, which look at it - ocw.c)
     mods_boot();
     { extern void settings_load(void); settings_load(); }
-    { extern void online_sign_in_at_start(void); online_sign_in_at_start(); }  // (runtime/ui/online_rows.mm)
     kernel_init();
     dispatch_init();
 

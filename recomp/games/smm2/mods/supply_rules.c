@@ -98,7 +98,6 @@ void sr_refused_status(const char *status, unsigned refused, char *out, size_t c
 const char *sr_feed_name(const char *feed) {
     if (!feed || !*feed) return "This device";
     if (!strncmp(feed, "ocw:", 4) || !strcmp(feed, "ocw")) return "OpenCourse World";
-    if (!strcmp(feed, "nextendo")) return "Nextendo";
     if (!strcmp(feed, "tgrcode")) return "TGRCode";
     return "Your service";
 }
@@ -140,4 +139,4 @@ bool sr_split_notice_due(int challenge, const char *ruleset, const char *shown) 
 
 // (WP1) Only the services' own play: on ours or in hybrid every course came from the hub already, and local-nex is
 // the test server, whose courses are no one's.
-bool sr_harvest(int backend, HyMode m) { return m.part && !m.world && (backend == 2 || backend == 3); }
+bool sr_harvest(int backend, HyMode m) { return m.part && !m.world && backend == 2; }  // (2: ocw)

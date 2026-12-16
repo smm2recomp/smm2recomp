@@ -6,14 +6,12 @@
 
 HyMode hy_mode(int backend, bool hundred, const char *course_world, bool courses_set) {
     const char *cw = course_world ? course_world : "";
+    (void)courses_set;  // (it asked for hybrid with nextendo, which is gone: #152)
     HyMode none = {false, false, false, false}, hybrid = {true, false, true, false};
     switch (backend) {
     case 0: return (HyMode){hundred, hundred, false, false};          // ours: the mod's whole path, or nothing
     case 1: return !strcmp(cw, "mod") ? hybrid : none;          // local-nex: hybrid only when asked for (tests)
-    case 2:                                                     // nextendo: Course World theirs unless the mod's
-        if (!strcmp(cw, "backend")) return none;                //   (asked for, or a course source of its own set)
-        return !strcmp(cw, "mod") || courses_set ? hybrid : none;
-    case 3: return none;                                        // ocw: all of it is OCW's own, the mod answers none
+    case 2: return none;                                        // ocw: all of it is OCW's own, the mod answers none
     default: return none;
     }
 }
@@ -26,8 +24,7 @@ HyMode hy_mode_split(int backend, bool hundred, const char *course_world, bool c
     bool split;
     switch (backend) {
     case 1: split = !strcmp(cw, "backend"); break;                         // local-nex: asked for (the leak test)
-    case 2: split = !m.world && (!strcmp(cw, "backend") || !courses_set); break;  // nextendo: Course World theirs
-    case 3: split = true; break;                                           // ocw: always (it has no mod path)
+    case 2: split = true; break;                                           // ocw: always (it has no mod path)
     default: split = false;                                                // ours: the mod's whole path or nothing
     }
     if (split && !challenge_service) m.part = true;  // (challenge=service: all of it the service's, as before 0.7.20)
@@ -47,8 +44,7 @@ bool hy_mod_answers(HyMode m, HyKind kind, bool hundred_part, bool mod_course) {
 const char *hy_feed(int backend, HyMode m, const char *courses, const char *ocw_base, char *out, size_t cap) {
     const char *c = courses ? courses : "";
     if (m.part) {  // (the hub's feed follows the service, whatever courses= says)
-        if (backend == 2) snprintf(out, cap, "nextendo");  // (push only: the player's own native play)
-        else if (backend == 3 && ocw_base && *ocw_base) snprintf(out, cap, "ocw:%s", ocw_base);
+        if (backend == 2 && ocw_base && *ocw_base) snprintf(out, cap, "ocw:%s", ocw_base);
         else snprintf(out, cap, "%s", "");                // (no domain known, or local-nex: held courses and the pack)
         return out;
     }

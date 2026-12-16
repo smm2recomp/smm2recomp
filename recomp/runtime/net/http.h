@@ -1,5 +1,5 @@
-// A small blocking HTTP/1.1 client for mods that talk to a self-hosted server (http:// on a LAN or localhost) or to
-// nextendo.network (https://, TLS 1.2 with the certificate verified: see http.c). Portable: BSD sockets on macOS / Linux / iOS, Winsock on Windows. Each request opens its own connection
+// A small blocking HTTP/1.1 client for mods that talk to a self-hosted server (http:// on a LAN or localhost) or to a
+// public one (https://, TLS 1.2 with the certificate verified: see http.c). Portable: BSD sockets on macOS / Linux / iOS, Winsock on Windows. Each request opens its own connection
 // ("Connection: close"), so it is safe from any thread; calls block for at most the timeout given.
 #pragma once
 #include <stddef.h>

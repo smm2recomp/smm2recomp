@@ -23,19 +23,13 @@ static void mode_table(void) {
         {1, true, "", false, {0, 0, 0}},
         {1, true, "", true, {0, 0, 0}},        // local-nex: courses= alone doesn't make it hybrid (tests ask for it)
         {1, false, "mod", false, {1, 0, 1}},
-        // nextendo (2026-12-08): Course World is Nextendo's unless a course source of the mod's is set
-        {2, false, "", false, {0, 0, 0}},      // a new player's Nextendo: Course World from Nextendo, not TGRCode
-        {2, true, "", false, {0, 0, 0}},       // ... whatever hundred= says
-        {2, false, "", true, {1, 0, 1}},       // courses= set (#124's courses=tgrcode): hybrid, as before
-        {2, true, "mod", false, {1, 0, 1}},
-        {2, true, "mod", true, {1, 0, 1}},
-        {2, true, "backend", false, {0, 0, 0}},
-        {2, true, "backend", true, {0, 0, 0}},  // course_world=backend wins over courses=
-        {2, true, "bogus", false, {0, 0, 0}},  // (an unknown value counts as unset)
-        {2, true, "bogus", true, {1, 0, 1}},
-        {3, false, "", false, {0, 0, 0}},      // ocw: OCW answers all of Course World, the mod none
-        {3, true, "", true, {0, 0, 0}},        // ... whatever hundred= and courses= say
-        {3, true, "mod", true, {0, 0, 0}},     // ... and course_world= cannot ask the mod back in
+        {1, true, "bogus", false, {0, 0, 0}},  // (an unknown value counts as unset)
+        {2, false, "", false, {0, 0, 0}},      // ocw: OCW answers all of Course World, the mod none
+        {2, true, "", true, {0, 0, 0}},        // ... whatever hundred= and courses= say
+        {2, true, "mod", true, {0, 0, 0}},     // ... and course_world= cannot ask the mod back in
+        // (3 is no backend: nextendo was 2 and ocw 3 until Nextendo Network shut down, #152)
+        {3, true, "mod", true, {0, 0, 0}},
+        {3, true, "", true, {0, 0, 0}},
     };
     for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
         HyMode m = hy_mode(rows[i].backend, rows[i].hundred, rows[i].cw, rows[i].set);
@@ -48,11 +42,11 @@ static void mode_table(void) {
 
 // a NULL course_world counts as unset; an unknown backend number answers nothing
 static void mode_edges(void) {
-    HyMode m = hy_mode(2, false, NULL, false);
-    CHECK(!m.world && !m.login && !m.hybrid, "hy_mode(2, 0, NULL, 0) = {%d,%d,%d}, want {0,0,0}", m.world, m.login,
+    HyMode m = hy_mode(1, false, NULL, false);
+    CHECK(!m.world && !m.login && !m.hybrid, "hy_mode(1, 0, NULL, 0) = {%d,%d,%d}, want {0,0,0}", m.world, m.login,
           m.hybrid);
     m = hy_mode(2, false, NULL, true);
-    CHECK(m.world && !m.login && m.hybrid, "hy_mode(2, 0, NULL, 1) = {%d,%d,%d}, want {1,0,1}", m.world, m.login,
+    CHECK(!m.world && !m.login && !m.hybrid, "hy_mode(2, 0, NULL, 1) = {%d,%d,%d}, want {0,0,0}", m.world, m.login,
           m.hybrid);
     m = hy_mode(0, true, NULL, false);
     CHECK(m.world && m.login && !m.hybrid, "hy_mode(0, 1, NULL, 0) = {%d,%d,%d}, want {1,1,0}", m.world, m.login,
@@ -72,15 +66,11 @@ static void split_table(void) {
     static const struct { int backend; bool hundred; const char *cw; bool set, svc; HyMode want; } rows[] = {
         {0, true, "", false, false, {1, 1, 0, 0}},       // ours: as before (the mod's whole path)
         {0, false, "", false, false, {0, 0, 0, 0}},
-        {2, true, "backend", false, false, {0, 0, 0, 1}},  // Nextendo's Course World: split, 100 Mario the mod's
-        {2, false, "", false, false, {0, 0, 0, 1}},      // ... whatever hundred= says, course_world= unset too
-        {2, true, "", true, false, {1, 0, 1, 0}},        // courses= set: hybrid as before, no split
-        {2, true, "mod", false, false, {1, 0, 1, 0}},
-        {2, true, "backend", true, false, {0, 0, 0, 1}},  // course_world=backend wins over courses=
-        {2, true, "backend", false, true, {0, 0, 0, 0}},  // challenge=service: Challenge Modes all Nextendo's
-        {3, true, "", false, false, {0, 0, 0, 1}},       // ocw: split
-        {3, true, "mod", true, false, {0, 0, 0, 1}},     // ... course_world= / courses= can't ask the mod back in
-        {3, true, "", false, true, {0, 0, 0, 0}},        // ... challenge=service: all OCW's, as before 0.7.20
+        {2, true, "", false, false, {0, 0, 0, 1}},       // ocw: split
+        {2, false, "", false, false, {0, 0, 0, 1}},      // ... whatever hundred= says
+        {2, true, "mod", true, false, {0, 0, 0, 1}},     // ... course_world= / courses= can't ask the mod back in
+        {2, true, "", false, true, {0, 0, 0, 0}},        // ... challenge=service: all OCW's, as before 0.7.20
+        {3, true, "backend", false, false, {0, 0, 0, 0}},  // (no backend any more: nextendo's old rules are gone)
         {1, true, "backend", false, false, {0, 0, 0, 1}},  // local-nex + course_world=backend: split (the leak test)
         {1, true, "", false, false, {0, 0, 0, 0}},       // local-nex unset: as before
         {1, true, "mod", false, false, {1, 0, 1, 0}},
@@ -124,14 +114,14 @@ static void feeds(void) {
         {0, {1, 1, 0, 0}, "tgrcode", "", "tgrcode"},
         {0, {1, 1, 0, 0}, "local", "", ""},
         {0, {1, 1, 0, 0}, "server", "", NULL},             // the player's own server: no hub
-        {2, {0, 0, 0, 1}, "local", "", "nextendo"},        // split on Nextendo: push only
-        {2, {1, 0, 1, 0}, "tgrcode", "", "tgrcode"},       // hybrid: its courses= as before
-        {2, {1, 0, 1, 0}, "server", "", NULL},
-        {3, {0, 0, 0, 1}, "local", "https://opencourse.world", "ocw:https://opencourse.world"},
-        {3, {0, 0, 0, 1}, "local", "https://opencourse.world@203.0.113.7", "ocw:https://opencourse.world@203.0.113.7"},
-        {3, {0, 0, 0, 1}, "local", "", ""},                // no OCW domain known: the hub with the pack only
-        {3, {0, 0, 0, 0}, "local", "https://opencourse.world", NULL},  // challenge=service: no hub
+        {1, {1, 0, 1, 0}, "tgrcode", "", "tgrcode"},       // hybrid (local-nex, course_world=mod): its courses=
+        {1, {1, 0, 1, 0}, "server", "", NULL},
+        {2, {0, 0, 0, 1}, "local", "https://opencourse.world", "ocw:https://opencourse.world"},
+        {2, {0, 0, 0, 1}, "local", "https://opencourse.world@203.0.113.7", "ocw:https://opencourse.world@203.0.113.7"},
+        {2, {0, 0, 0, 1}, "local", "", ""},                // no OCW domain known: the hub with the pack only
+        {2, {0, 0, 0, 0}, "local", "https://opencourse.world", NULL},  // challenge=service: no hub
         {1, {0, 0, 0, 1}, "local", "", ""},                // local-nex split (tests): no feed
+        {3, {0, 0, 0, 1}, "local", "", ""},                // (no backend: never "nextendo" any more)
     };
     for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
         memset(out, 'x', sizeof out);
@@ -165,11 +155,11 @@ static void split_exclusive(void) {
 // NULL strings count as unset / unknown: courses NULL is "", an OCW base NULL is none known
 static void feed_edges(void) {
     char out[8];
-    const char *got = hy_feed(3, (HyMode){0, 0, 0, 1}, NULL, NULL, out, sizeof out);
-    CHECK(got && !strcmp(got, ""), "hy_feed(3, part, NULL, NULL) = %s, want \"\"", got ? got : "NULL");
+    const char *got = hy_feed(2, (HyMode){0, 0, 0, 1}, NULL, NULL, out, sizeof out);
+    CHECK(got && !strcmp(got, ""), "hy_feed(2, part, NULL, NULL) = %s, want \"\"", got ? got : "NULL");
     got = hy_feed(0, (HyMode){1, 1, 0, 0}, NULL, NULL, out, sizeof out);
     CHECK(!got, "hy_feed(0, world, NULL courses) = %s, want NULL (no courses= resolved: no hub)", got ? got : "NULL");
-    got = hy_feed(3, (HyMode){0, 0, 0, 1}, NULL, "https://a-very-long-domain.example", out, sizeof out);
+    got = hy_feed(2, (HyMode){0, 0, 0, 1}, NULL, "https://a-very-long-domain.example", out, sizeof out);
     CHECK(got && strlen(got) < sizeof out, "hy_feed: a feed longer than out must be cut, got %s", got ? got : "NULL");
 }
 

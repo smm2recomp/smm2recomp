@@ -63,14 +63,14 @@ void sr_space_text(uint64_t need, uint64_t free_bytes, char *out, size_t cap);
 // keeps saying what it does, and that the size didn't change): "Ready, 10,000 courses, 51 MB. No room for 25,000".
 void sr_refused_status(const char *status, unsigned refused, char *out, size_t cap);
 
-// A feed's name as the player knows it (hy_feed's answer): "OpenCourse World", "Nextendo", "TGRCode", "This device"
+// A feed's name as the player knows it (hy_feed's answer): "OpenCourse World", "TGRCode", "This device"
 // (no feed)
 const char *sr_feed_name(const char *feed);
 
 // The CHALLENGE COURSES row's value (feed: hy_feed's answer; feed_state: EMBED_FEED_*; ready: held unplayed courses of
-// the service for the difficulty shown, pack: the pack's): "OpenCourse World: 37 ready", "Nextendo: 12 ready",
-// "This device: 5 ready", "Course pack: 300 ready", "Not answering: course pack", "No courses yet"; a slow or silent
-// service with courses held: "TGRCode (slow): 3 ready", "Nextendo (not answering): 4 ready".
+// the service for the difficulty shown, pack: the pack's): "OpenCourse World: 37 ready", "This device: 5 ready",
+// "Course pack: 300 ready", "Not answering: course pack", "No courses yet"; a slow or silent service with courses
+// held: "TGRCode (slow): 3 ready", "OpenCourse World (not answering): 4 ready".
 void sr_supply_text(const char *feed, int feed_state, unsigned ready, unsigned pack, char *out, size_t cap);
 
 // A notice of this kind may show now (at most one every 5 minutes, as course_notice): updates *last_s when it says yes.
@@ -88,5 +88,5 @@ void sr_ready_notice(unsigned have, uint64_t bytes, char *out, size_t cap);
 bool sr_split_notice_due(int challenge, const char *ruleset, const char *shown);
 
 // A native course download (GetObject) or a native list's courses are kept for the hub (harvest): only in split mode
-// (m.part) with nextendo or ocw - never in hybrid / ours (the hub dealt those itself) and never with challenge=service.
+// (m.part) with ocw - never in hybrid / ours (the hub dealt those itself) and never with challenge=service.
 bool sr_harvest(int backend, HyMode m);
