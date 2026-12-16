@@ -917,11 +917,13 @@ void backend_present(NvnTexture *t) {
         float crop[4];  // uv origin and size
         widescreen_present_crop(total_frames, shape, crop, &vx, &vy, &vw, &vh);
         { extern void input_set_game_rect(double, double, double, double, double, double); input_set_game_rect(vx, vy, vw, vh, dw, dh); }
+        memcpy(g_shot_crop, crop, sizeof crop);  // (frame shots: the whole game image)
+        // Screen fit Fill / Zoom: touches took the whole image's rectangle; the part inside the window is drawn
+        output_clip_to_window(dw, dh, renderer_origin_lower_left(), &vx, &vy, &vw, &vh, crop);
         widescreen_set_factor((float)shape);
         renderer_set_scale((float)sx, (float)sy);
         VkCommandBuffer cb = vk_cmd();
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
-        memcpy(g_shot_crop, crop, sizeof crop);
         vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
         static long menu_at = -1;
         if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;

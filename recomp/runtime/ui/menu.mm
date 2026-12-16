@@ -787,6 +787,14 @@ static void tab_display(void) {
         g_settings.fullscreen = fs;
         g_want_fullscreen_apply.store(true);
     }
+    {   // (#151: the iPhone Duo's inner display, an iPad, a 16:10 Mac: runtime/nvn/output_scale.c)
+        const char *fits[] = {"Fit (bars)", "Zoom", "Fill (crop)"};
+        opt_choice("Screen fit", &g_settings.screen_fit, fits, N_FITS, FIT_FIT,
+                   "For screens that aren't 16:9 (iPad, the iPhone Duo's inner display, 16:10 Macs). Fit: the whole "
+                   "picture, with black bars. Fill: no bars - the picture is enlarged to cover the screen (never "
+                   "stretched) and its edges are cut off, so the HUD's corners and the Course Maker's side menus can "
+                   "be cut. Zoom: halfway between the two.");
+    }
     opt_toggle("Show FPS", &g_settings.show_fps, false, "Shows the frame rate in the top right corner.");
     opt_toggle("Show memory use", &g_settings.show_memory, false,
                "Shows how much memory the app uses in the top right corner, once a second (on iPad and iPhone also how "

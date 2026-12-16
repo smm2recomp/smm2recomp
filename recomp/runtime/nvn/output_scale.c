@@ -7,6 +7,12 @@
 //   .75x / .50x / .25x  of Match display (scaled up to the window - with MetalFX on macOS when chosen)
 //   Dynamic        Match display, lowered in steps while the GPU can't hold 60 fps and raised again when it can
 //                  (each change reallocates the render targets: a short hitch, so it changes rarely, with hysteresis)
+// Display tab "Screen fit" (g_settings.screen_fit), when the window isn't 16:9 (and the camera isn't widened):
+//   Fit   the whole 16:9 image, bars on two sides (default)
+//   Fill  scaled up until it covers the window, the overflow cropped: no bars, nothing stretched, but the edges of
+//         the image are lost - the HUD's corners and the Course Maker's side menus on a 4:3-ish screen (#151: the
+//         iPhone Duo's inner display, 2670x1878, loses 10% of the width on each side)
+//   Zoom  halfway between the two scales (half the bars, half the crop)
 // Test overrides: LARECOMP_SCALE=<f> (render height = 1080 x f), LARECOMP_WIDE_TEST=<f> (forced shape).
 #include <math.h>
 #include <stdlib.h>
@@ -83,6 +89,14 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
         else if (mode == RES_Q50) h *= 0.5;
     }
     h = fmax(h, 0.1);  // (.25x of a small window)
+    // Screen fit: how far past Fit the image is scaled (1 = Fit; Fill = the scale that covers the window)
+    double zoom = 1.0;
+    if (!reshape && wide_test <= 0 && g_settings.screen_fit != FIT_FIT && fit > 0) {
+        double cover = fmax(dw / 1920.0, dh / 1080.0) / fit;
+        zoom = g_settings.screen_fit == FIT_FILL ? cover : 1.0 + (cover - 1.0) / 2.0;
+        if (zoom < 1.001) zoom = 1.0;  // (a 16:9 window: nothing to fill)
+    }
+    if (forced <= 0 && !(mode >= 1 && mode <= 8)) h *= zoom;  // Match display & co.: sharp at the zoomed size
     double sx = h * shape, sy = h;
     double cap = fmin(MAX_TEX / (1920.0 * sx), MAX_TEX / (1080.0 * sy));
     if (cap < 1.0) { sx *= cap; sy *= cap; }
@@ -96,7 +110,7 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     // (A true 1.333 can't keep the 1600x900 targets whole.) Reshaped screens (the iPad, ultrawides) keep rounding
     // down: there it is a performance choice.
     if (forced <= 0) {
-        bool nearest = mode == RES_MATCH && !reshape;
+        bool nearest = mode == RES_MATCH && !reshape && zoom == 1.0;
         double rx = (nearest ? round(sx * 5.0) : floor(sx * 5.0 + 1e-6)) / 5.0;
         double ry = (nearest ? round(sy * 5.0) : floor(sy * 5.0 + 1e-6)) / 5.0;
         if (1920.0 * rx > MAX_TEX || 1080.0 * ry > MAX_TEX)  // (rounded up past the texture limit: down after all)
@@ -108,10 +122,21 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     g_last[0] = 1920.0 * sx, g_last[1] = 1080.0 * sy, g_last[2] = dw, g_last[3] = dh;
     // where the image goes in the window: fills it when reshaped, else a fitted 16:9 box
     if (reshape) { o->vw = dw; o->vh = dh; }
-    else { o->vw = 1920.0 * fit; o->vh = 1080.0 * fit; }
+    else { o->vw = 1920.0 * fit * zoom; o->vh = 1080.0 * fit * zoom; }
     if (wide_test > 0) {
         double f2 = fmin(dw / (1920.0 * wide_test), dh / 1080.0);
         o->vw = 1920.0 * wide_test * f2; o->vh = 1080.0 * f2;
     }
     o->vx = (dw - o->vw) / 2; o->vy = (dh - o->vh) / 2;
+}
+
+void output_clip_to_window(double dw, double dh, bool flip, double *vx, double *vy, double *vw, double *vh, float crop[4]) {
+    if (*vw <= 0 || *vh <= 0) return;
+    double x0 = fmax(*vx, 0), y0 = fmax(*vy, 0), x1 = fmin(*vx + *vw, dw), y1 = fmin(*vy + *vh, dh);
+    if (x0 <= *vx && y0 <= *vy && x1 >= *vx + *vw && y1 >= *vy + *vh) return;  // (inside the window: as it is)
+    if (x1 <= x0 || y1 <= y0) return;
+    double ux = (x0 - *vx) / *vw, uy = (flip ? *vy + *vh - y1 : y0 - *vy) / *vh, uw = (x1 - x0) / *vw, uh = (y1 - y0) / *vh;
+    crop[0] += (float)(ux * crop[2]), crop[1] += (float)(uy * crop[3]);
+    crop[2] = (float)(uw * crop[2]), crop[3] = (float)(uh * crop[3]);
+    *vx = x0, *vy = y0, *vw = x1 - x0, *vh = y1 - y0;
 }

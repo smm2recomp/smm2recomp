@@ -1405,6 +1405,9 @@ void backend_present(NvnTexture *t) {
         float crop[4];  // uv origin and size
         widescreen_present_crop(total_frames, shape, crop, &vx, &vy, &vw, &vh);
         { extern void input_set_game_rect(double, double, double, double, double, double); input_set_game_rect(vx, vy, vw, vh, dw, dh); }
+        const float shot_crop[4] = {crop[0], crop[1], crop[2], crop[3]};  // (frame shots: the whole game image)
+        // Screen fit Fill / Zoom: touches took the whole image's rectangle; the part inside the window is drawn
+        output_clip_to_window(dw, dh, renderer_origin_lower_left(), &vx, &vy, &vw, &vh, crop);
         widescreen_set_factor((float)shape);
         {   // (diagnostics) log output scale / drawable changes
             static double psx, psy, pdw, pdh;
@@ -1430,6 +1433,7 @@ void backend_present(NvnTexture *t) {
         // the game image into a window-sized image (the drawable, or frame generation's): also the frame replay's
         // in-between image, by the same steps, so the two look alike
         const float cr0 = crop[0], cr1 = crop[1], cr2 = crop[2], cr3 = crop[3];  // (a block can't take the array)
+        const float sc0 = shot_crop[0], sc1 = shot_crop[1], sc2 = shot_crop[2], sc3 = shot_crop[3];
         struct { float m[12]; } cf;  // the colour filter (color_filter.h; a block takes a struct)
         const bool cf_on = renderer_color_filter(cf.m) && present_filter_pipe;
         void (^draw_game)(id<MTLCommandBuffer>, id<MTLTexture>) = ^(id<MTLCommandBuffer> cb, id<MTLTexture> dst) {
@@ -1471,7 +1475,7 @@ void backend_present(NvnTexture *t) {
             [enc setRenderPipelineState:cf_on ? present_filter_pipe : present_pipe];
             if (cf_on) [enc setFragmentBytes:cf.m length:sizeof cf.m atIndex:2];
             float pv[8] = {flip, 0, 0, 0, cr0, cr1, cr2, cr3};
-            g_shot_crop[0] = cr0, g_shot_crop[1] = cr1, g_shot_crop[2] = cr2, g_shot_crop[3] = cr3;
+            g_shot_crop[0] = sc0, g_shot_crop[1] = sc1, g_shot_crop[2] = sc2, g_shot_crop[3] = sc3;
             [enc setVertexBytes:pv length:sizeof pv atIndex:0];
             [enc setFragmentBytes:present_solid length:sizeof present_solid atIndex:1];
             [enc setFragmentTexture:src atIndex:0];

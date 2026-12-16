@@ -1117,6 +1117,22 @@ static void settings_card(float s, SDL_Window *win) {
             settings_save();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fills the screen. Also F11 (Cmd+Ctrl+F on a Mac) in the game.");
+        {   // (as the menu's Display tab: the 16:9 image on an iPad, the iPhone Duo's inner display, a 16:10 Mac; #151)
+            static const char *fits[] = {"Fit (bars)", "Zoom", "Fill (crop)"};
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Screen fit");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            int fit = g_settings.screen_fit >= 0 && g_settings.screen_fit < N_FITS ? g_settings.screen_fit : FIT_FIT;
+            if (ImGui::Combo("##screenfit", &fit, fits, N_FITS)) {
+                g_settings.screen_fit = fit;
+                settings_save();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("For screens that aren't 16:9. Fit: the whole picture, with black bars. Fill: no bars - "
+                                  "the picture is enlarged to cover the screen (never stretched) and its edges are cut "
+                                  "off, so the HUD's corners and the Course Maker's side menus can be cut. Zoom: halfway.");
+        }
 #ifndef __APPLE__  // (Vulkan's present mode, as the menu's Video tab: Metal has no such choice)
         static const char *pacing[] = {"Low latency", "V-Sync"};
         ImGui::AlignTextToFramePadding();
