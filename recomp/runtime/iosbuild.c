@@ -167,25 +167,20 @@ static bool copy_file(const char *src, const char *dst) { return copyfile(src, d
 // them: a meta/meta.xml with Super Mario Maker's title id next to content/ (runtime/smm1_dump.h). Each one's meta/
 // and content/ go into the app's data/smm1/<n>/ (code/ is never read); runtime/paths.c links data/smm1 into
 // Documents, where smm1_data.c looks. About 1.2 GB with the update.
-static bool smm1_title(const char *dir) { return smm1_title_version(dir) >= 0; }
 static bool g_smm1_disc_image;  // no title in the chosen folder, but an encrypted disc image (said in the log)
+struct Smm1Out { char (*out)[1100]; int n; };
+static void smm1_found(const char *dir, int version, void *u) {
+    (void)version;
+    struct Smm1Out *o = u;
+    if (o->n >= 8) return;
+    for (int i = 0; i < o->n; i++)
+        if (!strcmp(o->out[i], dir)) return;
+    snprintf(o->out[o->n++], 1100, "%s", dir);
+}
 static void smm1_find(const char *dir, int depth, char (*out)[1100], int *nout) {
-    if (*nout >= 8) return;
-    for (int i = 0; i < *nout; i++)
-        if (!strcmp(out[i], dir)) return;
-    if (smm1_title(dir)) { snprintf(out[(*nout)++], 1100, "%s", dir); return; }
-    if (depth <= 0) return;
-    DIR *d = opendir(dir);
-    if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
-        char sub[1100];
-        struct stat st;
-        snprintf(sub, sizeof sub, "%s/%s", dir, e->d_name);
-        if (stat(sub, &st) == 0 && S_ISDIR(st.st_mode)) smm1_find(sub, depth - 1, out, nout);
-    }
-    closedir(d);
+    struct Smm1Out o = {out, *nout};
+    smm1_scan_titles(dir, depth, smm1_found, &o);
+    *nout = o.n;
 }
 static int smm1_titles(const char *data_root, char (*out)[1100]) {
     int nout = 0;
@@ -209,7 +204,8 @@ static int smm1_titles(const char *data_root, char (*out)[1100]) {
         if (e) *e = 0;
         int had = nout;
         smm1_find(s, 3, out, &nout);
-        if (nout == had && smm1_has_disc_image(s, 3)) g_smm1_disc_image = true;
+        const char *none = smm1_none_text(s, nout - had);
+        if (none && !strcmp(none, SMM1_DISC_IMAGE_TEXT)) g_smm1_disc_image = true;
     }
     char own[1100];
     snprintf(own, sizeof own, "%s/smm1", data_root);  // (a dump put in the data folder itself)

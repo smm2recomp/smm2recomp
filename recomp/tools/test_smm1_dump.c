@@ -2,6 +2,7 @@
 // decrypted title is found, and a folder with only an encrypted disc image (.wux / .wud) is told apart. Temp folders
 // with an empty dummy .wux and a made-up meta.xml only: no game files.
 // usage: make test-smm1-dump
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,12 +85,66 @@ static void test_titles(void) {
     CHECK("a folder of titles has no disc image", !smm1_has_disc_image(path("dump"), 3));
 }
 
+static void count(const char *dir, int version, void *u) { (void)dir, (void)version, ++*(int *)u; }
+static int titles(const char *rel, int depth) {
+    int n = 0, r = smm1_scan_titles(path(rel), depth, count, &n);
+    return r == n ? n : -100;
+}
+static bool says(const char *rel, const char *text) {
+    const char *t = smm1_none_text(path(rel), titles(rel, 3));
+    return text ? t && !strcmp(t, text) : !t;
+}
+
+// What the setup screen says of the folder chosen (and the iPhone build logs): the cases the player can meet
+static void test_chosen_folder(void) {
+    title("case/decrypted/Super Mario Maker [0005000010101D00]/base", "000500001018DC00", 0);
+    title("case/decrypted/Super Mario Maker [0005000010101D00]/update", "0005000E1018DC00", 208);
+    mkdirs("case/decrypted/Super Mario Maker [0005000010101D00]/base/code");
+    CHECK("decrypted layout: both titles", titles("case/decrypted", 3) == 2);
+    CHECK("decrypted layout: found, nothing to say", says("case/decrypted", NULL));
+    mkdirs("case/wux_only");
+    write_file("case/wux_only/Super Mario Maker.wux", "");
+    CHECK("only a .wux: no title", titles("case/wux_only", 3) == 0);
+    CHECK("only a .wux: the disc image text", says("case/wux_only", SMM1_DISC_IMAGE_TEXT));
+    mkdirs("case/wud_only/disc");
+    write_file("case/wud_only/disc/game.wud", "");
+    CHECK("a .wud: the disc image text", says("case/wud_only", SMM1_DISC_IMAGE_TEXT));
+    mkdirs("case/empty");
+    CHECK("empty folder: no title text", says("case/empty", SMM1_NO_TITLE_TEXT));
+    mkdirs("case/other");
+    write_file("case/other/readme.txt", "");
+    CHECK("other files only: no title text", says("case/other", SMM1_NO_TITLE_TEXT));
+    title("case/both/decrypted", "000500001018DC00", 0);
+    write_file("case/both/Super Mario Maker.wux", "");
+    CHECK("disc image beside a decrypted title: the title", titles("case/both", 3) == 1);
+    CHECK("disc image beside a decrypted title: decrypted wins", says("case/both", NULL));
+    CHECK("missing folder: no title text", says("case/nope", SMM1_NO_TITLE_TEXT));
+}
+
+// The title scan as before: three folders down and no further, a title's own folders not looked into, tags any case
+static void test_scan(void) {
+    title("depth/a/b/c", "000500001018DC00", 0);
+    CHECK("three folders down: found", titles("depth", 3) == 1);
+    CHECK("four folders down: not", titles("depth", 2) == 0);
+    title("nested", "000500001018DC00", 0);
+    title("nested/content/inner", "000500001018DD00", 0);
+    CHECK("a title's folders aren't looked into", titles("nested", 3) == 1);
+    title("dlc", "0005000C1014B700", 3);
+    CHECK("DLC id", smm1_title_version(path("dlc")) == 3);
+    mkdirs("upper/content");
+    mkdirs("upper/meta");
+    write_file("upper/meta/meta.xml", "<TITLE_VERSION>48</TITLE_VERSION><TITLE_ID>000500001018dd00</TITLE_ID>");
+    CHECK("tags in capitals (the setup screen read them so)", smm1_title_version(path("upper")) == 48);
+}
+
 int main(void) {
     snprintf(g_root, sizeof g_root, "%s/test_smm1_dump.XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
     if (!mkdtemp(g_root)) { perror("mkdtemp"); return 1; }
     test_names();
     test_disc_image();
     test_titles();
+    test_chosen_folder();
+    test_scan();
     char cmd[400];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_root);
     if (system(cmd) != 0) printf("couldn't remove %s\n", g_root);

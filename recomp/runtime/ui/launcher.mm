@@ -368,27 +368,12 @@ static Check check_firmware(const std::string &p) {
 }
 
 // SMM1 (Wii U): decrypted titles - meta/meta.xml with Super Mario Maker's title id next to content/ (runtime/smm1_dump.h)
-static void smm1_scan(const std::string &dir, int depth, std::vector<int> &versions) {
-    int ver = smm1_title_version(dir.c_str());
-    if (ver >= 0) { versions.push_back(ver); return; }
-    if (depth <= 0) return;
-    DIR *d = opendir(dir.c_str());
-    if (!d) return;
-    std::vector<std::string> sub;
-    while (struct dirent *e = readdir(d))
-        if (e->d_name[0] != '.' && dir_exists(dir + SEP + e->d_name)) sub.push_back(dir + SEP + e->d_name);
-    closedir(d);
-    for (auto &s : sub) smm1_scan(s, depth - 1, versions);
-}
 static Check check_smm1(const std::string &p) {
     Check c;
     if (p.empty()) { c.ok = true; c.text = "optional"; return c; }
     std::vector<int> v;
-    smm1_scan(p, 3, v);
-    if (v.empty()) {  // (a disc image is looked for only then: a folder of titles never pays for it)
-        c.text = smm1_has_disc_image(p.c_str(), 3) ? SMM1_DISC_IMAGE_TEXT : "no decrypted Super Mario Maker (Wii U) title found here";
-        return c;
-    }
+    smm1_scan_titles(p.c_str(), 3, [](const char *, int ver, void *u) { ((std::vector<int> *)u)->push_back(ver); }, &v);
+    if (const char *none = smm1_none_text(p.c_str(), (int)v.size())) { c.text = none; return c; }  // (a disc image?)
     c.ok = true;
     c.text = "found: ";
     for (size_t i = 0; i < v.size(); i++) c.text += (i ? ", v" : "v") + std::to_string(v[i]);
