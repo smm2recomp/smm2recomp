@@ -54,7 +54,8 @@ typedef struct {
     bool show_fps;
     bool show_memory;  // the app's memory use in the corner (menu.mm, platform.h plat_memory_used)
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
-    bool menu_ab_swap;   // a controller's A and B trade places in the game's menus, not in play (#84): runtime/hle/input.c
+    bool menu_ab_swap;   // a controller's A and B trade places in the game's menus, not in play (#84; SMM2's title
+                         // screen counts as a menu, #155): runtime/hle/input.c
     bool pads_from_p2;   // every controller is player 2, 3, 4 (the keyboard / on-screen controls stay player 1):
                          // runtime/hle/input.c
     int stick_deadzone_l;  // a controller's left stick reads 0 within this much of its centre, percent of a full tilt
