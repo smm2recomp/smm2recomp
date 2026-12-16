@@ -3433,26 +3433,32 @@ static void draw(CmdRec *r, bool indexed) {
         for (int i = 0; i < pr->fi->ntex && i < 64; i++)
             if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
         extern bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash);
-        if (!reads_reshaped && widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash)) box_16_9();
-        if (getenv("NV_DUMP") && g_cur_vs_hash == 0x339c0a26cf48a81cull) {  // TEMP
+        bool boxed_ = !reads_reshaped && widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash);
+        if (boxed_) box_16_9();
+        if (boxed_ && getenv("NV_DUMP")) {  // TEMP
             extern uint64_t renderer_present_count(void);
-            static uint64_t lf; static int n;
-            if (renderer_present_count() != lf) { lf = renderer_present_count(); n = 0; }
-            if (lf % 20 == 0 && lf > 600 && n++ < 12) {
-                LOG("[nvdump] frame %llu fs %llx count %llu rt %ux%u vp %.0f,%.0f %.0fx%.0f\n", (unsigned long long)lf,
-                    (unsigned long long)g_cur_fs_hash, r->x[2], st.rt.color[0]->width, st.rt.color[0]->height,
-                    st.viewport[0][0], st.viewport[0][1], st.viewport[0][2], st.viewport[0][3]);
-                for (int b = 0; b < 1; b++) if (st.ubuf[0][b].addr && st.ubuf[0][b].size >= 16) {
-                    const float *u = (const float *)(uintptr_t)st.ubuf[0][b].addr;
-                    LOG("[nvdump]  vub%d size %u:", b, (unsigned)st.ubuf[0][b].size);
-                    for (int i = 16; i < 140 && i * 4 < (int)st.ubuf[0][b].size; i++) LOG(" %g", u[i]);
-                    LOG("\n");
+            static uint64_t seen[4096]; static int ns;
+            const float *u = st.ubuf[0][0].addr && st.ubuf[0][0].size >= 560 ? (const float *)(uintptr_t)st.ubuf[0][0].addr : NULL;
+            float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+            if (u) {
+                float W = u[132], Hh = u[133], ox = u[134], oy = u[135];
+                float cx[4] = {ox, ox + W, ox, ox + W}, cy[4] = {oy, oy, oy - Hh, oy - Hh};
+                x0 = y0 = 1e9f; x1 = y1 = -1e9f;
+                for (int i = 0; i < 4; i++) {
+                    float X = u[16] * cx[i] + u[17] * cy[i] + u[19], Y = u[20] * cx[i] + u[21] * cy[i] + u[23];
+                    x0 = fminf(x0, X), x1 = fmaxf(x1, X), y0 = fminf(y0, Y), y1 = fmaxf(y1, Y);
                 }
-                if (st.ubuf[1][0].addr) { const float *u = (const float *)(uintptr_t)st.ubuf[1][0].addr;
-                    LOG("[nvdump]  fub0 size %u:", (unsigned)st.ubuf[1][0].size);
-                    for (int i = 0; i < 24 && i * 4 < (int)st.ubuf[1][0].size; i++) LOG(" %g", u[i]);
-                    LOG("\n"); }
             }
+            bool big = u && (x0 < -641 || x1 > 641 || y0 < -361 || y1 > 361);
+            bool full = u && x0 <= -639 && x1 >= 639 && y0 <= -359 && y1 >= 359;
+            uint64_t key = g_cur_vs_hash ^ (g_cur_fs_hash * 3) ^ (uint64_t)big * 77 ^ (uint64_t)full * 1313;
+            bool f = false; for (int i = 0; i < ns && !f; i++) f = seen[i] == key;
+            if ((!f || (big && renderer_present_count() % 30 == 0)) && ns < 4096) { if (!f) seen[ns++] = key;
+                LOG("[nvdump] frame %llu vs %llx fs %llx ub0 %u ntex %d", (unsigned long long)renderer_present_count(), (unsigned long long)g_cur_vs_hash,
+                    (unsigned long long)g_cur_fs_hash, (unsigned)st.ubuf[0][0].size, pr->fi->ntex);
+                if (u) LOG(" rect %.0f,%.0f..%.0f,%.0f%s%s P %g %g %g %g / %g %g %g %g", x0, y0, x1, y1, big ? " BIG" : "", full ? " FULL" : "",
+                           u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7]);
+                LOG("\n"); }
         }
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)

@@ -1,3 +1,5 @@
+> **PAUSED 2026-12-16 ~22:30 by the owner:** helper stopped mid stage 3 (was checking death-sequence shots). Uncommitted: recomp/runtime/nvn/renderer.m (run check.sh, review, commit). Last commit 31df7d26.
+
 # RESUME NOTE (implementation, branch feat/native-aspect) - keep this block updated
 
 - **Stage:** 1 DONE, 2 DONE (commits 06f07655 3D hooks, daee5fad locks per owner + scene-copy panes). Stage 3
