@@ -5,8 +5,8 @@
 // Owner, 2026-12-08 (#131, #124): TGRCode's archive (tgrcode.com/mm2, a third-party service) answered 502 on every
 // endpoint for days while it was the course source of every new player, so their Course World, Endless Challenge and
 // 100 Mario had no courses. TGRCode is no default any more (settings.c: courses= unset is this device's own courses);
-// at the first start the player chooses: Nextendo Network (recommended), OpenCourse World, TGRCode's archive, or a
-// course server of their own - or keeps what they had (a player from before the page), or "Later". The rules are
+// at the first start the player chooses: OpenCourse World (recommended) or a course server of their own (Nextendo
+// Network and TGRCode's archive were offered at first too) - or keeps what they had (a player from before the page), or "Later". The rules are
 // online_rules.c's (tested on their own); this file applies them to smm2mods.ini, the network settings
 // (runtime/net/netcfg.h) and the mod's settings in memory (settings.c).
 //
@@ -15,9 +15,12 @@
 // RECOMP_MOD_COURSES=tgrcode). Such a player keeps it, and "Keep what I have" says what that is. The code of the
 // choice stays (OS_TGRCODE, after the page's choices), so it can come back.
 //
-// 0.7.20 (owner, 2026-12-08; recomp/docs/course-supply.md): OpenCourse World is the recommended, pre-selected choice
-// (about 70,000 courses against Nextendo's about 1,600), and with OCW or Nextendo Challenge Modes has SMM1's 100 Mario
-// Challenge too, kept on the device (split mode). The page's "OFFLINE COURSES (OPTIONAL)" section is the course pack's
+// 0.7.20 (owner, 2026-12-08; recomp/docs/course-supply.md): OpenCourse World is the recommended, pre-selected choice,
+// and with OCW Challenge Modes has SMM1's 100 Mario Challenge too, kept on the device (split mode).
+//
+// Nextendo Network shut down for good in December 2026 (#152) and is no choice any more. A player who had chosen it
+// (online_setup=nextendo, backend=nextendo) gets the page again at the next start, OpenCourse World pre-selected, with
+// a line at its top saying why (settings.c rewrites those settings; until a choice the session runs as ours). The page's "OFFLINE COURSES (OPTIONAL)" section is the course pack's
 // (course_pack.c). The course notices share one pace (course_notice: at most one every 5 minutes).
 #include <pthread.h>
 #include <stdio.h>
@@ -33,7 +36,6 @@
 #include "../../../runtime/game_rows.h"
 #include "../../../runtime/net/http.h"
 #include "../../../runtime/net/netcfg.h"
-#include "../../../runtime/net/nextendo.h"
 
 extern void menu_notice(const char *text, double seconds);  // runtime/ui/menu.mm
 extern bool menu_input_captured(void);                      // ... the menu is up (its notice line isn't drawn then)
@@ -182,10 +184,14 @@ static bool scripted(void) {  // (a test's input or a replay: the page would sit
     return false;
 }
 
-bool game_online_setup_due(void) {
+bool online_setup_page_due(void) {
     mod_settings_load();
     bool env_chose = getenv("RECOMP_NET_BACKEND") || getenv("RECOMP_MOD_COURSES");
-    bool due = os_page_due(g_mod.online_setup, scripted(), env_chose, getenv("RECOMP_ONLINE_SETUP"));
+    return os_page_due(g_mod.online_setup, scripted(), env_chose, getenv("RECOMP_ONLINE_SETUP"));
+}
+
+bool game_online_setup_due(void) {
+    bool due = online_setup_page_due();
     LOG("[mod] online setup: %s (online_setup=%s%s)\n", due ? "the page shows" : "not shown",
         g_mod.online_setup[0] ? g_mod.online_setup : "unset", os_existing_player(g_mod.ini_found, g_mod.online_setup) ?
         ", a player from before the page" : "");
@@ -195,7 +201,6 @@ bool game_online_setup_due(void) {
 
 static char g_server[256], g_token[160];  // the own-server choice's fields
 static bool g_fields_read;
-static int g_pending = -2;  // Nextendo chosen before signing in: the backend is set once the account is there
 static char g_saved_courses[16];  // courses= as chosen on the page (the running source may wait for a restart)
 
 static void read_fields(void) {
@@ -218,16 +223,12 @@ static void read_fields(void) {
 // (setup_card.c), so both say the same
 const char *const os_page_label[OS_PAGE_COUNT] = {
     [OS_OCW] = "OpenCourse World (recommended)",
-    [OS_NEXTENDO] = "Nextendo Network",
     [OS_SERVER] = "My own course server",
 };
 const char *const os_page_line[OS_PAGE_COUNT] = {
     [OS_OCW] = "A community Course World with about 70,000 courses; needs its domain and your token from "
                "opencourse.world. SMM1's 100 Mario Challenge plays OpenCourse World's courses too; its runs stay on "
                "this device.",
-    [OS_NEXTENDO] = "Course World, the Endless Challenge and Network Play on Nextendo's community servers, with a free "
-                    "account, and SMM1's 100 Mario Challenge with courses from your own play and the course pack, kept "
-                    "on this device.",
     [OS_SERVER] = "Advanced: a course server you run yourself (its address and your token).",
 };
 
@@ -241,17 +242,7 @@ bool game_online_setup(GameOnlineSetup *out) {
     read_fields();
     // (again once its answer is two minutes old, while the page is open; only for a player who uses it)
     if (os_probe_tgrcode(g_mod.courses)) tgr_probe(false);
-    // (Nextendo chosen before signing in: the backend goes to Nextendo once the account is there, so the page's
-    // "Restart the game now" appears - net_backend_select refuses Nextendo without an account)
-    if (g_pending == OS_NEXTENDO && nextendo_signed_in() && net_backend_setting() != NET_BACKEND_NEXTENDO)
-        net_backend_select(NET_BACKEND_NEXTENDO), g_pending = -2;
-
-    static char nx_status[120], ocw_status[80], srv_status[300], kept[300];
-    NxStatus nx;
-    nextendo_status(&nx);
-    if (nx.state == NX_SIGNED_IN) snprintf(nx_status, sizeof nx_status, "Signed in as %s.", nx.username[0] ? nx.username : "you");
-    else if (nx.state == NX_WAITING_BROWSER) snprintf(nx_status, sizeof nx_status, "Waiting for the sign-in in your browser...");
-    else snprintf(nx_status, sizeof nx_status, "Not signed in yet.");
+    static char ocw_status[80], srv_status[300], kept[300];
     snprintf(ocw_status, sizeof ocw_status, "%s", ocw_configured() ? "Domain and token set." : "");
     if (g_server[0]) snprintf(srv_status, sizeof srv_status, "%s", g_server);
     else srv_status[0] = 0;
@@ -265,22 +256,13 @@ bool game_online_setup(GameOnlineSetup *out) {
         "Endless Challenge on OpenCourse World, and SMM1's 100 Mario Challenge with OpenCourse World's courses (read "
         "from its public course list, without your token), played and kept on this device: its runs and bests aren't "
         "sent to OpenCourse World.\n\nTakes effect when the game starts again.",
-        ocw_status, false, false};
-    c[OS_NEXTENDO] = (GameOnlineChoice){
-        os_page_label[OS_NEXTENDO], os_page_line[OS_NEXTENDO],
-        "Nextendo Network runs community servers for Super Mario Maker 2: Course World (search, uploads, likes), the "
-        "Endless Challenge and Network Play (online co-op and versus) are all theirs. It needs a free Nextendo "
-        "account: sign in below (in your browser; the game never sees your password).\n\nChallenge Modes has both: "
-        "SMM2's Endless Challenge on Nextendo, and SMM1's 100 Mario Challenge with the courses you download while you "
-        "play Course World and the course pack below, kept on this device (its runs aren't sent to Nextendo, and the "
-        "game makes no requests of its own to Nextendo for it).\n\nTakes effect when the game starts again.",
-        nx_status, false, true};
+        ocw_status, false};
     c[OS_SERVER] = (GameOnlineChoice){
         os_page_label[OS_SERVER], os_page_line[OS_SERVER],
         "A course server of your own (mmk server, docs/self-hosting.md): its address (http://...) and your account's "
         "token (mmk register), below. Course World, the Endless Challenge and 100 Mario play its courses (the course "
         "pack isn't used with it). No Network Play.",
-        srv_status, false, false};
+        srv_status, false};
 
     out->n = OS_PAGE_COUNT;
     out->c = c;
@@ -292,6 +274,9 @@ bool game_online_setup(GameOnlineSetup *out) {
     out->keep = os_keep_offered(g_mod.ini_found, g_mod.online_setup, now);
     out->answered = g_mod.online_setup[0] && strcmp(g_mod.online_setup, "later") && strcmp(g_mod.online_setup, "never");
     out->pick = os_preselect(out->keep, out->current);
+    // (the settings named Nextendo Network until this start: say why the page is back)
+    out->notice = net_backend_retired() ? "Nextendo Network has shut down for good, so it can't be your online service "
+                                          "any more. Choose another one: OpenCourse World is recommended." : NULL;
     // "Keep what I have": what the player's settings meant before the page (os_keep_writes), in words
     NetBackend b = net_backend_setting();
     const char *was = g_mod.courses_set ? g_mod.courses : "tgrcode";  // (unset: TGRCode, the old default)
@@ -302,33 +287,23 @@ bool game_online_setup(GameOnlineSetup *out) {
     if (!strcmp(was, "tgrcode"))
         tgr_note = tgr_status(NULL, 0) == TGR_UP ? "" : " It isn't answering right now, so Course World may find no "
                                                         "new courses.";
+    (void)cw;
     if (b == NET_BACKEND_OCW) snprintf(kept, sizeof kept, "OpenCourse World, as now.");
-    else if (b == NET_BACKEND_NEXTENDO && !strcmp(cw, "backend"))
-        snprintf(kept, sizeof kept, "Nextendo Network for Course World and Network Play, as now.");
-    else if (b == NET_BACKEND_NEXTENDO)
-        snprintf(kept, sizeof kept, "Network Play on Nextendo Network; Course World and 100 Mario from %s, as "
-                 "before.%s", source_words(was), tgr_note);
     else snprintf(kept, sizeof kept, "Course World and 100 Mario from %s, as before.%s", source_words(was), tgr_note);
     out->kept = kept;
     return true;
 }
 
 static void apply(const OsWrite *w, int n, char *note, size_t cap) {
-    bool nx_wait = false, later_app = false, moved = false;
+    bool later_app = false, moved = false;
     const char *courses = NULL;
     for (int i = 0; i < n; i++) {
         if (!strcmp(w[i].key, "backend")) {
-            NetBackend want = !strcmp(w[i].val, "nextendo") ? NET_BACKEND_NEXTENDO : !strcmp(w[i].val, "ocw")
-                                                                                       ? NET_BACKEND_OCW : NET_BACKEND_OURS;
+            NetBackend want = !strcmp(w[i].val, "ocw") ? NET_BACKEND_OCW : NET_BACKEND_OURS;
             // (the built-in server runs already, its feed fixed for the process: 100 Mario's courses follow the new
             // service when the app starts again - an in-game restart keeps the server. course-supply.md, CRITIQUE 13)
             moved = mod_builtin_feed()[0] && want != net_backend();
-            g_pending = -2;
-            if (!net_backend_select(want)) {  // (Nextendo without an account: saved, set for real once signed in)
-                mod_ini_set("backend", w[i].val);
-                nx_wait = want == NET_BACKEND_NEXTENDO;
-                if (nx_wait) g_pending = OS_NEXTENDO;
-            }
+            if (!net_backend_select(want)) mod_ini_set("backend", w[i].val);  // (always available: never here)
             continue;
         }
         mod_ini_set(w[i].key, w[i].val);
@@ -348,9 +323,6 @@ static void apply(const OsWrite *w, int n, char *note, size_t cap) {
     }
     snprintf(note, cap, "Saved.");
     if (net_backend_restart_needed()) snprintf(note + strlen(note), cap - strlen(note), " Restart the game for it to take effect.");
-    if (nx_wait)
-        snprintf(note + strlen(note), cap - strlen(note), " Sign in to Nextendo Network above, then restart the game; "
-                 "until then Course World has only this device's own courses.");
     if (later_app)
         snprintf(note + strlen(note), cap - strlen(note), " The courses change when the app starts again (quit it and "
                  "open it again).");
@@ -366,8 +338,8 @@ void game_online_setup_choose(int choice, char *note, unsigned long cap) {
     OsWrite w[OS_MAX_WRITES];
     int n = choice < 0 ? os_keep_writes(net_backend_setting(), g_mod.courses_set, g_mod.course_world, w)
                        : os_choice_writes((OsChoice)choice, w);
-    LOG("[mod] online setup: %s\n", choice < 0 ? "keep what I have" : choice == OS_NEXTENDO ? "Nextendo Network"
-        : choice == OS_OCW ? "OpenCourse World" : choice == OS_TGRCODE ? "TGRCode's archive" : "my own course server");
+    LOG("[mod] online setup: %s\n", choice < 0 ? "keep what I have" : choice == OS_OCW ? "OpenCourse World"
+        : choice == OS_TGRCODE ? "TGRCode's archive" : "my own course server");
     apply(w, n, note, cap);
 }
 

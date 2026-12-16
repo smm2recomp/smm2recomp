@@ -1,10 +1,8 @@
 // The game network stack's configuration (runtime/net/netcfg.h): backend, redirect table, destination policy, TLS
 // trust. Read once, the first time anything asks.
 //
-// Nextendo's addresses and their game server's key [obs, 2026-10-20]: the game server 51.178.29.194:443 presents a
-// self-signed certificate (CN=nintendo-private-server) over TLS 1.2; the pin is the SHA-256 of its
-// SubjectPublicKeyInfo (`openssl x509 -pubkey | openssl pkey -pubin -outform der | sha256`). Their NAT check answers
-// on 164.132.111.120 for nncs2-* (nncs1-* is the game server).
+// The nextendo backend (Nextendo Network's community servers) is gone: the service shut down for good in December
+// 2026 (issue #152). backend=nextendo is read as ours, with a log line (net_backend_retired).
 #include "netcfg.h"
 
 #include <ctype.h>
@@ -16,7 +14,6 @@
 
 #include "../hle.h"
 #include "hostsock.h"
-#include "nextendo.h"
 #ifndef _WIN32
 #include <netdb.h>
 #endif
@@ -28,15 +25,11 @@ void game_net_config_set(const char *key, const char *val);
 #define MAX_RULES 32
 typedef struct { char pattern[128]; uint32_t ip; } Rule;  // "name" or "*.domain"
 
-#define NEXTENDO_SERVER "51.178.29.194"
-#define NEXTENDO_NAT "164.132.111.120"
-#define NEXTENDO_NAT_HOST "nncs2-lp1.n.n.srv.nintendo.net"
-#define NEXTENDO_PIN "d2e7388e48ee30cfbecfbeb522874f2cc6b85f7aa1105c57669f3c2aa85fb30e"
-
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static NetBackend backend_set = NET_BACKEND_OURS, backend_eff = NET_BACKEND_OURS;
 static NetBackend backend_booted = NET_BACKEND_OURS;  // the setting as the last (re)load read it: what the game runs with
 static bool loaded;
+static const char *retired;  // the setting named a backend that is gone ("nextendo"): net_backend_retired
 static char fallback_why[160];  // why this session runs as ours though another backend is set (net_backend_fall_back)
 static NetTrust trust = NET_TRUST_LOCAL_CA;
 static bool log_on, log_data_on;
@@ -46,14 +39,12 @@ static uint16_t test_port = 44300;
 static Rule rules[MAX_RULES];
 static int nrules;
 static char ca_path[512] = "net/test-ca.pem", token_file[512], nex_token_file[512];
-static uint32_t nx_server, nx_nat;  // nextendo: the game server and the NAT check (host order)
-static uint8_t pin[32];
 
 static pthread_mutex_t rev_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct { uint32_t ip; char name[128]; } rev[16];
 static int nrev;
 
-static const char *const backend_keys[NET_BACKEND_COUNT] = {"ours", "local-nex", "nextendo", "ocw"};
+static const char *const backend_keys[NET_BACKEND_COUNT] = {"ours", "local-nex", "ocw"};
 
 // ---- the ocw backend's one host (net_ocw_set_target, from games/smm2/mods/ocw.c)
 #define OCW_MAX_IPS 8
@@ -80,8 +71,6 @@ void ip_to_str(uint32_t ip, char out[16]) {
     snprintf(out, 16, "%u.%u.%u.%u", ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255);
 }
 
-static int hexval(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-
 static bool parse_ip(const char *s, uint32_t *ip) {
     unsigned a, b, c, d;
     char tail;
@@ -95,21 +84,11 @@ bool net_ip_is_local(uint32_t ip) {
            (ip >> 16) == (169 << 8 | 254) || (ip >> 22) == (100u << 2 | 1);  // (100.64.0.0/10: CGNAT, e.g. Tailscale)
 }
 
-static bool parse_pin(const char *s, uint8_t out[32]) {
-    if (strlen(s) != 64) return false;
-    for (int i = 0; i < 32; i++) {
-        int h = hexval(s[2 * i]), l = hexval(s[2 * i + 1]);
-        if (h < 0 || l < 0) return false;
-        out[i] = (uint8_t)(h << 4 | l);
-    }
-    return true;
-}
-
-// allow_public: the backend's own targets (Nextendo's servers); the user's net_hosts= entries stay local-only
-static void add_rule(const char *pattern, uint32_t ip, const char *why, bool allow_public) {
+// Every entry is a local address: the user's net_hosts= and the test server alike
+static void add_rule(const char *pattern, uint32_t ip, const char *why) {
     char a[16];
     ip_to_str(ip, a);
-    if (!allow_public && !net_ip_is_local(ip)) {
+    if (!net_ip_is_local(ip)) {
         LOG("[net] redirect %s -> %s refused: not a local address (only loopback / private test servers)\n", pattern, a);
         return;
     }
@@ -128,23 +107,15 @@ static void load(void) {
         for (int i = 0; i < NET_BACKEND_COUNT; i++)
             if (!strcmp(v, backend_keys[i])) backend_set = (NetBackend)i;
         if (!strcmp(v, "localnex") || !strcmp(v, "local_nex")) backend_set = NET_BACKEND_LOCAL_NEX;
+        // (Nextendo Network shut down for good, #152: a setting saved while it was offered runs as ours - the game's
+        // own online client doesn't start, so nothing goes looking for its servers)
+        if (!strcmp(v, "nextendo")) {
+            retired = "nextendo";
+            LOG("[net] backend nextendo: Nextendo Network has shut down (issue #152); using our server\n");
+        }
     }
     backend_eff = backend_booted = backend_set;
     loaded = true;
-    if (backend_set == NET_BACKEND_NEXTENDO && !nextendo_signed_in()) {  // (the store only: no network)
-        LOG("[net] backend nextendo: not signed in; using our server\n");
-        backend_eff = NET_BACKEND_OURS;
-    }
-    // (signed in: an account Nextendo refuses online - playing on another device, e-mail not verified... - would fail
-    // the game's login at Course World; this session uses our server instead, net_backend_fall_back)
-    bool allow = true;
-    char reason[64] = "";
-    if (backend_eff == NET_BACKEND_NEXTENDO && !getenv("RECOMP_NET_NO_PROBE") &&
-        nextendo_online_status(3000, &allow, reason, sizeof reason) && !allow) {
-        snprintf(fallback_why, sizeof fallback_why, "Nextendo Network refuses this account online (%s)", reason);
-        LOG("[net] backend nextendo: %s; this session uses our server (Network Play off until the next start)\n", fallback_why);
-        backend_eff = NET_BACKEND_OURS;
-    }
     if (cfg("RECOMP_NET_TEST_SERVER", "nex_test_server", v, sizeof v)) {
         test_server_set = true;
         uint32_t ip;
@@ -175,42 +146,20 @@ static void load(void) {
         return;
     }
     if (backend_eff == NET_BACKEND_OURS) return;  // (no name resolves, no game socket reaches the host)
-    // explicit entries first (first match wins), then the game's hosts -> the test server / Nextendo
+    // explicit entries first (first match wins), then the game's hosts -> the test server
     if (cfg("RECOMP_NET_HOSTS", "net_hosts", v, sizeof v)) {
         for (char *tok = strtok(v, ";, "); tok; tok = strtok(NULL, ";, ")) {
             char *eq = strchr(tok, '=');
             uint32_t ip;
             if (!eq || !parse_ip(eq + 1, &ip)) { LOG("[net] net_hosts entry \"%s\": name=ip wanted\n", tok); continue; }
             *eq = 0;
-            add_rule(tok, ip, "net_hosts", false);
+            add_rule(tok, ip, "net_hosts");
         }
     }
     static const char *const game_domains[] = {"*.nintendo.net", "*.nintendo.com", "*.nintendowifi.net",
                                                "*.nintendo.co.jp", "*.nintendoswitch.cn"};
     char a[16];
-    if (backend_eff == NET_BACKEND_NEXTENDO) {
-        parse_ip(NEXTENDO_SERVER, &nx_server), parse_ip(NEXTENDO_NAT, &nx_nat), parse_pin(NEXTENDO_PIN, pin);
-        uint32_t ip;
-        if (cfg("RECOMP_NEXTENDO_SERVER", "nextendo_server", v, sizeof v)) {
-            if (parse_ip(v, &ip) && ip) nx_server = ip;
-            else LOG("[net] nextendo_server=%s: an IPv4 address wanted; using " NEXTENDO_SERVER "\n", v);
-        }
-        if (cfg("RECOMP_NEXTENDO_NAT", "nextendo_nat", v, sizeof v)) {
-            if (parse_ip(v, &ip) && ip) nx_nat = ip;
-            else LOG("[net] nextendo_nat=%s: an IPv4 address wanted; using " NEXTENDO_NAT "\n", v);
-        }
-        if (cfg("RECOMP_NEXTENDO_TLS_PIN", "nextendo_tls_pin", v, sizeof v) && !parse_pin(v, pin))
-            LOG("[net] nextendo_tls_pin: 64 hex digits wanted (the SPKI SHA-256); using the built-in pin\n");
-        add_rule(NEXTENDO_NAT_HOST, nx_nat, "Nextendo NAT check", true);
-        for (size_t i = 0; i < sizeof game_domains / sizeof *game_domains; i++)
-            add_rule(game_domains[i], nx_server, "Nextendo game server", true);
-        trust = NET_TRUST_PINNED;
-        ip_to_str(nx_server, a);
-        LOG("[net] backend nextendo: the game's own NEX client against Nextendo Network (game server %s, TLS: pinned "
-            "certificate)\n", a);
-        return;
-    }
-    for (size_t i = 0; i < sizeof game_domains / sizeof *game_domains; i++) add_rule(game_domains[i], test_ip, "test server", false);
+    for (size_t i = 0; i < sizeof game_domains / sizeof *game_domains; i++) add_rule(game_domains[i], test_ip, "test server");
     ip_to_str(test_ip, a);
     LOG("[net] backend local-nex: the game's own NEX client against the local test server %s:%u (TLS trust: %s)\n", a, test_port,
         trust == NET_TRUST_ANY ? "any certificate" : "local test CA");
@@ -224,6 +173,7 @@ static void init(void) { pthread_once(&once, load); }
 void net_config_reload(void) {
     if (!loaded) return;
     backend_set = backend_eff = backend_booted = NET_BACKEND_OURS;
+    retired = NULL;
     fallback_why[0] = 0;
     trust = NET_TRUST_LOCAL_CA, trust_set = false;
     log_on = log_data_on = test_server_set = false;
@@ -231,8 +181,6 @@ void net_config_reload(void) {
     nrules = 0;
     snprintf(ca_path, sizeof ca_path, "%s", "net/test-ca.pem");
     token_file[0] = nex_token_file[0] = 0;
-    nx_server = nx_nat = 0;
-    memset(pin, 0, sizeof pin);
     pthread_mutex_lock(&ocw_lock);
     ocw_name[0] = ocw_fixed[0] = 0;
     ocw_port = 0;
@@ -253,7 +201,7 @@ bool net_backend_restart_needed(void) {
 NetBackend net_backend(void) { init(); return __atomic_load_n(&backend_eff, __ATOMIC_ACQUIRE); }
 // The backend failed its login this session (a game's mod says when: games/smm2/mods/online.c): the rest of the session
 // runs as ours - Course World, the Endless Challenge and 100 Mario from the mod, Network Play off - and the setting
-// stays for the next start (owner, 2026-10-23: Course World never depends on Nextendo).
+// stays for the next start (owner, 2026-10-23: Course World never depends on the backend's login).
 bool net_backend_fall_back(const char *why) {
     init();
     if (__atomic_load_n(&backend_eff, __ATOMIC_ACQUIRE) == NET_BACKEND_OURS) return false;
@@ -265,10 +213,11 @@ bool net_backend_fall_back(const char *why) {
 }
 const char *net_backend_fallback_why(void) { init(); return fallback_why; }
 NetBackend net_backend_setting(void) { init(); return backend_set; }
+const char *net_backend_retired(void) { init(); return retired; }
 const char *net_backend_key(NetBackend b) { return b < NET_BACKEND_COUNT ? backend_keys[b] : "?"; }
 bool net_real_sockets(void) {
     NetBackend b = net_backend();
-    return b == NET_BACKEND_LOCAL_NEX || b == NET_BACKEND_NEXTENDO || b == NET_BACKEND_OCW;
+    return b == NET_BACKEND_LOCAL_NEX || b == NET_BACKEND_OCW;
 }
 bool net_log_on(void) { init(); return log_on; }
 bool net_log_data(void) { init(); return log_data_on; }
@@ -334,51 +283,38 @@ const char *net_id_token_file(void) { init(); return token_file[0] ? token_file 
 const char *net_nex_token_file(void) { init(); return nex_token_file[0] ? nex_token_file : NULL; }
 const char *net_nsd_environment(void) { return "lp1"; }
 
-bool net_tls_pin(uint8_t out[32]) {
-    init();
-    if (trust != NET_TRUST_PINNED) return false;
-    memcpy(out, pin, 32);
-    return true;
-}
-
 int net_backend_options(const NetBackendOption **out) {
-#define OPTS(nextendo_available)                                                                                      \
-    {{NET_BACKEND_OURS, "ours", "Our server",                                                                         \
-      "Course World answered by the mod from its course source: your own course server (server=), or this "         \
-      "device's own courses until you choose (Online service, above). No Network Play.", true},                      \
-     {NET_BACKEND_LOCAL_NEX, "local-nex", "Local test server",                                       \
-      "The game's own online code talks to a NEX test server on this computer or your local network "                \
-      "(tools/nex_test_server). For development; Course World needs our server.", false},                             \
-     {NET_BACKEND_NEXTENDO, "nextendo", "Nextendo Network",                                                           \
-      "Course World, the Endless Challenge and Network Play (online co-op and versus) on Nextendo's community "      \
-      "servers. Needs a free Nextendo account (sign in below). With course_world=mod in smm2mods.ini Course World "   \
-      "and 100 Mario come from the mod's course source instead, and only Network Play is Nextendo's.",               \
-      nextendo_available},                                                                                            \
-     {NET_BACKEND_OCW, "ocw", "OpenCourse World",                                                                     \
-      "Course World against your own OpenCourse World account: the game's own online code talks to OCW's server. "  \
-      "Needs its domain and your personal token (below). 100 Mario is off with it: OCW answers the Endless "         \
-      "Challenge. The only backend that reaches a public host, and it reaches that one host only, with its "         \
-      "certificate checked.", true}}
-    static NetBackendOption signed_out[] = OPTS(false), signed_in[] = OPTS(true);
-#undef OPTS
+    // (in NetBackend order: o[b] is backend b)
+    static NetBackendOption opts[NET_BACKEND_COUNT] = {
+        {NET_BACKEND_OURS, "ours", "Our server",
+         "Course World answered by the mod from its course source: your own course server (server=), or this "
+         "device's own courses until you choose (Online service, above). No Network Play.", true},
+        {NET_BACKEND_LOCAL_NEX, "local-nex", "Local test server",
+         "The game's own online code talks to a NEX test server on this computer or your local network "
+         "(tools/nex_test_server). For development; Course World needs our server.", false},
+        {NET_BACKEND_OCW, "ocw", "OpenCourse World",
+         "Course World against your own OpenCourse World account: the game's own online code talks to OCW's server. "
+         "Needs its domain and your personal token (Online service, above). The only backend that reaches a public "
+         "host, and it reaches that one host only, with its certificate checked.", true}};
     // The local test server only where one is set up (nex_test_server): a player stepping through the list landed on
     // it, and the game's own online client then went for a server that isn't there (issue #32)
     init();
-    signed_out[NET_BACKEND_LOCAL_NEX].available = signed_in[NET_BACKEND_LOCAL_NEX].available = test_server_set;
-    *out = nextendo_signed_in() ? signed_in : signed_out;
-    return (int)(sizeof signed_in / sizeof *signed_in);
+    opts[NET_BACKEND_LOCAL_NEX].available = test_server_set;
+    *out = opts;
+    return NET_BACKEND_COUNT;
 }
 
 bool net_backend_select(NetBackend b) {
     const NetBackendOption *o;
     int n = net_backend_options(&o);
-    if ((int)b >= n || !o[b].available) return false;
+    if ((int)b < 0 || (int)b >= n || !o[b].available) return false;
     init();  // (before backend_set is written: a later load() would read the ini back over it)
     game_net_config_set("backend", backend_keys[b]);
     // The setting as chosen, now - a settings page re-reads it every frame to draw its switch, and without this the
     // switch sprang back to the old backend the moment it was moved. What is *in effect* (backend_eff) stays as it
     // was at boot: the network stack is set up around it.
     backend_set = b;
+    retired = NULL;  // (the retired setting is replaced: nothing of it is left to say)
     LOG("[net] backend \"%s\" from the next start\n", backend_keys[b]);
     return true;
 }
@@ -567,8 +503,7 @@ bool net_tls_any_allowed(uint32_t ip) {
     return net_ip_is_local(ip) || (backend_eff == NET_BACKEND_OCW && ocw_owns(ip));
 }
 
-// (nextendo: TCP to Nextendo's game server and their NAT check only, not to net_hosts= targets. ocw: the one host
-// its config names, and loopback.)
+// (ocw: the one host its config names, and loopback. local-nex: loopback and the redirect table's targets.)
 bool net_dest_allowed(uint32_t ip) {
     init();
     if (backend_eff == NET_BACKEND_OURS) return false;
@@ -581,15 +516,10 @@ bool net_dest_allowed(uint32_t ip) {
         pthread_mutex_unlock(&ocw_lock);
         return false;
     }
-    if (backend_eff == NET_BACKEND_NEXTENDO) return ip == nx_server || ip == nx_nat;
     if (backend_eff == NET_BACKEND_LOCAL_NEX && (ip >> 24) == 127) return true;
     for (int i = 0; i < nrules; i++)
         if (rules[i].ip == ip) return true;
     return false;
 }
 
-bool net_dest_allowed_udp(uint32_t ip) {
-    init();
-    if (backend_eff == NET_BACKEND_NEXTENDO) return true;  // (PIA: peer to peer, the addresses come from the server)
-    return net_dest_allowed(ip);
-}
+bool net_dest_allowed_udp(uint32_t ip) { return net_dest_allowed(ip); }

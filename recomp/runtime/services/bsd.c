@@ -1,8 +1,8 @@
 // bsd:u / bsd:s (the system's BSD sockets), three ways:
 //   - a game's local multiplayer: UDP sockets on the virtual LAN (runtime/net/vlan.h) and nothing else; datagrams
 //     only go to the relay room, TCP sockets are refused (this file);
-//   - backends local-nex / nextendo (runtime/net/netcfg.h): real TCP / UDP host sockets towards the addresses netcfg
-//     allows: local test addresses, or Nextendo's servers and (UDP) PIA's peers (bsd_host.c);
+//   - backends local-nex / ocw (runtime/net/netcfg.h): real TCP / UDP host sockets towards the addresses netcfg
+//     allows: local test addresses, or the one OpenCourse World host (bsd_host.c);
 //   - otherwise every socket call fails with ENETDOWN, as on a console without a network.
 // Never Nintendo's servers: no name resolves to them.
 //

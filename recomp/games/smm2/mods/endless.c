@@ -455,7 +455,7 @@ static void wrapper_before(Cpu *c, uint64_t off, uint64_t no, bool native) {
     if (off == 0x14dbae0) reserve_park(c, no, true);
 }
 
-// Harvest (supply.c; split on Nextendo / OCW only, supply_rules.h sr_harvest): what the game's own request just brought
+// Harvest (supply.c; split on OCW only, supply_rules.h sr_harvest): what the game's own request just brought
 // goes to the hub too - a course file it downloaded, the courses of a list it was given. Nothing is asked of the
 // service for it.
 static void harvest(uint64_t off, uint64_t no) {

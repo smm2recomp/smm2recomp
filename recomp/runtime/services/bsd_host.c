@@ -1,10 +1,10 @@
 // bsd:u / bsd:s on the host's own network stack: the game's TCP and UDP sockets as real host sockets, for the
-// game's own online code against a local NEX test server or Nextendo Network (runtime/net/netcfg.h, backends
-// local-nex / nextendo). Only then; otherwise bsd.c keeps the virtual LAN or reports no network.
+// game's own online code against a local NEX test server or OpenCourse World (runtime/net/netcfg.h, backends
+// local-nex / ocw). Only then; otherwise bsd.c keeps the virtual LAN or reports no network.
 //
 // Deny by default: a socket may connect / send only to the destinations netcfg allows (TCP: net_dest_allowed, the
-// redirect table's targets; UDP: net_dest_allowed_udp, the same with local-nex and any address with nextendo, for
-// PIA's peers; anything else: ENETUNREACH, logged), binds to INADDR_ANY go to 127.0.0.1 when the local test server is
+// redirect table's targets or the ocw host; UDP: net_dest_allowed_udp, the same; anything else: ENETUNREACH,
+// logged), binds to INADDR_ANY go to 127.0.0.1 when the local test server is
 // on this machine, and datagrams / connections from other addresses are dropped.
 //
 // Every host socket is non-blocking; the game's blocking calls wait here in short polls with the calling thread's
@@ -577,7 +577,7 @@ static void do_socket(IpcReq *req, IpcResp *resp) {
 }
 
 static uint32_t bind_ip_for(uint32_t ip) {
-    if (ip || net_backend() != NET_BACKEND_LOCAL_NEX) return ip;  // (nextendo: INADDR_ANY, the internet is the peer)
+    if (ip || net_backend() != NET_BACKEND_LOCAL_NEX) return ip;  // (ocw: INADDR_ANY, the internet is the peer)
     return (net_test_server_ip() >> 24) == 127 ? 0x7f000001 : 0;  // (INADDR_ANY: loopback when the test server is here)
 }
 

@@ -7,11 +7,11 @@
 // login) -> cLogIn, which is also the logged-in resting state (it waits there for the next command in +0xe4). With
 // the mod, cLogInReady goes straight to cLogIn and cLogIn handles the commands without a NEX connection.
 //
-// Hybrid (hybrid.h: backend nextendo, or local-nex with course_world=mod): the game's own enl / NEX login runs and
+// Hybrid (hybrid.h: backend local-nex with course_world=mod): the game's own enl / NEX login runs and
 // the login sequence's requests go to the backend (mod_answers_login() is false); Course World's other requests stay
 // the mod's (mod_hundred()). Two answers are merged: the application config (the backend's, with the Endless
 // Challenge switched on) and the player's own record (the backend's, with our Endless bests and unlocks).
-// Split (hybrid.h, 0.7.20: nextendo / ocw with Course World theirs): nothing is merged - the config and the record are
+// Split (hybrid.h, 0.7.20: ocw, or local-nex with course_world=backend): nothing is merged - the config and the record are
 // the service's as it sent them (its Endless is on in its own config, and its record's SMM2 Endless bests stay); only
 // the record's player id is taken (get_my_user).
 #include <stdio.h>
@@ -25,7 +25,6 @@
 #include "ocw.h"
 #include "online_rules.h"
 #include "../../../runtime/net/netcfg.h"
-#include "../../../runtime/net/nextendo.h"
 #include "../../../runtime/net/json.h"
 
 #define STATE_CHANGE MAIN_ADDR(0x8b9320)  // (state machine, new state)
@@ -41,13 +40,11 @@ static void change_state(Cpu *c, uint64_t sm, uint32_t st) {
     guest_call(c, STATE_CHANGE);
 }
 
-// Hybrid, and Nextendo's own Course World: whether the backend's login has succeeded this session. An error the game
-// shows before it did means the login failed: the session then falls back to ours (runtime/net/netcfg.h
-// net_backend_fall_back), so opening Course World again works - the mod answers the login and everything else from
-// the course source, Network Play is off until the next start (owner, 2026-10-23: after a restart with Nextendo
-// signed in Course World stopped working until they signed out). An error after a login (a match not found...)
-// changes nothing. With Course World Nextendo's (course_world=backend, 2026-12-08) the same holds: before, a failed
-// login there left Course World down for the session.
+// Hybrid: whether the backend's login has succeeded this session. An error the game shows before it did means the
+// login failed: the session then falls back to ours (runtime/net/netcfg.h net_backend_fall_back), so opening Course
+// World again works - the mod answers the login and everything else from the course source, Network Play is off until
+// the next start (owner, 2026-10-23: after a restart with the backend's login failing, Course World stopped working).
+// An error after a login (a match not found...) changes nothing.
 static volatile bool g_backend_logged_in;
 // (as online_setup.c says it: the iPhone / iPad open the menu with the on-screen button)
 #if defined(__APPLE__) && TARGET_OS_IOS
@@ -56,20 +53,10 @@ static volatile bool g_backend_logged_in;
 #define MENU_HINT "open the menu (F1), Online"
 #endif
 bool game_online_error(char *msg, size_t cap) {  // (runtime/game_hooks.c: the game shows an error)
-    bool hybrid = mod_hybrid();
-    if (!(hybrid || net_backend() == NET_BACKEND_NEXTENDO) || g_backend_logged_in) return false;
-    NetBackend b = net_backend();
+    if (!mod_hybrid() || g_backend_logged_in) return false;  // (hybrid: local-nex with course_world=mod)
     if (!net_backend_fall_back("its login failed")) return false;
-    const char *who = b == NET_BACKEND_NEXTENDO ? "Nextendo Network" : "the online test server";
-    if (hybrid)
-        snprintf(msg, cap, "Couldn't log in to %s, so Network Play is off until the next start. Course World, the "
-                 "Endless Challenge and 100 Mario don't need it: open Course World again.", who);
-    else
-        snprintf(msg, cap, "Couldn't log in to %s, so this session goes on without it (Network Play is off until the "
-                 "next start). Open Course World again for %s; check your connection and your Nextendo account (menu, "
-                 "Online).",
-                 who, !strcmp(g_mod.courses, "tgrcode") ? "TGRCode's courses" : !strcmp(g_mod.courses, "server") ?
-                 "your course server's courses" : "this device's own courses");
+    snprintf(msg, cap, "Couldn't log in to the online test server, so Network Play is off until the next start. Course "
+             "World, the Endless Challenge and 100 Mario don't need it: open Course World again.");
     return true;
 }
 
@@ -77,12 +64,17 @@ static void enl_login_ready(Cpu *c) {
     if (!mod_answers_login()) { guest_call_orig(c, ENL_LOGIN_READY); return; }
     uint64_t self = c->x[0];
     static bool told;  // (a backend set but not used this session: said once, as the game logs in - with what
-                       // Course World has then: with Nextendo chosen on the page that is this device's courses alone)
+                       // Course World has then. Nextendo Network, gone (#152), likewise in the session that still
+                       // named it, unless the page comes up this session (its own line says it) or a service has
+                       // been chosen since)
     if (!told) {
         told = true;
         char t[500];
-        bool unsigned_nx = net_backend_setting() == NET_BACKEND_NEXTENDO && !nextendo_signed_in();
-        if (os_fallback_notice(net_backend_fallback_why(), unsigned_nx, g_mod.courses, MENU_HINT, t, sizeof t)) {
+        const char *gone = (!strcmp(g_mod.online_setup, "later") || !g_mod.online_setup[0]) && !online_setup_page_due()
+                               ? net_backend_retired()
+                               : NULL;
+        if (os_fallback_notice(net_backend_fallback_why(), g_mod.courses, MENU_HINT, t, sizeof t) ||
+            os_retired_notice(gone, g_mod.courses, MENU_HINT, t, sizeof t)) {
             extern void menu_notice(const char *text, double seconds);
             LOG("[mod] notice: %s\n", t);
             menu_notice(t, 15);
@@ -234,8 +226,7 @@ extern void mod_account_info(char *name, size_t cap, uint32_t best[4]);
 
 // ---- hybrid: the player's name. A save whose Maker avatar has no name (empty or only spaces, as one made without
 // the console's Mii editor) would have the login's SyncUserProfile send a blank name, and the backend would show
-// the player as nameless. The backend's account name stands in: nextendo's user name, or (local-nex) the name in
-// the backend's record of the player. A name the player set is never replaced, and the save is not written.
+// the player as nameless. The backend's account name stands in: the name in the backend's record of the player. A name the player set is never replaced, and the save is not written.
 #define NAME_MAX16 11  // UTF-16 units of a Maker name with its terminator (10 characters, as the game sends)
 
 static bool blank_utf16(uint64_t buf, uint32_t cap) {
@@ -253,12 +244,6 @@ static uint16_t record_name[NAME_MAX16];  // local-nex: the backend's name for t
 static bool backend_name(uint64_t buf, uint32_t cap) {
     if (!buf || cap < 2) return false;
     if (cap > NAME_MAX16) cap = NAME_MAX16;
-    char nx[64];
-    if (net_backend() == NET_BACKEND_NEXTENDO) {
-        if (!nextendo_username(nx, sizeof nx) || !nx[0]) return false;
-        put_utf16(buf, cap, nx);
-        return true;
-    }
     if (!record_name[0]) return false;
     uint32_t i = 0;
     for (; i + 1 < cap && record_name[i]; i++) s16(buf + 2 * i, record_name[i]);
@@ -280,26 +265,22 @@ static void get_my_user_hybrid(Cpu *c) {
     char name[64] = "";
     uint32_t best[4] = {0};
     mod_account_info(name, sizeof name, best);  // (our server; before the lock: it may take a while)
-    bool named = false;
     netobj_lock(c);
     uint64_t e = g64(no + USER_RING);
     if (e) {
         for (int d = 0; d < 4; d++) s32(e + 0x114 + 4 * d, best[d]);
         mod_set_backend_pid(g64(e + 0x58));
         // the name (entry +0x30, the converter's copy of the UserInfo's name; +0x38 its capacity): kept for
-        // SyncUserProfile when it is a real one, else (nextendo) the account's user name, so the card shows it
+        // SyncUserProfile when it is a real one
         uint64_t nb = g64(e + 0x30);
         uint32_t cap = g32(e + 0x38);
         if (!blank_utf16(nb, cap)) {
             for (uint32_t i = 0; i < NAME_MAX16; i++)
                 record_name[i] = i + 1 < NAME_MAX16 && i < cap ? *(volatile uint16_t *)(uintptr_t)(nb + 2 * i) : 0;
-        } else if (net_backend() == NET_BACKEND_NEXTENDO) {
-            named = backend_name(nb, cap);
         }
     }
     netobj_unlock(c);
     (void)mod_player_pid();  // (the own maker ID from our server, before any list is answered)
-    if (named) LOG("[mod] GetUsers (own): the backend's record had no name; the Nextendo user name stands in\n");
     c->x[0] = ret;
     LOG("[mod] GetUsers (own): the backend's record, our Endless bests %u/%u/%u/%u\n", best[0], best[1], best[2],
         best[3]);

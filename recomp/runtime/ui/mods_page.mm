@@ -518,9 +518,9 @@ void online_page(void) {
         char shown[96];
         snprintf(shown, sizeof shown, "%s", now);
         if (char *p = strstr(shown, " (")) *p = 0;  // ("OpenCourse World (recommended)": the name alone)
-        if (opt_action("Choose a service", shown, "Where Course World, the Endless Challenge and Network Play come "
-                       "from: OpenCourse World, Nextendo Network or your own course server, each with what it needs."
-                       " The same page as at the first start."))
+        if (opt_action("Choose a service", shown, "Where Course World and the Endless Challenge come from: "
+                       "OpenCourse World or your own course server, each with what it needs. The same page as at the "
+                       "first start."))
             menu_online_setup_open(false);
     }
     course_pack_rows(false);

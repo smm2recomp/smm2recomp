@@ -111,7 +111,6 @@ static void supply_texts(void) {
     char out[96];
     static const struct { const char *feed; int st; unsigned ready, pack; const char *want; } rows[] = {
         {"ocw:https://opencourse.world", EMBED_FEED_OK, 37, 120, "OpenCourse World: 37 ready"},
-        {"nextendo", EMBED_FEED_PUSH, 12, 0, "Nextendo: 12 ready"},
         {"", EMBED_FEED_NONE, 5, 0, "This device: 5 ready"},
         {"", EMBED_FEED_NONE, 0, 300, "Course pack: 300 ready"},
         {"", EMBED_FEED_NONE, 0, 0, "No courses yet"},
@@ -139,8 +138,8 @@ static void notice_texts(void) {
     char out[200];
     sr_down_notice("ocw:https://opencourse.world", true, out, sizeof out);
     CHECK_STR(out, "OpenCourse World isn't answering, so 100 Mario plays courses from your course pack.", "down, pack");
-    sr_down_notice("nextendo", false, out, sizeof out);
-    CHECK_STR(out, "Nextendo isn't answering, so 100 Mario plays the courses already on this device.", "down, no pack");
+    sr_down_notice("tgrcode", false, out, sizeof out);
+    CHECK_STR(out, "TGRCode isn't answering, so 100 Mario plays the courses already on this device.", "down, no pack");
     sr_ready_notice(10000, 29400000, out, sizeof out);
     CHECK_STR(out, "Course pack ready: 10,000 courses (29 MB).", "ready");
     sr_space_text(79000000, 50400000, out, sizeof out);
@@ -164,17 +163,17 @@ static void split_notice(void) {
     CHECK(!sr_split_notice_due(0, "hundred", NULL), "challenge=service: no 100 Mario");
 }
 
-// harvest only in split mode on Nextendo / OCW
+// harvest only in split mode on OCW
 static void harvest(void) {
     HyMode part = {0, 0, 0, 1}, hybrid = {1, 0, 1, 0}, ours = {1, 1, 0, 0}, none = {0, 0, 0, 0};
-    CHECK(sr_harvest(2, part), "nextendo split: harvest");
-    CHECK(sr_harvest(3, part), "ocw split: harvest");
-    CHECK(!sr_harvest(2, hybrid), "nextendo hybrid: no (the hub dealt them)");
+    CHECK(sr_harvest(2, part), "ocw split: harvest");
+    CHECK(!sr_harvest(1, hybrid), "local-nex hybrid: no (the hub dealt them)");
     CHECK(!sr_harvest(0, ours), "ours: no");
-    CHECK(!sr_harvest(3, none), "ocw with challenge=service: no");
+    CHECK(!sr_harvest(2, none), "ocw with challenge=service: no");
     CHECK(!sr_harvest(1, part), "local-nex split (tests): no");
+    CHECK(!sr_harvest(3, part), "3, nextendo's old number: no");
     CHECK(!sr_harvest(7, part), "an unknown backend: no");
-    CHECK(!sr_harvest(3, (HyMode){1, 0, 0, 1}), "part with world (never made by hy_mode_split): no");
+    CHECK(!sr_harvest(2, (HyMode){1, 0, 0, 1}), "part with world (never made by hy_mode_split): no");
 }
 
 static const struct { const char *name; void (*fn)(void); bool todo; } cases[] = {

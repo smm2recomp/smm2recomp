@@ -11,9 +11,8 @@ On top of the original game it adds:
   start card and ending, next to SMM2's own Endless Challenge, with every online service (its runs stay on your
   device)
 - **Course World without Nintendo's servers**, from the online service you pick at the first start:
-  [OpenCourse World](https://opencourse.world/) (recommended), [Nextendo Network](https://nextendo.network)'s
-  community servers (Course World and Network Play, with a free account), or a self-hostable open-source course server
-  of your own
+  [OpenCourse World](https://opencourse.world/) (recommended) or a self-hostable open-source course server of your
+  own
 - **An optional offline course pack** for the 100 Mario Challenge, downloaded onto your device from TheGreatRambler's
   archive of Course World (CC BY-NC-SA 4.0)
 - **SMM1 features as mods**, each with its own switch: Mystery Mushroom costumes, Lanky Mario (the Weird
@@ -71,11 +70,11 @@ checks it, recompiles the game code on your computer, and then runs it.
    recompiles the game code with the bundled compiler: a few minutes to half an hour. Then the
    game starts, and later starts go straight to it.
 5. **Choose an online service**, on the setup screen's Online and settings card or on a page at the first start:
-   where Course World, the Endless Challenge and Network Play come from - OpenCourse World (recommended; its domain
-   and your token from opencourse.world), Nextendo Network (you sign in on the page when the game starts) or your own
-   course server. Chosen on the card, the page doesn't come up (except for Nextendo's sign-in). With OpenCourse World
-   or Nextendo, Challenge Modes has both SMM2's Endless Challenge and SMM1's 100 Mario Challenge; 100 Mario's runs
-   stay on your device. Below the services you can pick an optional **course pack** (None by default; 10,000 courses,
+   where Course World and the Endless Challenge come from - OpenCourse World (recommended; its domain and your token
+   from opencourse.world) or your own course server. Chosen on the card, the page doesn't come up. With OpenCourse
+   World, Challenge Modes has both SMM2's Endless Challenge and SMM1's 100 Mario Challenge; 100 Mario's runs stay on
+   your device. (Nextendo Network, offered until December 2026, has shut down for good: if you had chosen it, the
+   page comes up again at the next start with OpenCourse World selected.) Below the services you can pick an optional **course pack** (None by default; 10,000 courses,
    about 51 MB, suggested): archived courses for 100 Mario when your service isn't answering or has few hard ones;
    its download starts once the game runs. "Later" (on the card: "Decide when the game starts") asks again at the
    next start; until you choose, Course World has only the courses already on your device. You can change both any
@@ -167,7 +166,7 @@ aren't mods of this kind.
 | Course World against your own OpenCourse World account | Working on macOS: browsing, playing, likes, comments and uploads ([recomp/docs/mods.md](recomp/docs/mods.md)) |
 | Edit any course (as in SMM1) | Working |
 | SMM1 feature switches | Costumes, Lanky Mario, shell jumps, overlapping pipes |
-| Online multiplayer | Through [Nextendo](https://nextendo.network) (sign-in); new, not yet tested on hardware |
+| Online multiplayer (Network Play) | Not available: it went through Nextendo Network, which shut down for good in December 2026 ([#152](https://github.com/smm2recomp/smm2recomp/issues/152)). Local co-op with more controllers works |
 
 [PROGRESS.md](PROGRESS.md) has the detailed checklist and the evidence behind each item, and
 [DECISIONS.md](DECISIONS.md) records the design decisions and why they were made.

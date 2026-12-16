@@ -923,7 +923,7 @@ typedef struct {
 extern "C" int game_mod_triggers(const GameModTrigger **out);
 extern "C" bool launcher_has_settings(void);   // runtime/ui/launcher.mm: the Mods tab's app section (desktop)
 extern "C" bool launcher_settings_rows(void);
-extern "C" bool online_rows_available(void);   // runtime/ui/online_rows.mm: the Online section (backend, Nextendo account)
+extern "C" bool online_rows_available(void);   // runtime/ui/online_rows.mm: the Online section (backend)
 extern "C" void online_rows(void);
 void mods_page(void);          // runtime/ui/mods_page.mm: the tab's pages (built-in, installed, GameBanana, online)
 bool mods_page_used_back(void);  // (B left a mod's page there: the menu stays open)

@@ -3,18 +3,15 @@
 //
 // - ours: the mod answers everything with hundred=1 (Course World, the Endless Challenge, 100 Mario and the login:
 //   the enl session logs in without NEX), nothing without it.
-// - nextendo: all of Course World is Nextendo's (the mod answers nothing) unless a course source of the mod's is set:
-//   course_world=mod, or courses= set without course_world= (DECISIONS.md 2026-12-08: TGRCode is no default any more,
-//   and with courses= unset nothing of the mod's could feed Course World). Then hybrid ("Nextendo for multiplayer
-//   only", DECISIONS.md 2026-10-20): the game's own NEX client logs in to Nextendo, Network Play is theirs; Course
-//   World, the Endless Challenge and 100 Mario are the mod's, whatever hundred= says. course_world=backend always
-//   leaves Course World to Nextendo.
-// - local-nex: the game's own NEX client against a local test server; course_world=mod makes it hybrid (tests).
-// - ocw: OpenCourse World answers all of it (mods/ocw.c), so the mod answers nothing - as course_world=backend does
-//   for nextendo. Course World, the Endless Challenge and 100 Mario are OCW's own.
-// - split (0.7.20, hy_mode_split): with nextendo's or ocw's Course World (and local-nex with course_world=backend, for
-//   the tests) the mod still answers the 100 Mario part of Challenge Modes, from the built-in server ("the hub"), and
-//   nothing else: Course World, Network Play and SMM2's own Endless Challenge stay the backend's.
+// - local-nex: the game's own NEX client against a local test server; course_world=mod makes it hybrid (tests): the
+//   game's own NEX client logs in to the backend while Course World, the Endless Challenge and 100 Mario are the
+//   mod's, whatever hundred= says.
+// - ocw: OpenCourse World answers all of it (mods/ocw.c), so the mod answers nothing. Course World, the Endless
+//   Challenge and 100 Mario are OCW's own.
+// - split (0.7.20, hy_mode_split): with ocw's Course World (and local-nex with course_world=backend, for the tests)
+//   the mod still answers the 100 Mario part of Challenge Modes, from the built-in server ("the hub"), and nothing
+//   else: Course World, Network Play and SMM2's own Endless Challenge stay the backend's.
+// (The nextendo backend, which had its own rules here, is gone: Nextendo Network shut down for good, #152.)
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -28,7 +25,7 @@ typedef struct {
                   // Play and SMM2's own Endless Challenge stay the backend's. Set by hy_mode_split only.
 } HyMode;
 
-// backend: the NetBackend in effect (0 ours, 1 local-nex, 2 nextendo, 3 ocw); hundred: hundred=1;
+// backend: the NetBackend in effect (0 ours, 1 local-nex, 2 ocw); hundred: hundred=1;
 // course_world: "" (unset), "mod" or "backend" (any other value counts as unset); courses_set: courses= was given
 // (smm2mods.ini or RECOMP_MOD_COURSES)
 HyMode hy_mode(int backend, bool hundred, const char *course_world, bool courses_set);
@@ -36,8 +33,7 @@ HyMode hy_mode(int backend, bool hundred, const char *course_world, bool courses
 // ---- Split routing (0.7.20; the contract is recomp/docs/course-supply.md, "I1", with its leak list: which request
 // goes where during a 100 Mario run). tools/test_hybrid.c's split_table, mod_answers and feeds cases.
 
-// hy_mode plus the split: part is set for nextendo with Course World the backend's (course_world=backend, or unset
-// with courses= unset) and for ocw - unless challenge_service (challenge=service in smm2mods.ini: the escape hatch,
+// hy_mode plus the split: part is set for ocw (and local-nex with course_world=backend) - unless challenge_service (challenge=service in smm2mods.ini: the escape hatch,
 // Challenge Modes all the backend's as before 0.7.20, no 100 Mario). Never together with world.
 HyMode hy_mode_split(int backend, bool hundred, const char *course_world, bool courses_set, bool challenge_service);
 
@@ -85,7 +81,6 @@ bool hy_mod_answers(HyMode m, HyKind kind, bool hundred_part, bool mod_course);
 
 // The built-in server's course feed for these settings, written into out (cap bytes): "tgrcode", "ocw:<base>"
 // (ocw_base: "https://<domain>", or "https://<domain>@<ip>" with an "ip" in ocw-config.json; never a token),
-// "nextendo" (push only: courses come from the player's own native play, no requests of the hub's), or "" (the hub
-// with no feed: held courses and the pack). Returns out, or NULL when no hub runs for these settings (courses=server
+// or "" (the hub with no feed: held courses, what the player's own native play brought, and the pack). Returns out, or NULL when no hub runs for these settings (courses=server
 // with the mod answering: the player's own server). courses: as resolved (online_rules.h os_courses).
 const char *hy_feed(int backend, HyMode m, const char *courses, const char *ocw_base, char *out, size_t cap);

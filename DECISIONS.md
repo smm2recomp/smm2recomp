@@ -2644,3 +2644,31 @@ it) keeps a new player from starting with an OCW backend that can't log in; Next
 page (the account store and the browser flow live there).
 **Would change:** Nextendo's sign-in moving onto the setup screen (then Nextendo writes `online_setup=nextendo` too), or
 more settings asked for on the card (the menu stays the place for the rest).
+
+## 2026-12-16 — Nextendo Network removed: it shut down for good (#152)
+**Decision:** the `nextendo` online backend is taken out everywhere a player sees it: the first-start "Online
+service" page, the launcher's setup card, the Online tab (its Sign in / Sign out rows and the iOS sign-in sheet), the
+`nextendo_server=` / `nextendo_nat=` / `nextendo_tls_pin=` settings and the README. The code is deleted, not left
+dormant: `runtime/net/nextendo.c/.h` (OAuth 2.0 + PKCE), `secure_store*` (only it used them),
+`runtime/ui/nextendo_ios.mm`, Nextendo's redirect targets, the TLS pin, the RS256 ID token, the account's Nextendo PID
+and name in `acc.c`, the online-status explanation in `am.c`, and in the Rust hub the `nextendo` feed and its `push`
+feed state. What `local-nex` and OpenCourse World use stays: `netcfg.c` (the redirect table, the destination policy,
+TLS trust local-ca / roots / any), `bsd_host.c`, `ssl.c`, the local HS256 ID token, hybrid (now only `local-nex` with
+`course_world=mod`, the offline test), split mode (OCW, local-nex) and `net_backend_fall_back`. The backends are now
+ours 0, local-nex 1, ocw 2 (only their keys are ever saved). The hub's store keeps reading courses tagged `nextendo`
+(harvested in split mode while it ran): `Source::Nextendo` stays as a stored-data tag, but the push routes refuse it.
+**Migration:** `backend=nextendo` is read as `ours` with a log line (`[net] backend nextendo: Nextendo Network has
+shut down (issue #152); using our server`); at that start `settings.c` rewrites smm2mods.ini once - `backend=ours`
+(plus `hundred=1` if it was off) and `online_setup=nextendo` -> `later` - and logs it. `course_world=` / `courses=`
+stay. The page then shows again, OpenCourse World pre-selected, with "Nextendo Network has shut down for good, so it
+can't be your online service any more. Choose another one: OpenCourse World is recommended."; closed with Later,
+Course World runs on the device's own courses (or the kept `courses=`), and one notice at the Course World login says
+why. Files a Nextendo sign-in left (`net/nextendo.txt`, the Keychain entry, `net/nextendo-jwt-key.pem`) are not read
+and not deleted.
+**What else it takes with it:** Network Play (online multiplayer) went only through Nextendo, so players have no
+Network Play now; OpenCourse World's and our server's paths never had it. Local co-op is unaffected. `local-nex`
+keeps the game's own NEX / Network Play code reachable for development against `tools/nex_test_server`.
+**Why:** the owner, after #152: nextendo.network answers Cloudflare 521 and its Discord is closed; a choice that can
+never log in only leads players to an error.
+**Would change:** another NEX-compatible community service for SMM2 with Network Play (the git history before this
+change has the whole backend, and `local-nex` keeps the stack it ran on).

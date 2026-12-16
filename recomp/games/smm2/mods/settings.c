@@ -12,11 +12,9 @@
 //                                                   built-in server with only its own courses: nothing is fetched).
 //                                                   Unset: local (online_rules.h; TGRCode was the default until
 //                                                   2026-12-08, when its archive stopped answering: #131)
-//   RECOMP_MOD_COURSE_WORLD=<w>  course_world=<w>   with another backend than ours: mod (the mod answers Course
-//                                                   World, the Endless Challenge and 100 Mario while the game's NEX
-//                                                   client logs in to the backend: hybrid) or backend (all of Course
-//                                                   World from the backend). Unset with nextendo: backend, unless
-//                                                   courses= is set (hybrid.h)
+//   RECOMP_MOD_COURSE_WORLD=<w>  course_world=<w>   with local-nex: mod (the mod answers Course World, the Endless
+//                                                   Challenge and 100 Mario while the game's NEX client logs in to
+//                                                   the backend: hybrid) or backend (split, hybrid.h)
 //                                unlock_all=0       SMM1's 100 Mario locks (Expert after a won Normal run...; with SMM1's
 //                                                   screens); default 1: every difficulty open
 //   RECOMP_MOD_PRELOAD=0         preload=0          don't fetch the next Endless courses ahead (on by default;
@@ -24,8 +22,9 @@
 //                                ocw_cache=0        OCW: the game's own GetObject even when the preload holds the
 //                                                   course's file (on by default; ocw.c)
 //                                online_setup=<w>   the first-start "Online service" page's answer (online_rules.h:
-//                                                   absent or later: it shows; never, or the service chosen: not)
-//   RECOMP_MOD_CHALLENGE=service challenge=service  with Nextendo / OCW: Challenge Modes all the service's, as before
+//                                                   absent or later: it shows; never, or the service chosen: not;
+//                                                   nextendo, gone since #152: rewritten to later)
+//   RECOMP_MOD_CHALLENGE=service challenge=service  with OCW: Challenge Modes all the service's, as before
 //                                                   0.7.20 (no 100 Mario). Unset: split - SMM1's 100 Mario Challenge
 //                                                   from the built-in server next to the service's own Endless
 //                                                   Challenge (hybrid.h hy_mode_split, docs/course-supply.md)
@@ -45,7 +44,6 @@
 #include "online_rules.h"
 #include "supply_rules.h"
 #include "../../../runtime/net/netcfg.h"
-#include "../../../runtime/net/nextendo.h"
 #include "../../../runtime/net/online.h"
 
 ModSettings g_mod;
@@ -114,6 +112,24 @@ void mod_settings_load(void) {
     };
     for (size_t i = 0; i < sizeof envs / sizeof *envs; i++)
         if (getenv(envs[i].env)) set(envs[i].key, getenv(envs[i].env));
+    // Nextendo Network shut down for good (#152, DECISIONS.md 2026-12-16): its settings are rewritten once. backend=
+    // nextendo becomes ours (netcfg.c already runs this session as ours, and logged it; RECOMP_NET_BACKEND=nextendo
+    // from the environment isn't the ini's and is left), with hundred=1, without which nothing would answer Course
+    // World under ours; online_setup=nextendo becomes later, so the page asks again (OpenCourse World pre-selected,
+    // and a line on why). A hybrid player's course source (courses=, course_world=mod) stays as it was.
+    bool nx_ini = net_backend_retired() && !getenv("RECOMP_NET_BACKEND"), nx_setup = !strcmp(g_mod.online_setup, "nextendo");
+    if (nx_ini) {
+        mod_ini_set("backend", "ours");
+        if (!g_mod.hundred) mod_ini_set("hundred", "1"), g_mod.hundred = true;
+    }
+    if (nx_setup) {
+        snprintf(g_mod.online_setup, sizeof g_mod.online_setup, "%s", os_setup_read("nextendo"));
+        mod_ini_set("online_setup", g_mod.online_setup);
+    }
+    if (nx_ini || nx_setup)
+        LOG("[mod] Nextendo Network has shut down (issue #152): smm2mods.ini now says%s%s; Course World from %s\n",
+            nx_ini ? " backend=ours" : "", nx_setup ? " online_setup=later (the Online service page asks again)" : "",
+            g_mod.courses_set ? g_mod.courses : "this device's own courses until another service is chosen");
     size_t n = strlen(g_mod.server);
     while (n && g_mod.server[n - 1] == '/') g_mod.server[--n] = 0;
     if (strcmp(g_mod.ruleset, "smm2") && strcmp(g_mod.ruleset, "hundred")) snprintf(g_mod.ruleset, sizeof g_mod.ruleset, "hundred");
@@ -131,9 +147,6 @@ void mod_settings_load(void) {
         LOG("[mod] split: Course World, Network Play and SMM2's Endless Challenge from the %s backend; SMM1's 100 Mario "
             "Challenge from this device (built-in server)%s\n", net_backend_key(net_backend()),
             strcmp(g_mod.ruleset, "hundred") ? ", but 100 Mario is off (ruleset smm2)" : "");
-    else if (net_backend() == NET_BACKEND_NEXTENDO)
-        LOG("[mod] Course World, the Endless Challenge and Network Play from Nextendo Network%s\n",
-            g_mod.challenge_service ? " (challenge=service: no 100 Mario)" : "");
     if (m.world && !strcmp(g_mod.courses, "tgrcode"))
         LOG("[mod] 100 Mario Challenge on: courses from TGRCode (built-in server), ruleset %s\n", g_mod.ruleset);
     else if (m.world && !strcmp(g_mod.courses, "local"))
@@ -182,12 +195,8 @@ static const char *builtin_feed_for(HyMode m, char *out, size_t cap) {
 }
 
 static void start_builtin_server(void) {
-    char url[256], token[160], nx_name[64], feed[160];
+    char url[256], token[160], feed[160];
     const char *name = getenv("RECOMP_USER_NAME") ? getenv("RECOMP_USER_NAME") : "Player";
-    // (nextendo: the local account is named after the Nextendo account, the name Course World shows for the player)
-    if (!getenv("RECOMP_USER_NAME") && net_backend() == NET_BACKEND_NEXTENDO &&
-        nextendo_username(nx_name, sizeof nx_name) && nx_name[0])
-        name = nx_name;
     HyMode m = mode();
     if (!builtin_feed_for(m, feed, sizeof feed)) return;
     // (the course pack's folder always: its rows configure it through this hub; its use as the player set it)
@@ -202,7 +211,7 @@ static void start_builtin_server(void) {
         // (the feed may name OCW's domain and address: not secret, but nothing of the account either)
         LOG("[mod] built-in course server on %s (%s)%s\n", url,
             !strcmp(feed, "tgrcode") ? "courses from TGRCode" : !feed[0] ? "this device's own courses" :
-            !strcmp(feed, "nextendo") ? "courses from your own Nextendo play" : "courses from OpenCourse World",
+            "courses from OpenCourse World",
             m.part ? ": SMM1's 100 Mario Challenge" : "");
     } else if (m.part) {
         // (no library in this build, or it couldn't start: the split's 100 Mario part goes away for the session and
@@ -247,9 +256,8 @@ void mod_server_ready(void) {
 }
 
 // Who answers what, per online backend (hybrid.h, backend.c): with ours the mod answers everything (hundred=1) or
-// nothing; with nextendo the game's own NEX client logs in and Course World is Nextendo's unless the mod has a course
-// source set (course_world=mod, or courses= without course_world=: hybrid); with local-nex only course_world=mod makes
-// it hybrid. Split (0.7.20): with Course World the service's (nextendo, ocw; local-nex with course_world=backend) the
+// nothing; with local-nex only course_world=mod makes it hybrid. Split (0.7.20): with Course World the service's (ocw;
+// local-nex with course_world=backend) the
 // mod answers the 100 Mario part of Challenge Modes, unless challenge=service - or the built-in server it needs isn't
 // in this build (Android) or didn't start: then nothing of it, rather than 100 Mario's requests going to the service.
 static HyMode mode(void) {
@@ -346,8 +354,7 @@ static int mod_toggles(const GameModToggle **out) {
         {"Preload the next course",
          "While a course of the Endless Challenge or 100 Mario Challenge is played, the next courses are "
          "downloaded in the background, so a skip or a clear goes on without the wait. Works with every service and "
-         "the course pack (on Nextendo, SMM2's Endless Challenge still waits on Nextendo's answers). Takes effect "
-         "at once.",
+         "the course pack. Takes effect at once.",
          &t_preload, true},
         // (the backend, incl. OpenCourse World, is the Online section's: runtime/ui/online_rows.mm. OCW's domain
         // and token are its own rows: mods/ocw.c game_mod_rows)

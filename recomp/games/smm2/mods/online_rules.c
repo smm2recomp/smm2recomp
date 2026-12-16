@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hybrid.h"
 #include "online_rules.h"
 
 const char *os_courses(const char *value, bool set) {
@@ -11,6 +10,8 @@ const char *os_courses(const char *value, bool set) {
     if (!strcmp(value, "local")) return "local";
     return "server";
 }
+
+const char *os_setup_read(const char *setup) { return setup && !strcmp(setup, "nextendo") ? "later" : setup; }
 
 bool os_page_due(const char *setup, bool scripted, bool env_chose, const char *force) {
     if (force && !strcmp(force, "1")) return true;
@@ -42,11 +43,6 @@ static int put(OsWrite *out, int n, const char *key, const char *val) {
 int os_choice_writes(OsChoice c, OsWrite out[OS_MAX_WRITES]) {
     int n = 0;
     switch (c) {
-    case OS_NEXTENDO:  // (Course World from Nextendo: nothing of the mod's would feed it, hybrid.h)
-        n = put(out, n, "backend", "nextendo");
-        n = put(out, n, "course_world", "backend");
-        n = put(out, n, "online_setup", "nextendo");
-        break;
     case OS_OCW:
         n = put(out, n, "backend", "ocw");
         n = put(out, n, "online_setup", "ocw");
@@ -69,10 +65,8 @@ int os_choice_writes(OsChoice c, OsWrite out[OS_MAX_WRITES]) {
 }
 
 int os_keep_writes(int backend_setting, bool courses_set, const char *course_world, OsWrite out[OS_MAX_WRITES]) {
-    const char *cw = course_world ? course_world : "";
+    (void)backend_setting, (void)course_world;
     int n = 0;
-    if (backend_setting == 2 && !courses_set && strcmp(cw, "mod") && strcmp(cw, "backend"))
-        n = put(out, n, "course_world", "mod");
     if (!courses_set) n = put(out, n, "courses", "tgrcode");
     return put(out, n, "online_setup", "kept");
 }
@@ -97,16 +91,14 @@ int os_current(int backend_setting, const char *courses, bool courses_set, const
         const char *c = os_courses(courses, courses_set);
         return !strcmp(c, "tgrcode") ? OS_TGRCODE : !strcmp(c, "server") ? OS_SERVER : -1;
     }
-    case 2: return hy_mode(2, false, course_world, courses_set).hybrid ? -1 : OS_NEXTENDO;
-    case 3: return OS_OCW;
+    case 2: return OS_OCW;
     default: return -1;
     }
 }
 
-bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, const char *hint, char *out, size_t cap) {
+bool os_fallback_notice(const char *why, const char *courses, const char *hint, char *out, size_t cap) {
     char who[200];
     if (why && *why) snprintf(who, sizeof who, "%s", why);
-    else if (unsigned_nx) snprintf(who, sizeof who, "You aren't signed in to Nextendo Network");
     else return false;
     const char *c = courses ? courses : "local";
     if (!strcmp(c, "tgrcode"))
@@ -117,7 +109,24 @@ bool os_fallback_notice(const char *why, bool unsigned_nx, const char *courses, 
                  "100 Mario play your course server's courses as usual.", who);
     else
         snprintf(out, cap, "%s, so Network Play is off and Course World and the Endless Challenge have only this "
-                 "device's own courses until the next start. To sign in or choose another service, %s.", who, hint);
+                 "device's own courses until the next start. To choose another service, %s.", who, hint);
+    return true;
+}
+
+bool os_retired_notice(const char *retired, const char *courses, const char *hint, char *out, size_t cap) {
+    if (!retired || !*retired) return false;
+    const char *c = courses ? courses : "local";
+    if (!strcmp(c, "tgrcode"))
+        snprintf(out, cap, "Nextendo Network has shut down for good, so Network Play is gone. Course World, the "
+                 "Endless Challenge and 100 Mario use TGRCode's archive, as before. To choose another service, %s.",
+                 hint);
+    else if (!strcmp(c, "server"))
+        snprintf(out, cap, "Nextendo Network has shut down for good, so Network Play is gone. Course World, the "
+                 "Endless Challenge and 100 Mario play your course server's courses, as before.");
+    else
+        snprintf(out, cap, "Nextendo Network has shut down for good, so Course World and the Endless Challenge have "
+                 "only this device's own courses until you choose another service (OpenCourse World is "
+                 "recommended): %s.", hint);
     return true;
 }
 
@@ -131,14 +140,10 @@ int os_card_pick(bool ini_found, const char *setup, int current) {
     return os_preselect(false, current);
 }
 
-int os_card_writes(int pick, int initial, bool ini_found, const char *setup, bool ready, bool nx_signed_in,
-                   bool other_writes, OsWrite out[OS_MAX_WRITES]) {
+int os_card_writes(int pick, int initial, bool ini_found, const char *setup, bool ready, bool other_writes,
+                   OsWrite out[OS_MAX_WRITES]) {
     if (pick == OS_CARD_KEEP || (pick == initial && ini_found)) return 0;
-    if (pick >= 0 && pick < OS_COUNT && (pick != OS_OCW || ready)) {
-        int n = os_choice_writes((OsChoice)pick, out);
-        if (pick == OS_NEXTENDO && !nx_signed_in && n) out[n - 1].val = "later";  // (the page signs in)
-        return n;
-    }
+    if (pick >= 0 && pick < OS_COUNT && (pick != OS_OCW || ready)) return os_choice_writes((OsChoice)pick, out);
     if (answered(setup) || (!ini_found && other_writes)) return put(out, 0, "online_setup", "later");
     return 0;
 }

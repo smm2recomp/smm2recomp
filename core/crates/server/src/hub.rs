@@ -1,9 +1,10 @@
 //! The hub (0.7.20; the contract is `recomp/docs/course-supply.md`): the built-in server as the
 //! course supply of the 100 Mario Challenge on every service, and of both Challenge Modes with no
 //! service. It deals only courses it holds on the device, so a skip or a clear never waits on the
-//! network; its stock comes from one feed (TGRCode, OpenCourse World's public API, Nextendo courses
-//! harvested from the player's own play, or none) and, when the player chose one, the offline
-//! course pack ([`crate::pack`]).
+//! network; its stock comes from one feed (TGRCode, OpenCourse World's public API, or none), the
+//! courses harvested from the player's own OpenCourse World play and, when the player chose one,
+//! the offline course pack ([`crate::pack`]). (Nextendo Network was a feed until it shut down for
+//! good in December 2026, #152; courses it left in a store still read back as `nextendo`.)
 //!
 //! Routes (all need the local account's token; JSON):
 //!
@@ -14,7 +15,7 @@
 //! | PUT | `/api/hub/me` (body `{"service", "pid"}`) | the player's id on the service (own-course exclusion) |
 //! | POST | `/api/endless/candidates` (body `{"source", "courses": [...]}`) | course records seen in the player's native play |
 //! | PUT | `/api/remote/<source>/<data_id>/data` (body: the game's 0x5C000 file or the plain 0x5BFC0 body) | a course file from the player's native play |
-//! | GET | `/api/endless/<d>/wants?ruleset=&source=` | (reserved for the Nextendo in-flow requests, not in 0.7.20: always nothing) |
+//! | GET | `/api/endless/<d>/wants?ruleset=&source=` | (reserved for in-flow requests, not in 0.7.20: always nothing) |
 //! | GET, POST | `/api/pack` (POST body `{"courses", "use"}`) | the pack's status; its size and use |
 //! | POST | `/api/pack/cancel`, `/api/pack/resume` | pause / go on with the download |
 //! | DELETE | `/api/pack` | delete the pack (courses in a run's queue stay) |
@@ -58,7 +59,7 @@ pub const OWN_ID_MAX: u32 = 3_000_000;
 /// A course of a source whose data ID can't be used as it is (a Nextendo ID in the own range, or
 /// one another course already holds) gets the next ID from here (`index.json` `next_alias`).
 pub const ALIAS_BASE: u32 = 0xC000_0000;
-/// Courses kept per source in `cache/` (nextendo, ocw, archive), least recently used out first;
+/// Courses kept per source in `cache/` (ocw, archive; nextendo's from before #152), least recently used out first;
 /// never one in a run's queue, never the player's own, never TGRCode's.
 pub const CACHE_CAP: usize = 3000;
 /// The folder (in the server's) of the compressed copies of other sources' courses
@@ -75,8 +76,6 @@ pub enum Feed {
     /// `"ocw:https://<domain>"` or `"ocw:https://<domain>@<ip>"` (`ip`: connect there, with the
     /// domain's name for TLS).
     Ocw { base: String, ip: Option<String> },
-    /// `"nextendo"`: push only.
-    Nextendo,
 }
 
 impl Feed {
@@ -85,7 +84,6 @@ impl Feed {
         match s {
             "" => Some(Feed::None),
             "tgrcode" => Some(Feed::TgrCode),
-            "nextendo" => Some(Feed::Nextendo),
             _ => {
                 let rest = s.strip_prefix("ocw:")?;
                 let (base, ip) = match rest.split_once('@') {
@@ -103,13 +101,12 @@ impl Feed {
         }
     }
 
-    /// The name `GET /api/hub` gives (`"none"`, `"tgrcode"`, `"ocw"`, `"nextendo"`).
+    /// The name `GET /api/hub` gives (`"none"`, `"tgrcode"`, `"ocw"`).
     pub fn name(&self) -> &'static str {
         match self {
             Feed::None => "none",
             Feed::TgrCode => "tgrcode",
             Feed::Ocw { .. } => "ocw",
-            Feed::Nextendo => "nextendo",
         }
     }
 }
@@ -120,7 +117,7 @@ impl Feed {
         match self {
             Feed::TgrCode => Some(Source::TgrCode),
             Feed::Ocw { .. } => Some(Source::Ocw),
-            Feed::None | Feed::Nextendo => None,
+            Feed::None => None,
         }
     }
 }
@@ -174,10 +171,7 @@ impl Hub {
     fn new(config: Option<HubConfig>, keys: Keys, pack: Option<Arc<crate::pack::Pack>>) -> Self {
         let feed = config.as_ref().map_or(Feed::None, |c| c.feed.clone());
         Self {
-            health: Arc::new(Mutex::new(FeedHealth::new(
-                feed != Feed::None,
-                feed == Feed::Nextendo,
-            ))),
+            health: Arc::new(Mutex::new(FeedHealth::new(feed != Feed::None))),
             decoder: Arc::new(Mutex::new(Decoder::new(keys))),
             pack,
             pack_stock: Default::default(),
@@ -246,7 +240,7 @@ pub fn status(store: &Store) -> (FeedState, [u32; 4], [u32; 4]) {
 
 /// Start the hub for `store` (once; false if it has one already): its state, and the fetcher over
 /// `Chain(primary, pack)` when there is anything to pull from. `primary`: the feed's source (as
-/// `config.feed` names it; None for Nextendo's push and no feed); `pack`: the pack's
+/// `config.feed` names it; None for no feed); `pack`: the pack's
 /// ([`crate::pack::Archive`]).
 pub fn start(
     store: Arc<Store>,
@@ -328,6 +322,12 @@ pub fn start_feed(store: Arc<Store>, config: HubConfig, image: Option<&[u8]>) ->
     });
     let opts = Options::for_feed(config.feed.source());
     start(store, config, keys, primary, pack, opts)
+}
+
+/// A source the player's native play may push courses of (not the device's own; not Nextendo's,
+/// which shut down for good: #152).
+fn pushed(s: Source) -> bool {
+    !matches!(s, Source::Local | Source::Nextendo)
 }
 
 /// The data ID the game is given for a course of `source` with the source's own `src_id` (the
@@ -496,9 +496,8 @@ pub(crate) fn route(
         ("PUT", ["api", "hub", "me"]) => {
             let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
             let service = match v["service"].as_str() {
-                Some("nextendo") => Source::Nextendo,
                 Some("ocw") => Source::Ocw,
-                _ => return Some(resp(400, "service: nextendo or ocw")),
+                _ => return Some(resp(400, "service: ocw")),
             };
             let pid = v["pid"].as_str().unwrap_or_default();
             if pid.is_empty() || pid.len() > 20 || !pid.bytes().all(|b| b.is_ascii_digit()) {
@@ -513,9 +512,9 @@ pub(crate) fn route(
             let Some(source) = v["source"]
                 .as_str()
                 .and_then(Source::from_name)
-                .filter(|s| *s != Source::Local)
+                .filter(|s| pushed(*s))
             else {
-                return Some(resp(400, "source: nextendo, ocw, tgrcode or archive"));
+                return Some(resp(400, "source: ocw, tgrcode or archive"));
             };
             let (mut accepted, mut known, mut refused) = (0, 0, Vec::new());
             for c in v["courses"].as_array().into_iter().flatten() {
@@ -537,7 +536,7 @@ pub(crate) fn route(
             let Some(d) = difficulty(Some(d)) else {
                 return Some(resp(404, "no such difficulty"));
             };
-            // (the Nextendo in-flow requests are not in 0.7.20: nothing to do)
+            // (in-flow requests are not in 0.7.20: nothing to do)
             let s = store.hub_stock(d);
             ok(
                 200,
@@ -545,7 +544,7 @@ pub(crate) fn route(
             )
         }
         ("PUT", ["api", "remote", source, id, "data"]) => {
-            let Some(source) = Source::from_name(source).filter(|s| *s != Source::Local) else {
+            let Some(source) = Source::from_name(source).filter(|s| pushed(*s)) else {
                 return Some(resp(400, "unknown source"));
             };
             let Some(id) = id.parse::<u32>().ok().filter(|&i| i > 0) else {
@@ -627,7 +626,7 @@ mod tests {
     fn feeds_parse() {
         assert_eq!(Feed::parse(""), Some(Feed::None));
         assert_eq!(Feed::parse("tgrcode"), Some(Feed::TgrCode));
-        assert_eq!(Feed::parse("nextendo"), Some(Feed::Nextendo));
+        assert_eq!(Feed::parse("nextendo"), None);
         assert_eq!(
             Feed::parse("ocw:https://opencourse.world/"),
             Some(Feed::Ocw {
@@ -745,7 +744,7 @@ mod tests {
         let store = Arc::new(Store::open(dir.join("server")).unwrap());
         let t = token(&store);
         let cfg = HubConfig {
-            feed: Feed::Nextendo,
+            feed: Feed::None,
             pack_dir: Some(dir.join("coursepack")),
             pack_use: PackUse::Fallback,
         };
@@ -777,7 +776,7 @@ mod tests {
         );
         assert!(start(
             store.clone(),
-            config(Feed::Nextendo),
+            config(Feed::None),
             Keys::Find(Vec::new()),
             None,
             None,
@@ -796,7 +795,7 @@ mod tests {
         );
         let m = store
             .import(&body("M1", 0), {
-                let mut m = bare(Source::Nextendo, 7_000_001);
+                let mut m = bare(Source::Ocw, 7_000_001);
                 m.attempts = 100;
                 m.clears = 90; // (fail rate 10: Easy's and Normal's band)
                 m
@@ -805,7 +804,7 @@ mod tests {
         let (_, v) = call(&store, "GET", "/api/hub", Some(&t), b"");
         assert_eq!(
             (v["feed"].as_str(), v["feed_state"].as_str()),
-            (Some("nextendo"), Some("push"))
+            (Some("none"), Some("none"))
         );
         assert_eq!(v["stock"]["easy"]["service"], 1);
         assert_eq!(v["stock"]["normal"]["service"], 1);
@@ -813,15 +812,15 @@ mod tests {
         assert_eq!(v["stock"]["easy"]["pack"], 0);
         assert_eq!(v["pack"]["state"].as_str(), Some("none"));
         assert!(v["since"].as_u64().unwrap() > 1_700_000_000);
-        assert_eq!(status(&store), (FeedState::Push, [1, 1, 0, 0], [0; 4]));
+        assert_eq!(status(&store), (FeedState::None, [1, 1, 0, 0], [0; 4]));
         // played: not stock any more
         store.note_played("someone", &m.code).unwrap();
         assert_eq!(status(&store).1, [0; 4]);
-        // (the reserved Nextendo in-flow route: nothing to do)
+        // (the reserved in-flow route: nothing to do)
         let (st, v) = call(
             &store,
             "GET",
-            "/api/endless/easy/wants?ruleset=hundred&source=nextendo",
+            "/api/endless/easy/wants?ruleset=hundred&source=ocw",
             Some(&t),
             b"",
         );
@@ -846,7 +845,7 @@ mod tests {
         let store = Arc::new(Store::open(&dir).unwrap());
         assert!(start(
             store.clone(),
-            config(Feed::Nextendo),
+            config(Feed::None),
             Keys::Table(Box::new(table())),
             None,
             None,
@@ -854,8 +853,8 @@ mod tests {
         ));
         let t = token(&store);
         let t = Some(t.as_str());
-        let cands = json!({"source": "nextendo", "courses": [
-            {"data_id": 0x10_0005, "code": "NX-CODE-1", "name": "Pushed", "maker": "Nex", "maker_pid": "77",
+        let cands = json!({"source": "ocw", "courses": [
+            {"data_id": 1_000_000_005u64, "code": "OC-CODE-1", "name": "Pushed", "maker": "Oc", "maker_pid": "77",
              "style": 1, "theme": 2, "class": -1, "searched_d": 1, "plays": 40, "clears": 10,
              "attempts": 120, "likes": 3, "boos": 1, "uploaded": 1_765_000_000u64},
             {"code": "no id"},
@@ -874,23 +873,22 @@ mod tests {
         assert_eq!(v["refused"].as_array().unwrap().len(), 2);
         assert_eq!(v["refused"][1]["data_id"], 5);
         // the listed course is not held (not dealt) until its file comes
-        assert!(store.held_from(Source::Nextendo, 0x10_0005).is_none());
+        assert!(store.held_from(Source::Ocw, 1_000_000_005).is_none());
         // its file, as the game has it (encrypted)
         let (st, v) = call(
             &store,
             "PUT",
-            "/api/remote/nextendo/1048581/data",
+            "/api/remote/ocw/1000000005/data",
             t,
             &bcd(&body("M3", 2)),
         );
         assert_eq!((st, v["known"].as_bool()), (200, Some(false)), "{v}");
         let code = v["code"].as_str().unwrap().to_string();
-        // a Nextendo ID in the own range: an alias
-        assert_eq!(v["game_id"].as_u64(), Some(ALIAS_BASE as u64));
+        assert_eq!(v["game_id"].as_u64(), Some(1_000_000_005));
         let m = store.get(&code).unwrap();
         assert_eq!(
             (m.source, m.src_id, m.name.as_str(), m.display_code()),
-            (Source::Nextendo, 0x10_0005, "Pushed", "NX-CODE-1")
+            (Source::Ocw, 1_000_000_005, "Pushed", "OC-CODE-1")
         );
         assert_eq!(
             (m.attempts, m.clears, m.maker_pid.as_str(), m.hint, m.theme),
@@ -902,7 +900,7 @@ mod tests {
         let (st, v) = call(
             &store,
             "PUT",
-            "/api/remote/nextendo/1048581/data",
+            "/api/remote/ocw/1000000005/data",
             t,
             &bcd(&body("M3", 2)),
         );
@@ -938,15 +936,20 @@ mod tests {
         );
         // refused
         assert_eq!(
+            call(&store, "PUT", "/api/remote/ocw/9/data", t, b"not a course").0,
+            422
+        );
+        // (Nextendo Network shut down: #152)
+        assert_eq!(
             call(
                 &store,
                 "PUT",
                 "/api/remote/nextendo/9/data",
                 t,
-                b"not a course"
+                &body("M1", 0)
             )
             .0,
-            422
+            400
         );
         assert_eq!(
             call(
@@ -1009,7 +1012,7 @@ mod tests {
         let store = Arc::new(Store::open(&dir).unwrap());
         assert!(start(
             store.clone(),
-            config(Feed::Nextendo),
+            config(Feed::None),
             Keys::Find(Vec::new()),
             None,
             None,
@@ -1018,7 +1021,7 @@ mod tests {
         let t = token(&store);
         let t = Some(t.as_str());
         for (i, pid) in ["41", "41", "99"].iter().enumerate() {
-            let mut m = bare(Source::Nextendo, 7_000_000 + i as u32);
+            let mut m = bare(Source::Ocw, 7_000_000 + i as u32);
             m.maker_pid = pid.to_string();
             m.attempts = 100;
             m.clears = 90;
@@ -1030,7 +1033,7 @@ mod tests {
                 "PUT",
                 "/api/hub/me",
                 t,
-                br#"{"service":"nextendo","pid":"41"}"#
+                br#"{"service":"ocw","pid":"41"}"#
             )
             .0,
             204
@@ -1041,7 +1044,7 @@ mod tests {
                 "PUT",
                 "/api/hub/me",
                 t,
-                br#"{"service":"ours","pid":"41"}"#
+                br#"{"service":"nextendo","pid":"41"}"#
             )
             .0,
             400
@@ -1057,7 +1060,7 @@ mod tests {
             .0,
             400
         );
-        assert_eq!(store.hub().me(), Some((Source::Nextendo, "41".to_string())));
+        assert_eq!(store.hub().me(), Some((Source::Ocw, "41".to_string())));
         assert_eq!(
             call(
                 &store,
@@ -1081,7 +1084,7 @@ mod tests {
         assert_eq!(courses[0]["game_id"].as_u64(), Some(7_000_002));
         assert_eq!(
             (courses[0]["source"].as_str(), courses[0]["held"].as_bool()),
-            (Some("nextendo"), Some(true))
+            (Some("ocw"), Some(true))
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

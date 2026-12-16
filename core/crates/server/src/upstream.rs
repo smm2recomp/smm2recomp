@@ -38,7 +38,7 @@
 //! (its details and map; its courses are then listed, fetched when a client asks for their data).
 //!
 //! The hub (0.7.20, [`crate::hub`]) starts the fetcher with a [`Chain`]: its feed (TGRCode, OCW's
-//! public API, or none: Nextendo's courses are pushed, not pulled) and then the course pack. The
+//! public API, or none) and then the course pack. The
 //! feed's answers make its state ([`FeedHealth`]: ok, slow, down; listings and course files have
 //! their own slow thresholds); while it is slow or down, or for Expert and Super Expert, the pack
 //! fills a short difficulty first, and for Easy and Normal only once the feed has none to give
@@ -120,7 +120,7 @@ pub trait Source: Send {
     }
 }
 
-/// No feed (Nextendo's courses are pushed into the hub; `courses=local` has none): asked nothing.
+/// No feed (`courses=local`, or OCW with no domain known): asked nothing.
 struct NoFeed;
 
 impl Source for NoFeed {
@@ -135,8 +135,8 @@ impl Source for NoFeed {
 /// The hub's pull sources in order (course-supply.md, "Architecture per service"): the feed, then
 /// the course pack. `Chain(tgrcode, pack)`, `Chain(ocw, pack)`, `Chain(none, pack)`.
 pub struct Chain {
-    /// The feed and which source it is (TGRCode's API, OCW's); None: no feed to ask (Nextendo's
-    /// push, or `courses=local`).
+    /// The feed and which source it is (TGRCode's API, OCW's); None: no feed to ask
+    /// (`courses=local`).
     pub primary: Option<(supply::Source, Box<dyn Source>)>,
     /// The course pack ([`crate::pack::Archive`]), when the player has one.
     pub pack: Option<Box<dyn Source>>,
@@ -156,7 +156,7 @@ impl Chain {
             primary: Some((supply::Source::TgrCode, source)),
             pack: None,
             pack_use: PackUse::Fallback,
-            health: Arc::new(Mutex::new(FeedHealth::new(true, false))),
+            health: Arc::new(Mutex::new(FeedHealth::new(true))),
             pack_stock: Default::default(),
             extras: true,
         }
@@ -1576,7 +1576,7 @@ impl Fetcher {
 
     /// The feed is slow, down or none: the pack goes first for every difficulty.
     fn pack_first_now(&self) -> bool {
-        self.pack.is_some() && !matches!(self.feed_state(), FeedState::Ok | FeedState::Push)
+        self.pack.is_some() && self.feed_state() != FeedState::Ok
     }
 
     /// The pack goes before the feed for `d` (the tier order: [`supply::tier`]).
@@ -3127,7 +3127,7 @@ mod chain_tests {
             primary: Some((supply::Source::Ocw, Box::new(feed.clone()))),
             pack: Some(Box::new(pack.clone())),
             pack_use,
-            health: Arc::new(Mutex::new(FeedHealth::new(true, false))),
+            health: Arc::new(Mutex::new(FeedHealth::new(true))),
             pack_stock: Default::default(),
             extras: false,
         };
@@ -3289,7 +3289,7 @@ mod chain_tests {
 
     #[test]
     fn a_slow_course_file_has_its_own_threshold() {
-        let mut h = FeedHealth::new(true, false);
+        let mut h = FeedHealth::new(true);
         for t in 0..3 {
             h.note(
                 t,

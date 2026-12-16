@@ -1,6 +1,6 @@
-// Embedded root certificates (runtime/net/roots.h): the roots nextendo.network's chain ends in (leaf -> Google Trust
-// Services WE1 -> GTS Root R4, cross-signed by GlobalSign Root CA), plus the other Google and Let's Encrypt roots, so
-// a machine with no usable system bundle (iOS, Android, a bare Linux) still verifies it; and USERTrust RSA, where
+// Embedded root certificates (runtime/net/roots.h): Google Trust Services' roots (GTS Root R1 / R4, cross-signed by
+// GlobalSign Root CA) and Let's Encrypt's (OpenCourse World's chain ends there), so a machine with no usable system
+// bundle (iOS, Android, a bare Linux) still verifies a public server; and USERTrust RSA, where
 // GameBanana's file server's chain ends (mod downloads: runtime/gamebanana.c). Public data, copied from the
 // macOS system root store; each one's SHA-256 fingerprint is in the comment above it.
 #include "roots.h"

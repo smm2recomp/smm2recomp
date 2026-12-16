@@ -21,7 +21,9 @@ pub enum Source {
     Archive,
     /// OpenCourse World's public API.
     Ocw,
-    /// Nextendo Network: harvested from the player's own native play.
+    /// Nextendo Network: harvested from the player's own native play while it ran. It shut down for
+    /// good in December 2026 (#152) and nothing adds to it any more; kept so a store that holds
+    /// such courses reads them back as they are.
     Nextendo,
 }
 
@@ -61,8 +63,7 @@ pub enum FeedState {
     Slow = 2,
     /// Not answering: the pack fills; asked again after [`DOWN_FOR_S`].
     Down = 3,
-    /// A feed that is only pushed into (Nextendo: harvested courses); never slow or down.
-    Push = 4,
+    // (4 was Push, Nextendo's push-only feed, until Nextendo Network shut down: #152)
 }
 
 impl FeedState {
@@ -72,7 +73,6 @@ impl FeedState {
             FeedState::Ok => "ok",
             FeedState::Slow => "slow",
             FeedState::Down => "down",
-            FeedState::Push => "push",
         }
     }
 }
@@ -102,7 +102,7 @@ pub enum Fit {
 /// other source counts as the service's (the device's own courses too).
 ///
 /// The order (OWNER_DECISIONS 3; course-supply.md "Tier order"):
-/// - Easy and Normal while the feed is Ok or Push: service band, service wide, pack band, pack
+/// - Easy and Normal while the feed is Ok: service band, service wide, pack band, pack
 ///   wide, unrated (0..=4) - the pack only once the service has none left.
 /// - Expert and Super Expert, or any difficulty while the feed is Slow, Down or None: service
 ///   band, pack band, service wide, pack wide, unrated.
@@ -119,8 +119,8 @@ pub fn tier(
     }
     // (the pack goes before the service's widened band where the service has few rated courses -
     // Expert, Super Expert - or isn't answering)
-    let pack_early = matches!(d, Difficulty::Expert | Difficulty::SuperExpert)
-        || !matches!(feed, FeedState::Ok | FeedState::Push);
+    let pack_early =
+        matches!(d, Difficulty::Expert | Difficulty::SuperExpert) || feed != FeedState::Ok;
     Some(match (fit, from_pack, pack_early) {
         (Fit::Band, false, _) => 0,
         (Fit::Wide, false, false) => 1,
@@ -192,7 +192,6 @@ pub enum Answer {
 /// in seconds.
 #[derive(Clone, Debug, Default)]
 pub struct FeedHealth {
-    pub push: bool,
     pub has_feed: bool,
     pub slow_run: u32,
     pub ok_run: u32,
@@ -205,12 +204,10 @@ pub struct FeedHealth {
 }
 
 impl FeedHealth {
-    /// A health record for a feed (`has_feed` false: [`FeedState::None`]; `push`:
-    /// [`FeedState::Push`], whatever it is told).
-    pub fn new(has_feed: bool, push: bool) -> Self {
+    /// A health record for a feed (`has_feed` false: [`FeedState::None`]).
+    pub fn new(has_feed: bool) -> Self {
         Self {
             has_feed,
-            push,
             ..Self::default()
         }
     }
@@ -262,8 +259,6 @@ impl FeedHealth {
     pub fn state(&self, _now_s: u64) -> FeedState {
         if !self.has_feed {
             FeedState::None
-        } else if self.push {
-            FeedState::Push
         } else if self.down_until_s.is_some() {
             // (Down until an answer comes: the probe after DOWN_FOR_S decides)
             FeedState::Down
@@ -277,7 +272,7 @@ impl FeedHealth {
     /// The source may be asked now (false while Down, until [`DOWN_FOR_S`] have passed: then
     /// once, as a probe).
     pub fn may_ask(&self, now_s: u64) -> bool {
-        self.has_feed && !self.push && self.down_until_s.is_none_or(|t| now_s > t)
+        self.has_feed && self.down_until_s.is_none_or(|t| now_s > t)
     }
 }
 
@@ -305,14 +300,12 @@ mod tests {
     #[test]
     fn tier_easy_normal_service_first() {
         for d in [Easy, Normal] {
-            for feed in [F::Ok, F::Push] {
-                let t = |p, f| tier(p, f, d, feed, PackUse::Fallback);
-                assert_eq!(t(false, Band), Some(0));
-                assert_eq!(t(false, Wide), Some(1));
-                assert_eq!(t(true, Band), Some(2));
-                assert_eq!(t(true, Wide), Some(3));
-                assert_eq!(t(false, Unrated), Some(4));
-            }
+            let t = |p, f| tier(p, f, d, F::Ok, PackUse::Fallback);
+            assert_eq!(t(false, Band), Some(0));
+            assert_eq!(t(false, Wide), Some(1));
+            assert_eq!(t(true, Band), Some(2));
+            assert_eq!(t(true, Wide), Some(3));
+            assert_eq!(t(false, Unrated), Some(4));
         }
     }
 
@@ -320,7 +313,7 @@ mod tests {
     fn tier_pack_fills_hard_bands_and_failing_feeds() {
         let cases = [
             (Expert, F::Ok),
-            (SuperExpert, F::Push),
+            (SuperExpert, F::Ok),
             (Easy, F::Slow),
             (Normal, F::Down),
             (Easy, F::None),
@@ -338,7 +331,7 @@ mod tests {
     #[test]
     fn tier_never_keeps_the_pack_out() {
         for d in [Easy, Normal, Expert, SuperExpert] {
-            for feed in [F::None, F::Ok, F::Slow, F::Down, F::Push] {
+            for feed in [F::None, F::Ok, F::Slow, F::Down] {
                 for fit in [Band, Wide, Unrated] {
                     assert_eq!(tier(true, fit, d, feed, PackUse::Never), None);
                 }
@@ -363,7 +356,7 @@ mod tests {
 
     #[test]
     fn health_slow_needs_two_in_a_row_and_files_have_their_own_threshold() {
-        let mut h = FeedHealth::new(true, false);
+        let mut h = FeedHealth::new(true);
         assert_eq!(h.state(0), F::Ok);
         h.note(
             1,
@@ -381,7 +374,7 @@ mod tests {
             },
         );
         assert_eq!(h.state(2), F::Slow);
-        let mut h = FeedHealth::new(true, false);
+        let mut h = FeedHealth::new(true);
         for t in 0..5 {
             h.note(
                 t,
@@ -392,7 +385,7 @@ mod tests {
             ); // OCW's healthy file times
         }
         assert_eq!(h.state(5), F::Ok);
-        let mut h = FeedHealth::new(true, false);
+        let mut h = FeedHealth::new(true);
         h.note(1, Answer::Busy);
         h.note(2, Answer::Busy);
         assert_eq!(h.state(2), F::Slow, "busy counts as slow");
@@ -410,7 +403,7 @@ mod tests {
 
     #[test]
     fn health_down_after_three_failures_then_a_probe() {
-        let mut h = FeedHealth::new(true, false);
+        let mut h = FeedHealth::new(true);
         for t in 0..3 {
             h.note(t, Answer::Failed);
         }
@@ -426,7 +419,7 @@ mod tests {
         );
         assert_eq!(h.state(400), F::Ok);
         // failures only for two minutes count too, however few
-        let mut h = FeedHealth::new(true, false);
+        let mut h = FeedHealth::new(true);
         h.note(0, Answer::Failed);
         h.note(DOWN_AFTER_S + 1, Answer::Failed);
         assert_eq!(h.state(DOWN_AFTER_S + 1), F::Down);
@@ -434,7 +427,7 @@ mod tests {
 
     #[test]
     fn health_says_since_when() {
-        let mut h = FeedHealth::new(true, false);
+        let mut h = FeedHealth::new(true);
         h.note(
             10,
             Answer::Ok {
@@ -456,12 +449,12 @@ mod tests {
     }
 
     #[test]
-    fn health_none_and_push() {
-        assert_eq!(FeedHealth::new(false, false).state(0), F::None);
-        let mut h = FeedHealth::new(true, true);
+    fn health_none() {
+        let mut h = FeedHealth::new(false);
         for t in 0..5 {
             h.note(t, Answer::Failed);
         }
-        assert_eq!(h.state(5), F::Push);
+        assert_eq!(h.state(5), F::None);
+        assert!(!h.may_ask(5));
     }
 }

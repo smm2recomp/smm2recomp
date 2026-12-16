@@ -23,7 +23,6 @@
 #include "supply_rules.h"
 #include "../../../runtime/game_rows.h"
 #include "../../../runtime/net/netcfg.h"
-#include "../../../runtime/net/nextendo.h"
 #include "../../../runtime/platform.h"
 
 extern const char *const os_page_label[OS_PAGE_COUNT];  // online_setup.c
@@ -56,7 +55,7 @@ static void ini_read(void) {
         *eq = 0;
         const char *k = line, *v = eq + 1;
         for (e = eq + 1 + strlen(eq + 1); e > eq + 1 && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ');) *--e = 0;
-        if (!strcmp(k, "online_setup")) snprintf(g_ini.setup, sizeof g_ini.setup, "%s", v);
+        if (!strcmp(k, "online_setup")) snprintf(g_ini.setup, sizeof g_ini.setup, "%s", os_setup_read(v));  // (#152)
         else if (!strcmp(k, "backend")) snprintf(g_ini.backend, sizeof g_ini.backend, "%s", v);
         else if (!strcmp(k, "course_world")) snprintf(g_ini.course_world, sizeof g_ini.course_world, "%s", v);
         else if (!strcmp(k, "ruleset")) snprintf(g_ini.ruleset, sizeof g_ini.ruleset, "%s", v);
@@ -70,7 +69,7 @@ static void ini_read(void) {
     if (f) fclose(f);
 }
 
-static int backend_setting(void) {  // (backend= as netcfg.c reads it; unset or unknown: ours)
+static int backend_setting(void) {  // (backend= as netcfg.c reads it; unset or unknown - nextendo too, #152: ours)
     for (int i = 0; i < NET_BACKEND_COUNT; i++)
         if (!strcmp(g_ini.backend, net_backend_key((NetBackend)i))) return i;
     return !strcmp(g_ini.backend, "localnex") || !strcmp(g_ini.backend, "local_nex") ? NET_BACKEND_LOCAL_NEX
@@ -87,7 +86,6 @@ static const char *g_sizes[SR_PACK_SIZES];  // (the pack's: none in a build with
 
 static const char *const MORE[OS_PAGE_COUNT] = {
     [OS_OCW] = "",
-    [OS_NEXTENDO] = "You sign in with your free account on a page when the game starts.",
     [OS_SERVER] = "",
 };
 
@@ -217,9 +215,8 @@ void game_setup_card_save(void) {
         int k = game_setup_card_rows(OS_OCW, &r);
         for (int i = 0; i < k; i++) ready &= r[i].text && r[i].text[0];
     }
-    bool nx = c->pick == OS_NEXTENDO && nextendo_signed_in();
     OsWrite ow[OS_MAX_WRITES];
-    int m = os_card_writes(c->pick, g_initial, g_ini.found, g_ini.setup, ready, nx, other, ow);
+    int m = os_card_writes(c->pick, g_initial, g_ini.found, g_ini.setup, ready, other, ow);
     // a course server of the player's own: its address and token as the page saves them (never empty: an empty
     // server= would stand for a server at "")
     if (c->pick == OS_SERVER && (m || strcmp(g_server, i_server) || strcmp(g_token, i_token))) {
