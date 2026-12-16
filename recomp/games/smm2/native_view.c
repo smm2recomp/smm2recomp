@@ -286,6 +286,12 @@ void native_view_after(Cpu *c, uint64_t addr) {
         if (fov > 0.0f && fov < 3.0f) put_s(c, 0, 2.0f * atanf(t));
         break;
     }
+    case 0x132fddc:  // ldr s12, [x8, #0x10]: the view's bottom, for the background's camera height. With a taller
+    case 0x133008c:  // view the background sat too low (a black strip at the top of an NSMBU or 3D World area).
+        // The factor was measured (NSMBU and 3D World editor at 4:3, top and over a pit): +0.5 widened the strip,
+        // 0 left 25 px, -0.5 left 7 px, -0.7 none, with no gap at the bottom.
+        if (h > BASE_H) put_s(c, 12, get_s(c, 12) - (h - BASE_H) * 0.7f);
+        break;
     case 0x132f414:  // movk w8: the play field's aspect
     case 0x132fee8: {  // movk w8: the background's aspect
         float a = w / h;

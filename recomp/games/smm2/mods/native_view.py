@@ -29,6 +29,13 @@ HOOK_POINTS = {
     # camera, in degrees, times pi / 180), just before it is set on the projection. The host widens it so the
     # background is drawn at the 16:9 picture's scale and a taller view shows more of it: tan(fov / 2) * h / 216.
     0x132fec0: (0x1E2B0800, '3D camera: the background\'s field of view'),
+    # The same update: the background layer's camera height follows the view rect's bottom (ldr s12, [x8, #0x10]: the
+    # bottom, then plus the layer's anchor, times its parallax), so the 16:9 picture's bottom sits on the view's bottom.
+    # With a taller view the widened field of view adds as much above as below, so the background was drawn half the
+    # extra height too low (a black strip at the top of an area, NSMBU, 3D World). The host subtracts
+    # (h - 216) * 0.7 (measured: no strip at the top, no gap at the bottom). Two copies of the code (the layer loop's two paths).
+    0x132fddc: (0xBD40110C, '3D camera: the background\'s height (the view\'s bottom)'),
+    0x133008c: (0xBD40110C, '3D camera: the background\'s height (the view\'s bottom), second path'),
     # Five more perspective cameras with a 16:9 aspect (movk w8, stored to +0xb8 of x19, then its dirty flag +0x10)
     # in main+0x1626xxx..0x162cxxx. The host gives them the view's shape too (see native_view.c for what they are).
     0x1626f30: (0x72A7FC68, 'perspective camera A: aspect 16:9'),
