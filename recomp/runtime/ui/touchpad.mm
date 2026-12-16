@@ -3,12 +3,21 @@
 // A finger that lands on one of them belongs to the controller until it lifts (it may slide between buttons); every
 // other finger goes on to the console's touch screen (runtime/hle/touch.c), which the Course Maker is made for. The
 // small button in the top left corner hides / shows the controller (it stays hidden while a gamepad is connected).
+// When the picture has bars beside it (Screen fit Fit / Zoom on a screen that isn't 16:9: the iPad's 4:3, the iPhone
+// Duo's inner display, an ultrawide window) and they are big enough, the controller is laid out inside them, scaled
+// to fit and never over the picture (#151); otherwise (16:9, Fill, thin bars, the setting off) it is drawn over the game
+// as before. A finger that lands in a bar but on no control then does nothing (it would touch the screen's edge).
 // Plain C++ (no Objective-C): the Vulkan builds compile it too; it shows there once a touch screen is touched.
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <atomic>
 
 #include "imgui.h"
+
+extern "C" {
+#include "../settings.h"
+void input_game_visible(float out[4]);  // runtime/hle/touch.c: the picture's part of the window (fractions)
+}
 
 extern "C" void menu_toggle(void);                // runtime/ui/menu.mm
 extern "C" bool menu_input_captured(void);        // runtime/ui/menu.mm: menu or name entry up (it takes the touches)
@@ -53,6 +62,67 @@ static float cx(const Control &c, float w, float h) {
     return c.x < 0 ? w - g_inset_r.load() + c.x * h : g_inset_l.load() + c.x * h;
 }
 
+// Where each control is now, in window pixels (centre, radius), and whether the bar layout is in use
+struct Placed { float x, y, r; };
+struct Layout { Placed p[sizeof CONTROLS / sizeof *CONTROLS]; bool bars; float gx0, gy0, gx1, gy1; };
+
+// Top and bottom bars (the picture is wider than the screen's shape): shoulders, +/-, menu and show/hide in a row
+// in the top bar, the stick and A/B/X/Y in the bottom one. Side bars (a wide window): a column each side. Needs the
+// bars at 8% of the height (top / bottom: the iPhone Duo's inner display has 10%, a 4:3 iPad 12.5%) or 22% (sides).
+static bool bar_layout(float w, float h, float il, float ir, float g[4], Placed *p) {
+    const float T = g[1], B = h - g[3], L = g[0] - il, R = w - g[2] - ir;
+    if (T >= 0.08f * h && B >= 0.08f * h) {
+        float rt = fminf(0.05f * h, 0.4f * T), yt = T * 0.5f, step = rt * 2.5f;
+        // left of the top bar: show/hide, ZL, L, Minus; right: menu, ZR, R, Plus (from the corners in)
+        const int left[] = {12, 6, 5, 9}, right[] = {11, 8, 7, 10};
+        for (int k = 0; k < 4; k++) {
+            p[left[k]] = {il + rt * 1.3f + k * step, yt, rt};
+            p[right[k]] = {w - ir - rt * 1.3f - k * step, yt, rt};
+        }
+        float yb = h - B * 0.5f;
+        float rs = fminf(0.13f * h, 0.46f * B);
+        p[0] = {il + rs * 1.35f, yb, rs};  // the stick
+        // A/B/X/Y: the Switch's diamond unrolled into the bar (a diamond that fits a bar's height has small buttons):
+        // Y, X (up), B (down), A from left to right - Y and A at the sides, X above B as on the controller
+        float rb = fminf(0.055f * h, 0.40f * B), off = fmaxf(0.0f, 0.5f * B - rb * 1.05f), s = rb * 2.15f;
+        float x0 = w - ir - rb * 1.3f - 3 * s;
+        p[4] = {x0, yb, rb};              // Y
+        p[3] = {x0 + s, yb - off, rb};    // X
+        p[2] = {x0 + 2 * s, yb + off, rb}; // B
+        p[1] = {x0 + 3 * s, yb, rb};      // A
+        return true;
+    }
+    if (L >= 0.22f * h && R >= 0.22f * h) {
+        float xl = il + L * 0.5f, xr = w - ir - R * 0.5f;
+        float rt = fminf(0.05f * h, 0.3f * fminf(L, R)), step = rt * 2.6f, y0 = rt * 1.3f;
+        const int left[] = {12, 9, 6, 5}, right[] = {11, 10, 8, 7};  // (show/hide, Minus, ZL, L | menu, Plus, ZR, R)
+        for (int k = 0; k < 4; k++) {
+            p[left[k]] = {xl, y0 + k * step, rt};
+            p[right[k]] = {xr, y0 + k * step, rt};
+        }
+        float rs = fminf(0.13f * h, 0.42f * L);
+        p[0] = {xl, fminf(0.74f * h, h - rs * 1.4f), rs};
+        float rb = fminf(0.055f * h, R / 5.0f), d = rb * 1.45f;
+        float yc = fminf(0.72f * h, h - d - rb * 1.3f);
+        p[1] = {xr + d, yc, rb};
+        p[2] = {xr, yc + d, rb};
+        p[3] = {xr, yc - d, rb};
+        p[4] = {xr - d, yc, rb};
+        return true;
+    }
+    return false;
+}
+
+static void layout(float w, float h, Layout *o) {
+    float il = g_inset_l.load(), ir = g_inset_r.load(), g[4];
+    input_game_visible(g);
+    g[0] *= w, g[1] *= h, g[2] *= w, g[3] *= h;
+    o->gx0 = g[0], o->gy0 = g[1], o->gx1 = g[2], o->gy1 = g[3];
+    o->bars = g_settings.touch_in_bars && bar_layout(w, h, il, ir, g, o->p);
+    if (o->bars) return;
+    for (int i = 0; i < NCONTROLS; i++) o->p[i] = {cx(CONTROLS[i], w, h), CONTROLS[i].y * h, CONTROLS[i].r * h};
+}
+
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -65,28 +135,31 @@ static std::atomic<bool> g_hidden{false};
 static std::atomic<uint64_t> g_buttons{0};
 static std::atomic<int32_t> g_lx{0}, g_ly{0};
 
-// (LARECOMP_TOUCHPAD_SHOW=1, tests: shown with a gamepad connected too, e.g. the Simulator's)
+// (LARECOMP_TOUCHPAD_SHOW=1, tests: shown with a gamepad connected too, e.g. the Simulator's, and on the desktop
+// before any finger)
 static bool force_shown(void) { static int f = -1; if (f < 0) f = getenv("LARECOMP_TOUCHPAD_SHOW") != NULL; return f; }
 static bool shown(void) {
-    return g_touch_device.load() && (force_shown() || !input_gamepad_connected()) && !menu_input_captured();
+    return (g_touch_device.load() || force_shown()) && (force_shown() || !input_gamepad_connected()) && !menu_input_captured();
 }
-extern "C" bool touchpad_visible(void) { return g_touch_device.load() && (force_shown() || !input_gamepad_connected()); }
+extern "C" bool touchpad_visible(void) {
+    return (g_touch_device.load() || force_shown()) && (force_shown() || !input_gamepad_connected());
+}
 
 // The fingers on the controller (UI thread only)
 struct Finger { SDL_FingerID id; int control; };  // id 0: free
 static Finger fingers[10];
 
-static int hit(float px, float py, float w, float h, bool hidden) {
+static int hit(float px, float py, const Layout &l, bool hidden) {
     for (int i = 0; i < NCONTROLS; i++) {
         const Control &c = CONTROLS[i];
         if (hidden && c.kind != C_TOGGLE) continue;
-        float dx = px - cx(c, w, h), dy = py - c.y * h, r = c.r * h * (c.kind == C_STICK ? 1.3f : 1.25f);
+        float dx = px - l.p[i].x, dy = py - l.p[i].y, r = l.p[i].r * (c.kind == C_STICK ? 1.3f : 1.25f);
         if (dx * dx + dy * dy <= r * r) return i;
     }
     return -1;
 }
 
-static void recompute(float w, float h, const float (*pos)[2]) {
+static void recompute(const Layout &l, const float (*pos)[2]) {
     uint64_t b = 0;
     int32_t lx = 0, ly = 0;
     for (int i = 0; i < 10; i++) {
@@ -94,7 +167,8 @@ static void recompute(float w, float h, const float (*pos)[2]) {
         const Control &c = CONTROLS[fingers[i].control];
         if (c.kind == C_BUTTON) b |= 1ull << c.bit;
         if (c.kind == C_STICK) {
-            float dx = (pos[i][0] - cx(c, w, h)) / (c.r * h), dy = (pos[i][1] - c.y * h) / (c.r * h);
+            const Placed &q = l.p[fingers[i].control];
+            float dx = (pos[i][0] - q.x) / q.r, dy = (pos[i][1] - q.y) / q.r;
             float m = sqrtf(dx * dx + dy * dy);
             if (m > 1) dx /= m, dy /= m;
             lx = (int32_t)(dx * 32767), ly = (int32_t)(-dy * 32767);
@@ -119,13 +193,17 @@ extern "C" bool touchpad_handle_event(const SDL_Event *e) {
     if (win) SDL_GetWindowSizeInPixels(win, &w, &h);
     if (e->type == SDL_EVENT_FINGER_DOWN) update_insets(win);
     float px = e->tfinger.x * w, py = e->tfinger.y * h;
+    Layout l;
+    layout((float)w, (float)h, &l);
     int slot = -1;
     for (int i = 0; i < 10; i++)
         if (fingers[i].id == e->tfinger.fingerID + 1) slot = i;
     if (e->type == SDL_EVENT_FINGER_DOWN) {
         if (slot >= 0 || !shown()) return false;
-        int c = hit(px, py, (float)w, (float)h, g_hidden.load());
-        if (c < 0) return false;  // (the touch screen's)
+        // (in the bar layout only fingers in the bars are the controller's: the picture's are always the touch screen's)
+        bool in_bar = px < l.gx0 || px >= l.gx1 || py < l.gy0 || py >= l.gy1;
+        int c = l.bars && !in_bar ? -1 : hit(px, py, l, g_hidden.load());
+        if (c < 0) return l.bars && !g_hidden.load() && in_bar;  // (the touch screen's; a miss in the bars: nobody's)
         for (int i = 0; i < 10 && slot < 0; i++)
             if (!fingers[i].id) slot = i;
         if (slot < 0) return true;
@@ -136,13 +214,13 @@ extern "C" bool touchpad_handle_event(const SDL_Event *e) {
         if (slot < 0) return false;
         int ctl = fingers[slot].control;
         if (e->type == SDL_EVENT_FINGER_MOTION && !(ctl >= 0 && CONTROLS[ctl].kind == C_STICK)) {
-            int c = hit(px, py, (float)w, (float)h, false);  // (slides between buttons; off them: released)
+            int c = hit(px, py, l, false);  // (slides between buttons; off them: released)
             fingers[slot].control = c >= 0 && CONTROLS[c].kind == C_BUTTON ? c : -1;
         }
         if (e->type != SDL_EVENT_FINGER_MOTION) fingers[slot] = {0, -1};
     }
     if (slot >= 0) pos[slot][0] = px, pos[slot][1] = py;
-    recompute((float)w, (float)h, pos);
+    recompute(l, pos);
     return true;
 }
 
@@ -161,11 +239,13 @@ extern "C" void touchpad_draw(float w, float h) {
                 text = IM_COL32(255, 255, 255, 200);
     uint64_t b = g_buttons.load();
     bool hidden = g_hidden.load();
+    Layout l;
+    layout(w, h, &l);
     for (int i = 0; i < NCONTROLS; i++) {
         const Control &c = CONTROLS[i];
         if (hidden && c.kind != C_TOGGLE) continue;
-        ImVec2 p(cx(c, w, h), c.y * h);
-        float r = c.r * h, t = fmaxf(2.0f, h * 0.003f);
+        ImVec2 p(l.p[i].x, l.p[i].y);
+        float r = l.p[i].r, t = fmaxf(2.0f, h * 0.003f);
         if (c.kind == C_STICK) {
             dl->AddCircleFilled(p, r, fill, 48);
             dl->AddCircle(p, r, ring, 48, t);

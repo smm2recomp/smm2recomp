@@ -795,6 +795,10 @@ static void tab_display(void) {
                    "stretched) and its edges are cut off, so the HUD's corners and the Course Maker's side menus can "
                    "be cut. Zoom: halfway between the two.");
     }
+    opt_toggle("On-screen controls in the bars", &g_settings.touch_in_bars, true,
+               "When the picture has black bars beside it (Screen fit Fit or Zoom on an iPad, the iPhone Duo's inner "
+               "display, an ultrawide screen) and they're big enough, the on-screen controller goes into them instead "
+               "of over the game. Off: always over the game.");
     opt_toggle("Show FPS", &g_settings.show_fps, false, "Shows the frame rate in the top right corner.");
     opt_toggle("Show memory use", &g_settings.show_memory, false,
                "Shows how much memory the app uses in the top right corner, once a second (on iPad and iPhone also how "
