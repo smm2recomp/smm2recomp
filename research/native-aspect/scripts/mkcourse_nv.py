@@ -30,11 +30,13 @@ class Area(bc.Area):
 main = Area(theme, main_cols, low=main_low)
 G = bc.GROUND
 main.ground |= {(x, y) for x in range(7, main_cols - 10) for y in range(G)}
-main.ground |= {(16, y) for y in range(G, 27) if y < 13 or y % 2 == 0} if main_cols > 20 else set()
+# a floating ruler at column 16 (rows 8-12, and to 26 when not low camera): walked under
+main.ground |= {(16, y) for y in range(G + 3, 13 if main_low else 27) if y < 13 or y % 2 == 0} if main_cols > 20 else set()
 if main_cols >= 70:
-    main.ground |= {(x, 15) for x in range(20, 31)}
-    for x in (22, 25, 28):
-        main.put(bc.GOOMBA, x, 16)
+    if not main_low:
+        main.ground |= {(x, 15) for x in range(20, 31)}
+        for x in (24, 28):
+            main.put(bc.COIN, x, 16)
     for x in range(34, 44):
         main.put(bc.COIN, x, 14)
     main.pipe(59, G, bc.PIPE_LEFT, 1)

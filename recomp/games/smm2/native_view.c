@@ -158,8 +158,38 @@ void game_view_tick(void) {
         bool ours = (cw == BASE_W && ch == BASE_H) || (cw == put_w && ch == put_h);
         if (ours && (cw != w || ch != h)) { f32_put(H + 0x70, w), f32_put(H + 0x74, h); put_w = w, put_h = h; }
         else if (!ours) on = false, why = "the game's own view size";  // (left alone)
+        // The course camera's own view-size object (*(camera + 0x1f8): +0x18 / +0x1c and +0x20 / +0x24) takes H's
+        // size when the camera is reset (course start, each area change) and the camera follows it from then on: a
+        // reset that came before this frame's write (a pipe into a sub-area) kept the old size, and the view object
+        // then zoomed by its ratio to H's (a 504-wide view in a 384-wide vertical area). Kept equal to H's size.
+        uint64_t cam = ptr_at(H + 0xc0), vs = cam ? ptr_at(cam + 0x1f8) : 0;
+        if (ours && vs && readable(vs + 0x18, 16))
+            for (int k = 0x18; k <= 0x20; k += 8) {
+                float vw = f32_at(vs + k), vh = f32_at(vs + k + 4);
+                bool known = (vw == BASE_W && vh == BASE_H) || (vw == cw && vh == ch) || (vw == put_w && vh == put_h);
+                if (known && (vw != w || vh != h)) f32_put(vs + k, w), f32_put(vs + k + 4, h);
+            }
     }
     atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on);
+    if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
+        uint64_t V = ptr_at(H + 0x88);
+        if (V && readable(V + 0x0c, 16))
+            LOG("[view] frame %llu: H %gx%g view %g,%g-%g,%g\n", (unsigned long long)renderer_present_count(),
+                (double)f32_at(H + 0x70), (double)f32_at(H + 0x74), (double)f32_at(V + 0xc), (double)f32_at(V + 0x10),
+                (double)f32_at(V + 0x14), (double)f32_at(V + 0x18));
+        if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 2) {
+            uint64_t objs[4] = {V, ptr_at(H + 0xc0), ptr_at(ptr_at(H + 0xc0) + 0x1f8), H};
+            for (int k = 0; k < 4; k++) {
+                if (!objs[k] || !readable(objs[k], 0x400)) continue;
+                char line[4096]; int o = snprintf(line, sizeof line, "[view] dump %d:", k);
+                for (int q = 0; q < (k == 1 ? 0x300 : 0x100); q += 4) {
+                    float fv = f32_at(objs[k] + q);
+                    if (fv != 0 && fabsf(fv) > 1e-3f && fabsf(fv) < 1e5f) o += snprintf(line + o, sizeof line - o, " %x:%g", q, (double)fv);
+                }
+                LOG("%s\n", line);
+            }
+        }
+    }
     char state[96];
     snprintf(state, sizeof state, "%s %s %.0fx%.0f", on ? "on" : "16:9", why, (double)w, (double)h);
     if (strcmp(state, last_state)) {
