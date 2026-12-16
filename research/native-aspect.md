@@ -76,8 +76,17 @@
   21:9 and Start Over in the pause menu tested. RECOMP_NATIVE_VIEW_ANCHOR=0 turns it off (tests). The Course Maker
   stays boxed (its touch rules). Known: the host touch controls overlay can cover corner HUD items (a real device).
   A crash after a clear in Coursebot play from RECOMP_BOOT_COURSE happens with the setting off too (harness).
-- **Next:** final pass (5 styles x 16:9/Duo/4:3/21:9 matrix `fin_*`, setting off vs v0.8.0, perf, check.sh).
-  TEMP debug removed (NV_DUMP, NV_SCANPROJ, trace dumps, NV_ANCHORLOG).
+- **Final pass (2026-12-17, Mac, hidden windows):** matrix `fin_*` (SMB1, SMB3, SMW, NSMBU, 3D World x 16:9 / Duo
+  / 4:3 / 21:9, start + walk): HUD at the corners, courses fill. SMB3's P meter fixed (a pane next to an anchored one
+  in a row follows it). A dialog over a dimming (100 Mario's hint, seen split at 21:9) now stays in the box (panes
+  after a screen-sized pane in a frame aren't moved) - the fix is NOT re-seen on the hint itself (autoplay didn't
+  reach it again in 3 runs). 100 Mario at 21:9: lives/progress row at the corner, consistent with 16:9. Setting off
+  vs v0.8.0 (/tmp/smm2recomp-v080 + /tmp/smm2game.dylib, `v08_*` vs `off_*`, NSMBU + SMB1 at 16:9/Duo/21:9): start
+  shots identical for SMB1, the rest differ only by timing (timer tick, enemies, NSMBU background animation). Perf
+  (GPU ms/frame): NSMBU 16:9 2.19, Duo 2.41, 21:9 2.41 (off 2.13-2.17, v0.8.0 2.20-2.23); 3D World Duo 4.60, 21:9
+  4.57. check.sh passes. Co-op (RECOMP_COOP_TEST=2) didn't show player 2 in this run (stage 2 tested it).
+- **Left / needs a real device:** Vulkan path only syntax-checked; touch on real hardware (editor, pause, test
+  play's Make); Duo display; the host touch controls overlay can cover corner HUD items (Make at 21:9).
 
 # Stage 1 implementation (2026-12-16)
 
