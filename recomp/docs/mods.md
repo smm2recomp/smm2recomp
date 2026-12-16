@@ -937,10 +937,46 @@ other part is "solid" (main+0xfe8490: pipes count); a solid part whose shape ove
 - Course Maker: a pipe dragged onto another turns red and goes back where it was [obs].
 - Course load: a course with overlapping pipes counts as broken and a blank course plays instead [obs].
 - With the setting on, the hook after that call (main+0xfe827c) answers "not solid" for a pipe against a pipe, so
-  both accept it; pipes against anything else are checked as before. In play, overlapping pipes are two pipes:
-  each draws and collides as itself [obs: in the test course Mario walks into one, stands on the short one and
-  jumps up onto the tall one it overlaps].
+  both accept it; pipes against anything else are checked as before.
 - A course saved with overlapping pipes needs the setting to load (SMM2, and the setting off, treat it as broken).
+
+In play (issue #156), the setting also gives SMM1's draw order and SMM1's way into a pipe another pipe overlaps.
+- How both games build tiles [obs, Block.rpx v208 and main v3.0.3]: every tile-like part becomes a BgUnitGroup;
+  the groups are sorted by z, front first (SMM1 0x020d3064 with the compare 0x020d301c on group +0x3c; SMM2
+  main+0xdbada0, the sort inlined, on +0x74); each group's tiles are drawn at its z (SMM1 0x020ca57c, SMM2
+  main+0x1c9ccd0), and written into the area's collision grid in that order, a later write replacing an earlier one
+  in a cell (SMM1 0x020cbf10 / 0x020d4a78; SMM2 the grid at area +0x110). So the pipe further back owns the cells
+  two pipes share, in both games.
+- SMM1's pipe z [obs]: 4400 + the pipe's place in the course's object list (stored in the course file; 0x021520d8
+  copies it into the group), so the pipe placed later is drawn in front. Six of SMM1's sample courses rely on it
+  (five elbow / T joints, and course 74's two identical pipes, the later one the warp).
+- SMM2's pipe z [obs, the test course's log]: a 2-tall pipe got 4402 and the 4-tall pipe beside it 4401 in either
+  order, two equal pipes 4401 / 4402 by order: a shorter pipe draws in front of a longer one. That is the report: a
+  short pipe placed behind a tall one shows in front.
+- With the setting on, the hook in the builder before its sort (main+0xdbafd0) gives each pipe group SMM1's z: the
+  lowest pipe z in the area plus the pipe's place in the course's list [obs: "side" log, A 4402 and B 4401 become
+  4402 / 4403; recomp_frame_240.png shows B, placed later, in front of A].
+- Entering, SMM1 [obs]: the player's sensors (0x026b3d74: foot with Down, head, walls held for 10 frames) ask the
+  entrance search (0x0212b8e0 / 0x0212b70c) for the nearest pipe record of that direction whose box holds the probe;
+  the box (0x0212a1dc) is 16 px wide for every pipe. There is no check of the space at the mouth.
+- Entering, SMM2 [obs]: the search (main+0xe62bb0, from the player's checks at main+0x15e7840 via main+0x15a9f70)
+  makes the box 2 x 7.85 px wide for a vertical pipe's record (main+0x2319448), and casts two short lines at the
+  mouth (main+0xd83600) and refuses a pipe with something solid there. Next to a taller pipe that overlaps the
+  mouth's other tile, Mario stops at x 328.1 against its wall, 0.1 px inside SMM1's box and outside SMM2's: Down only
+  crouches [obs: "side" before this change].
+- With the setting on, the box is SMM1's 16 px (main+0xe62c40, s8 = 8), and a pipe whose mouth tiles another pipe
+  also covers skips the mouth cast (main+0xe6305c).
+- Results with the setting on [obs, background test runs]: "side" (a 2-tall warp pipe, then a 4-tall pipe over the
+  mouth's right tile) Mario stops at x 328.1, Down enters (states 132 / 133) and he comes out in the sub area; the
+  log says the mouth cast was blocked and skipped. "side-b" (the same, tall pipe first): the short pipe is drawn in
+  front. "same" (two identical pipes, the warp one first, so hidden): Down on top enters the warp pipe (its mouth
+  cast was clear in SMM2 already).
+- Not working yet: "wall", a left-facing warp pipe wholly inside a taller pipe, its mouth at Mario's height. Mario
+  pushes against the tall pipe and nothing happens: SMM2's side entry wants the wall code 0x116 at player +0x22d8
+  (main+0x15e7840) and reads 0x16 there, so which pipe's code the shared cells hold (or how a sideways mouth's code
+  is written) still differs from SMM1, where the pipe behind owns the cells.
+- Test courses: `tools/overlap_pipes_course.py` (layouts side, side-b, plain, same, wall) installs one as the
+  title courses of a mod folder (RECOMP_MOD_DIR) with a pad script (RECOMP_PAD_SCRIPT).
 
 **Ground pound hop.** SMM1's ground pound begins with vy +1.0 and the gravity off, so Mario rises 1 px a frame while
 he curls up (`hip_start`), then holds for 5 frames with vy 0 and dives at -6 [obs, Block.rpx v208: the pound's begin
@@ -1047,6 +1083,8 @@ straight away; the Course Maker is reached with `LARECOMP_HOST_INPUT` (L + R, A,
 
 **Where this stands (2026-10-22).**
 - Overlapping pipes: done. It covers the Course Maker drag, the course load and play, and the off-case replay.
+  - 2026-12-16 (#156): SMM1's draw order and entering a pipe from above when another pipe overlaps it.
+  - Left: entering a sideways pipe hidden inside another pipe (the "wall" layout above).
 - Mid-air shell jumps: done. The test course above: on, the shell jump works; off, SMM2's.
   - Left: an off-case replay against Ryujinx with shell contacts (the replay so far has pipes but no enemy contact).
 - More SMM1 behaviours from research/specs/smm1-extras* are not started: pipe spawn rates per enemy, spawn caps,
