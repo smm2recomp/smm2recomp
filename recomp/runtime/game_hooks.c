@@ -159,6 +159,12 @@ WEAK bool widescreen_allowed(void) { return false; }
 WEAK bool game_native_view_supported(void) { return false; }  // (Display tab "Native view": none)
 WEAK double widescreen_shape(double window_shape) { return window_shape; }  // (reshaped: the image fills the window)
 WEAK bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) { (void)vs_hash, (void)fs_hash; return false; }
+// (0 not boxed, 1 into the 16:9 box by the viewport, 2 the draw's projection in its uniform buffer 0 - the snapshot
+// the draw uses - was scaled by fx, fy into the box: drawn with the whole target's viewport)
+WEAK int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    (void)ub0, (void)ub0_size, (void)fx, (void)fy;
+    return widescreen_box_draw(vs_hash, fs_hash) ? 1 : 0;
+}
 WEAK void widescreen_set_factor(float f) { (void)f; }
 WEAK void widescreen_frame_end(uint64_t frame) { (void)frame; }
 WEAK void widescreen_present_crop(uint64_t frame, double shape, float *crop, double *vx, double *vy, double *vw,

@@ -357,3 +357,43 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
     }
     return box;
 }
+
+// A layout draw's place in the box. SMM2's 2D UI programs read the layout's projection (a 4 x 4, rows, at the start
+// of vertex uniform buffer 0), the pane's model-view (3 x 4 rows at +0x40) and the pane's size and top-left corner
+// (+0x210: w, h, x, y) [obs: NV_DUMP, 2026-12-16]. Their layout screen is 1280 x 720 around the origin.
+//   - A pane exactly the screen's size (the pause menu's and the death's dimming, full-screen tints) fills the whole
+//     image: not boxed (1).
+//   - Every other pane is boxed by its projection (2): rows 0 and 1 scaled by the box's share of the image, drawn with
+//     the whole image's viewport, so the HUD and menus keep their size and place in the centre box, and what reaches
+//     past the screen (circle and star wipes, the course clear's banners) goes on into the rest of the image instead
+//     of being cut at the box's edge.
+//   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
+static bool layout_rect(const float *u, uint64_t size, float r[4]) {
+    if (!u || size < 0x220) return false;
+    float W = u[132], Hh = u[133], ox = u[134], oy = u[135];
+    if (!(W >= 0 && Hh >= 0 && W < 1e6f && Hh < 1e6f)) return false;
+    float cx[4] = {ox, ox + W, ox, ox + W}, cy[4] = {oy, oy, oy - Hh, oy - Hh};
+    r[0] = r[1] = 1e9f, r[2] = r[3] = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        float X = u[16] * cx[i] + u[17] * cy[i] + u[19], Y = u[20] * cx[i] + u[21] * cy[i] + u[23];
+        r[0] = fminf(r[0], X), r[2] = fmaxf(r[2], X), r[1] = fminf(r[1], Y), r[3] = fmaxf(r[3], Y);
+    }
+    return r[0] < r[2] && r[1] < r[3];
+}
+static bool layout_projection(const float *u, uint64_t size) {
+    // a perspective (row 3 = 0, 0, -1, 0) or ortho (row 3 = 0, 0, 0, 1) projection with no shear in x / y
+    return u && size >= 64 && u[0] > 0 && u[5] > 0 && u[1] == 0 && u[4] == 0 && u[12] == 0 && u[13] == 0 &&
+           ((u[14] == -1 && u[15] == 0) || (u[14] == 0 && u[15] == 1));
+}
+int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    if (!widescreen_box_draw(vs_hash, fs_hash)) return 0;
+    static int mode = -1;  // (tests: RECOMP_NATIVE_VIEW_BOXMODE=1 boxes every UI draw by the viewport, as before)
+    if (mode < 0) mode = env_int("RECOMP_NATIVE_VIEW_BOXMODE", 2);
+    if (mode == 1 || !layout_projection(ub0, ub0_size)) return 1;
+    float r[4];
+    if (layout_rect(ub0, ub0_size, r) && fabsf(r[0] + 640) < 2 && fabsf(r[2] - 640) < 2 && fabsf(r[1] + 360) < 2 &&
+        fabsf(r[3] - 360) < 2)
+        return 0;  // the whole screen: the whole image
+    for (int i = 0; i < 4; i++) ub0[i] *= fx, ub0[4 + i] *= fy;
+    return 2;
+}

@@ -623,11 +623,19 @@ static void pass_size(int *w, int *h) {
 // A reshaped target's centred 16:9 box (2D UI drawn there keeps its proportions): the viewport scale and offset that
 // put the target's guest pixels into it. By the image's shape as shown (output_scale_shape), not by the target's
 // rounded scales, whose ratio can be several percent off it.
-static void box_16_9(void) {
+static void box_factors(float *fx, float *fy) {
     extern double output_scale_shape(void);
     float shape = (float)output_scale_shape();
     if (!(shape > 0.0f) || fabsf(shape - 1.0f) < 0.005f) shape = pass_sx / pass_sy;
-    float fx = shape > 1.0f ? 1.0f / shape : 1.0f, fy = shape < 1.0f ? shape : 1.0f;
+    *fx = shape > 1.0f ? 1.0f / shape : 1.0f, *fy = shape < 1.0f ? shape : 1.0f;
+}
+// (box_proj: the draw's own projection was scaled into the box (widescreen_box_ui), so it is drawn with the whole
+// target's viewport and may reach past the box - wipes, panels wider than the screen; vp_* still hold the box for the
+// scissor and the fragment programs' pixel maths)
+static bool box_proj;
+static void box_16_9(void) {
+    float fx, fy;
+    box_factors(&fx, &fy);
     vp_sx = pass_sx * fx, vp_sy = pass_sy * fy;
     vp_ox = pass_sx * st.rt.color[0]->width * (1.0f - fx) * 0.5f;
     vp_oy = pass_sy * st.rt.color[0]->height * (1.0f - fy) * 0.5f;
@@ -638,7 +646,9 @@ static void apply_scissor(void) {
     pass_size(&w, &h);
     if (!w) return;
     int x = st.scissor[0][0], y = st.scissor[0][1], sw = st.scissor[0][2], sh = st.scissor[0][3];
-    if (vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) {
+    int gw = st.rt.ncolor && st.rt.color[0] ? (int)st.rt.color[0]->width : 0, gh = gw ? (int)st.rt.color[0]->height : 0;
+    bool whole = box_proj && x <= 0 && y <= 0 && x + sw >= gw && y + sh >= gh;  // (a whole-target scissor stays whole)
+    if ((vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) && !whole) {
         double x0 = floor(x * (double)vp_sx + vp_ox), y0 = floor(y * (double)vp_sy + vp_oy);
         double x1 = ceil(((double)x + sw) * vp_sx + vp_ox), y1 = ceil(((double)y + sh) * vp_sy + vp_oy);
         if (sw >= 16384) x1 = 1e9;  // "unbounded" scissors stay unbounded
@@ -646,6 +656,9 @@ static void apply_scissor(void) {
         if (x1 > 1e9) x1 = 1e9;
         if (y1 > 1e9) y1 = 1e9;
         x = (int)x0; y = (int)y0; sw = (int)(x1 - x0); sh = (int)(y1 - y0);
+    } else if (whole) {
+        x = (int)floor(x * (double)pass_sx), y = (int)floor(y * (double)pass_sy);
+        sw = sw >= 16384 ? 1 << 30 : (int)ceil(sw * (double)pass_sx), sh = sh >= 16384 ? 1 << 30 : (int)ceil(sh * (double)pass_sy);
     }
     if (x < 0) { sw += x; x = 0; }
     if (y < 0) { sh += y; y = 0; }
@@ -2491,7 +2504,12 @@ static void bind_textures(int stage, ShaderInfo *si) {
     }
 }
 
+// The current draw's vertex uniform buffer 0 as bound (its snapshot in the ring; NULL: none): the native view's 2D UI
+// boxing scales the layout's projection there (widescreen_box_ui)
+static float *g_vs_ub0;
+static uint64_t g_vs_ub0_size;
 static void bind_cbufs(int stage, ShaderInfo *si) {
+    if (stage == 0) g_vs_ub0 = NULL, g_vs_ub0_size = 0;
     for (int k = 0; k < 18; k++) {
         if (!(si->cbuf_mask & (1u << k))) continue;
         if (k == 0) {
@@ -2538,6 +2556,7 @@ static void bind_cbufs(int stage, ShaderInfo *si) {
         if (g_replaying && stage < 2) data = rp_blend(stage, k, size, data);
         else if (g_rp_record && rp_open && stage < 2) rp_note(stage, k, size, data);
         uint64_t off = ring_alloc(data, size);  // snapshot, as later CPU writes must not leak in
+        if (stage == 0 && idx == 0) g_vs_ub0 = (float *)((uint8_t *)ring.contents + off), g_vs_ub0_size = size;
         if (stage == 0) [enc setVertexBuffer:ring offset:off atIndex:k];
         else [enc setFragmentBuffer:ring offset:off atIndex:k];
         if (g_debug_frame) {
@@ -3369,6 +3388,32 @@ static void draw(CmdRec *r, bool indexed) {
                 (int)renderer_texture_presented(st.rt.color[0]), vp[0], vp[1], vp[2], vp[3], pr->fi->ntex,
                 pr->fi->ntex ? tex_wh[1][0][0] : 0, pr->fi->ntex ? tex_wh[1][0][1] : 0,
                 (unsigned long long)renderer_present_count());
+            if (st.vbuf[0].addr) {
+                const float *v = (const float *)(uintptr_t)st.vbuf[0].addr;
+                LOG("[target]   vs code %llx msl %d\n", (unsigned long long)st.program->stages[0].code_addr, pr->vi->msl != NULL);
+                if (pr->vi->msl) {
+                    char path[128];
+                    snprintf(path, sizeof path, "/tmp/na_msl_%016llx.metal", (unsigned long long)g_cur_vs_hash);
+                    FILE *f = fopen(path, "w");
+                    if (f) { fputs(pr->vi->msl, f); fclose(f); }
+                }
+                if (pr->fi->msl) {
+                    char path[128];
+                    snprintf(path, sizeof path, "/tmp/na_msl_fs_%016llx.metal", (unsigned long long)g_cur_fs_hash);
+                    FILE *f = fopen(path, "w");
+                    if (f) { fputs(pr->fi->msl, f); fclose(f); }
+                }
+                LOG("[target]   vb0 size %llu stride %u count %llu first %llu:", (unsigned long long)st.vbuf[0].size, st.stream[0][0],
+                    (unsigned long long)r->x[2], (unsigned long long)r->x[1]);
+                for (int i = 0; i < 24 && i * 4 < (int)st.vbuf[0].size; i++) LOG(" %g", v[i]);
+                LOG("\n");
+            }
+            for (int b = 0; b < 3; b++) if (st.ubuf[0][b].addr && st.ubuf[0][b].size >= 16) {
+                const float *u = (const float *)(uintptr_t)st.ubuf[0][b].addr;
+                LOG("[target]   vub%d size %u:", b, (unsigned)st.ubuf[0][b].size);
+                for (int i = 0; i < 32 && i * 4 < (int)st.ubuf[0][b].size; i++) LOG(" %g", u[i]);
+                LOG("\n");
+            }
         }
     }
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
@@ -3432,9 +3477,13 @@ static void draw(CmdRec *r, bool indexed) {
         bool reads_reshaped = false;
         for (int i = 0; i < pr->fi->ntex && i < 64; i++)
             if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
-        extern bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash);
-        bool boxed_ = !reads_reshaped && widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash);
+        extern int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
+        float bfx, bfy;
+        box_factors(&bfx, &bfy);
+        int mode = reads_reshaped ? 0 : widescreen_box_ui(g_cur_vs_hash, g_cur_fs_hash, g_vs_ub0, g_vs_ub0_size, bfx, bfy);
+        bool boxed_ = mode != 0;
         if (boxed_) box_16_9();
+        box_proj = mode == 2;
         if (boxed_ && getenv("NV_DUMP")) {  // TEMP
             extern uint64_t renderer_present_count(void);
             static uint64_t seen[4096]; static int ns;
@@ -3458,17 +3507,32 @@ static void draw(CmdRec *r, bool indexed) {
                     (unsigned long long)g_cur_fs_hash, (unsigned)st.ubuf[0][0].size, pr->fi->ntex);
                 if (u) LOG(" rect %.0f,%.0f..%.0f,%.0f%s%s P %g %g %g %g / %g %g %g %g", x0, y0, x1, y1, big ? " BIG" : "", full ? " FULL" : "",
                            u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7]);
+                if (u) LOG(" P2 %g %g %g %g / %g %g %g %g", u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
                 LOG("\n"); }
+        }
+    } else if (st.rt.ncolor && st.rt.color[0] && g_vs_ub0) {
+        // A plain target (not reshaped) filled from the reshaped scene: a copy of part of the screen for a layout pane
+        // (the pause menu's frosted panel) reads it through the 16:9 box, where the pane is (widescreen_box_sample)
+        bool reads_reshaped = false;
+        for (int i = 0; i < pr->fi->ntex && i < 64; i++)
+            if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
+        if (reads_reshaped) {
+            extern bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
+            float bfx, bfy;
+            box_factors(&bfx, &bfy);
+            widescreen_box_sample(g_cur_vs_hash, g_cur_fs_hash, g_vs_ub0, g_vs_ub0_size, bfx, bfy);
         }
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
         float k = widescreen_effect_stretch(g_cur_fs_hash);
-        double vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx;
+        double vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx, vy = vp[1] * vp_sy + vp_oy, vh = vp[3] * vp_sy;
+        if (box_proj) vx = vp[0] * pass_sx, vw = vp[2] * pass_sx, vy = vp[1] * pass_sy, vh = vp[3] * pass_sy;
         if (k > 1.0f) { vx -= vw * (k - 1) / 2; vw *= k; }
-        [enc setViewport:(MTLViewport){vx, vp[1] * vp_sy + vp_oy, vw, vp[3] * vp_sy, zn, zf}];
+        [enc setViewport:(MTLViewport){vx, vy, vw, vh, zn, zf}];
     }
     apply_scissor();
+    box_proj = false;
     if (pr->fi->uses_rscale) {  // [0] = render target scale, [1 + i] = scale of texture i
         float rs[66][4] = {{vp_sx, vp_sy, vp_ox, vp_oy}};
         for (int i = 0; i < pr->fi->ntex && i < 64; i++) { rs[1 + i][0] = tex_sc[1][i][0]; rs[1 + i][1] = tex_sc[1][i][1]; }
