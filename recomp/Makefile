@@ -284,6 +284,13 @@ endif
 endif
 endif
 
+# A stamp per GAMELIB_ID: the objects that bake the id in are rebuilt whenever it changes, even when no source file
+# is newer than them (a branch switch or a GENFLAGS change; a stale gamelib_entry.o kept the old id and the game
+# refused the library as "built for another version").
+GAMELIB_STAMP := $(B)/gamelib-id/$(GAMELIB_ID)
+$(GAMELIB_STAMP):
+	@mkdir -p $(dir $@) && rm -f $(dir $@)* && touch $@
+
 RT_OBJ   := $(patsubst %.c,$(B)/rt/%.o,$(patsubst runtime/%,%,$(RT_SRC)))
 # TLS for the game's own ssl service (runtime/services/ssl.c): Mbed TLS 3.6 LTS, third_party/mbedtls (Apache-2.0),
 # built with runtime/net/mbedtls_user_config.h (a TLS 1.2 client)
@@ -314,17 +321,17 @@ $(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h
 	@mkdir -p $(dir $@)
 	@$(CC) $(GENFLAGS) -c $< -o $@
 
-$(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS)
+$(B)/obj/tools/gamelib_entry.o: tools/gamelib_entry.c $(GAMELIB_SRCS) $(GAMELIB_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' $(GAMEDEFS) -c $< -o $@
-$(B)/rt/gamelib.o: $(GAMELIB_SRCS)
+$(B)/rt/gamelib.o: $(GAMELIB_SRCS) $(GAMELIB_STAMP)
 $(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"'
-$(B)/rt/gamebuild.o: $(GAMELIB_SRCS) Makefile
+$(B)/rt/gamebuild.o: $(GAMELIB_SRCS) Makefile $(GAMELIB_STAMP)
 $(B)/rt/gamebuild.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"' -DGAMELIB_CFLAGS='"$(strip $(filter-out -Iruntime,$(GENFLAGS)))"' \
                                 -DGAMELIB_SHARED='"$(GAMELIB_SHARED)"' -DGAMEBUILD_HLE='"$(GAME_HLE)"' \
                                 -DGAMEBUILD_PATCHES='"$(GAME_PATCHES)"'
 
-$(B)/rt/iosbuild.o: $(GAMELIB_SRCS) Makefile
+$(B)/rt/iosbuild.o: $(GAMELIB_SRCS) Makefile $(GAMELIB_STAMP)
 $(B)/rt/iosbuild.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"'
 
 $(B)/rt/net/embed_server.o: $(wildcard $(EMBED_LIB))  # (built again when the library appears)
