@@ -1,0 +1,591 @@
+// Native view (Display tab "Native view (experimental)", smm2.ini native_view=1, off by default; #151, #123): on a
+// screen that isn't 16:9 (the iPhone Duo's inner display, an iPad, a 16:10 Mac, ultrawides) the course is shown in
+// the screen's own shape, not as a 16:9 picture with bars. No game code changes (research/native-aspect.md):
+//
+//   - The course camera reads its view size from a runtime field, the camera holder H = *(main+0x2c55080):
+//     +0x70 / +0x74 = 384 x 216 (world px). The camera, its limits, the play field's projection, actor visibility
+//     and tile drawing all follow it. Each frame, on the game's thread before its update (runtime/hle/input.c
+//     game_view_tick), it is set to a size that holds the Switch's 384 x 216 and has the screen's shape:
+//     w = max(384, 216 * A), h = max(216, 384 / A) for a screen of aspect A. H is made again for each scene, so the
+//     write is repeated (a value the game set itself, not 384 x 216 or ours, is left alone).
+//   - The renderers' reshape path (runtime/nvn/output_scale.c; Link's Awakening's widescreen) allocates the game's
+//     1920 x 1080 targets in that shape (widescreen_shape: w / h over 16:9) and shows the image in a box of that
+//     shape in the window: the whole window, or with bars on one axis (below).
+//   - Small areas: per axis the view is at most the area's size (H's camera: area index at +0xa8 of *(H+0xc0); the
+//     area rects at *(main+0x2a692c8)+0x28+8*i: +4 left, +8 bottom, +0xc right, +0x10 top), so a 24-tile vertical
+//     area on an ultrawide screen shows bars left and right instead of what lies past its edges. Low-camera areas
+//     (horizontal, boundary type != 0 in the area's header: *(main+0x2a67b70)+0x28 -> course, + i*0x2dee0 + 0x210,
+//     +2 boundary type, +3 orientation) are as tall as the camera may go there, 216 + 16 (camera.md 5.2).
+//   - Layouts (the HUD, the title's logo, pause menus, course cards, fades) are drawn into the scene image by the
+//     game's 2D UI shaders: those draws go into the image's centred 16:9 box (widescreen_box_draw), so they keep
+//     their proportions.
+//
+// Where it applies: all course play (PlayInfo *(*(main+0x2c57d58)+0x30) +0x10 mode 2: My Courses, Story mode, Super
+// Worlds, Course World and downloaded courses, clear checks, Endless and 100 Mario, events; one player or local co-op
+// on one screen) and the title screen's course (mode 1 / 6). Kept 16:9 only where a different view would break
+// something, because what is active in a course follows the view (enemies outside the 16:9 view wake and move):
+// online multiplayer (the course's play mode, *(main+0x2a6bcd0)+0xe0, is 2, or Network Play's sub-modes 0xc..0xe,
+// 0x13: each device simulates the course, a wider view would put them out of step), play recordings
+// (RECOMP_PLAY_RECORD) and replays / pad scripts (RECOMP_PAD_SCRIPT: an input recording replays only in the view it
+// was made in), and the benchmark (RECOMP_BENCH: its numbers are compared across machines). The Course Maker and the
+// menus stay 16:9 for now.
+//
+// Screen fit: while the native view is showing, Fit / Zoom / Fill don't apply (nothing to fit: the image already
+// has the screen's shape; in a small area the bars stay, no zoom). The on-screen controls go over the picture then
+// (runtime/ui/touchpad.mm: the bars of a small area come and go with the area, the controls don't follow them).
+//
+// Tests: RECOMP_NATIVE_VIEW=0/1 overrides the setting; RECOMP_NATIVE_VIEW_TEST=1 lets a pad script (a test's walk,
+// not a replay) keep it; RECOMP_NATIVE_VIEW_LOG=1 logs each change.
+#include <math.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../runtime/settings.h"
+#include "mods/mod.h"
+
+#define CAMERAS MAIN_ADDR(0x2c55080)     // H: +0x70 / +0x74 view size, +0xc0 the first camera (+0xa8 its area)
+#define GPM MAIN_ADDR(0x2c57d58)         // *: +0x30 PlayInfo (+0x10 mode, +0x14 sub-mode)
+#define PLAY_STATE MAIN_ADDR(0x2a6bcd0)  // *: +0xe0 the course's play mode (0 one player, 1 local, 2 online)
+#define AREA_RECTS MAIN_ADDR(0x2a692c8)  // *: +0x28 + 8 * area -> rect (+4 left, +8 bottom, +0xc right, +0x10 top)
+#define COURSE MAIN_ADDR(0x2a67b70)      // *: +0x28 -> the course file; + area * 0x2dee0 + 0x210: the area's header
+#define BASE_W 384.0f
+#define BASE_H 216.0f
+#define LOW_CAMERA_H (216.0f + 16.0f)    // a low-camera area's highest view top (camera.md 5.2)
+
+extern uint64_t renderer_present_count(void);
+void output_scale_last(double *w, double *h, double *dw, double *dh);  // runtime/nvn/output_scale.c
+bool bridge_endless_course(void);                                       // mods/bridge.c
+bool coop_in_course(void);                                              // mods/coop.c
+
+static bool readable(uint64_t p, uint64_t n) { return p >= GUEST_LO && p + n <= GUEST_HI && p + n > p; }
+static uint64_t ptr_at(uint64_t a) { return readable(a, 8) ? g64(a) : 0; }
+static float f32_at(uint64_t a) { float f; uint32_t w = g32(a); memcpy(&f, &w, 4); return f; }
+static void f32_put(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); *(volatile uint32_t *)(uintptr_t)a = w; }
+
+// What the present thread reads (set on the game's thread)
+static _Atomic bool g_on;
+static _Atomic float g_w = BASE_W, g_h = BASE_H;
+static _Atomic bool g_maker;  // (the scene is the Course Maker)
+static _Atomic bool g_play;   // (course play or test play: its HUD goes to the image's corners)
+static bool s_play;           // (scene_allows: the scene is course play or test play)
+
+static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
+
+bool game_native_view_supported(void) { return true; }
+
+static bool setting_on(void) {
+    static int forced = -2;
+    if (forced == -2) forced = env_int("RECOMP_NATIVE_VIEW", -1);
+    return forced >= 0 ? forced != 0 : g_settings.native_view;
+}
+
+// Runs that must stay 16:9: play recordings, replays, the benchmark
+static bool run_locked(void) {
+    static int locked = -1;
+    if (locked < 0) {
+        bool pad = getenv("RECOMP_PAD_SCRIPT") && *getenv("RECOMP_PAD_SCRIPT") && !env_int("RECOMP_NATIVE_VIEW_TEST", 0);
+        locked = pad || (getenv("RECOMP_PLAY_RECORD") && *getenv("RECOMP_PLAY_RECORD")) ||
+                 (getenv("RECOMP_BENCH") && *getenv("RECOMP_BENCH"));
+        if (locked) LOG("[view] native view: 16:9 in this run (a recording, replay or benchmark)\n");
+    }
+    return locked;
+}
+
+// The scene allows the native view: 0 no (and why, for the log), 1 yes. Every course play is allowed, whatever the
+// course's source (My Courses, Story, Super Worlds, Course World and downloaded courses, clear checks, Endless and 100
+// Mario, events: the owner, 2026-12-16: "non competitive as its community servers") and local co-op on one screen;
+// not online multiplayer (each device simulates the course, and what is active follows the view: a wider view on one
+// device would make the devices go out of step) nor, for now, the Course Maker (stage 4).
+static bool sub_is_maker(uint32_t sub) { (void)sub; return true; }
+static int scene_allows(const char **why) {
+    uint64_t gpm = ptr_at(GPM), pi = gpm ? ptr_at(gpm + 0x30) : 0;
+    if (!pi || !readable(pi + 0x10, 8)) { *why = "no scene"; return 0; }
+    uint32_t mode = g32(pi + 0x10), sub = g32(pi + 0x14);
+    s_play = (mode == 1 && sub == 5) || mode == 2;
+    if (mode == 1 && sub == 6) { *why = "title"; return 1; }
+    if (mode == 1 && sub == 5) { *why = "test play"; return 1; }  // (the Course Maker's Play)
+    if (mode == 0 && sub_is_maker(sub)) { *why = "Course Maker"; return 2; }
+    if (mode != 2) {
+        static char buf[48];
+        snprintf(buf, sizeof buf, "not course play (mode %u sub %#x)", mode, sub);
+        *why = buf;
+        return 0;
+    }
+    uint64_t ps = ptr_at(PLAY_STATE);
+    uint32_t play_mode = ps && readable(ps + 0xe0, 4) ? g32(ps + 0xe0) : 0;
+    if (play_mode == 2 || (sub >= 0xc && sub <= 0xe) || sub == 0x13) { *why = "online multiplayer"; return 0; }
+    *why = play_mode == 1 || coop_in_course() ? "local multiplayer"
+         : bridge_endless_course() || sub == 0xf ? "Endless / 100 Mario"
+         : sub == 7 ? "My Courses" : sub == 8 ? "downloaded course" : sub == 9 ? "Course World"
+         : sub == 0xa || sub == 0xb ? "clear check" : sub == 0x10 || sub == 0x11 ? "Story mode"
+         : sub == 0x14 ? "event course" : sub >= 0x15 && sub <= 0x19 ? "Super World" : "course play";
+    return 1;
+}
+
+// The current area's size (world px) and whether it's a low-camera one; false: not known
+static bool area_size(uint64_t H, float *w, float *h, bool *low) {
+    uint64_t cam = ptr_at(H + 0xc0);
+    if (!cam || !readable(cam + 0xa8, 4)) return false;
+    uint32_t i = g32(cam + 0xa8);
+    if (i > 1) i = 0;  // (as the camera's own limits do)
+    uint64_t rects = ptr_at(AREA_RECTS), r = rects ? ptr_at(rects + 0x28 + 8 * i) : 0;
+    if (!r || !readable(r + 4, 16)) return false;
+    float l = f32_at(r + 4), b = f32_at(r + 8), rt = f32_at(r + 0xc), t = f32_at(r + 0x10);
+    if (!(rt - l > 0 && t - b > 0)) return false;
+    *w = rt - l, *h = t - b, *low = false;
+    uint64_t course = ptr_at(COURSE), file = course ? ptr_at(course + 0x28) : 0;
+    uint64_t head = file ? file + i * 0x2dee0ull + 0x210 : 0;
+    if (head && readable(head, 4)) *low = g8(head + 3) == 0 && g8(head + 2) != 0;  // horizontal, boundary type != 0
+    return true;
+}
+
+void game_view_tick(void) {
+    static uint64_t last_H;
+    static float put_w, put_h;  // what was written into last_H
+    static char last_state[96];
+    uint64_t H = ptr_at(CAMERAS);
+    const char *why = "off";
+    bool on = false;
+    float w = BASE_W, h = BASE_H, aw = 0, ah = 0;
+    bool low = false;
+    int allow = 0;
+    double rw, rh, dw = 0, dh = 0;
+    output_scale_last(&rw, &rh, &dw, &dh);
+    double A = dw > 0 && dh > 0 ? dw / dh : 16.0 / 9.0;
+    if (!setting_on()) why = "setting off";
+    else if (run_locked()) why = "recording / replay / benchmark";
+    else if (!H || !readable(H + 0x70, 8)) why = "no camera";
+    else if ((allow = scene_allows(&why))) {
+        w = fmaxf(BASE_W, (float)(BASE_H * A)), h = fmaxf(BASE_H, (float)(BASE_W / A));
+        if (area_size(H, &aw, &ah, &low)) {
+            if (low && ah > LOW_CAMERA_H) ah = LOW_CAMERA_H;
+            w = fminf(w, fmaxf(BASE_W, aw)), h = fminf(h, fmaxf(BASE_H, ah));
+        }
+        on = true;  // (16:9 after all - a 16:9 screen, a 24-tile area on a wide one - is still the native view: no Zoom)
+        if (fabsf(w / h - BASE_W / BASE_H) < 0.005f * (BASE_W / BASE_H)) w = BASE_W, h = BASE_H;
+    }
+    if (H != last_H) last_H = H, put_w = put_h = 0;
+    if (H && readable(H + 0x70, 8)) {
+        float cw = f32_at(H + 0x70), ch = f32_at(H + 0x74);
+        bool ours = (cw == BASE_W && ch == BASE_H) || (cw == put_w && ch == put_h);
+        if (ours && (cw != w || ch != h)) { f32_put(H + 0x70, w), f32_put(H + 0x74, h); put_w = w, put_h = h; }
+        else if (!ours) on = false, why = "the game's own view size";  // (left alone)
+        // The course camera's own view-size object (*(camera + 0x1f8): +0x18 / +0x1c and +0x20 / +0x24) takes H's
+        // size when the camera is reset (course start, each area change) and the camera follows it from then on: a
+        // reset that came before this frame's write (a pipe into a sub-area) kept the old size, and the view object
+        // then zoomed by its ratio to H's (a 504-wide view in a 384-wide vertical area). Kept equal to H's size.
+        uint64_t cam = ptr_at(H + 0xc0), vs = cam ? ptr_at(cam + 0x1f8) : 0;
+        if (ours && vs && readable(vs + 0x18, 16))
+            for (int k = 0x18; k <= 0x20; k += 8) {
+                float vw = f32_at(vs + k), vh = f32_at(vs + k + 4);
+                bool known = (vw == BASE_W && vh == BASE_H) || (vw == cw && vh == ch) || (vw == put_w && vh == put_h);
+                if (known && (vw != w || vh != h)) f32_put(vs + k, w), f32_put(vs + k + 4, h);
+            }
+    }
+    atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on), atomic_store(&g_maker, on && allow == 2);
+    atomic_store(&g_play, on && allow == 1 && s_play);
+    if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
+        uint64_t V = ptr_at(H + 0x88);
+        if (V && readable(V + 0x0c, 16))
+            LOG("[view] frame %llu: H %gx%g view %g,%g-%g,%g\n", (unsigned long long)renderer_present_count(),
+                (double)f32_at(H + 0x70), (double)f32_at(H + 0x74), (double)f32_at(V + 0xc), (double)f32_at(V + 0x10),
+                (double)f32_at(V + 0x14), (double)f32_at(V + 0x18));
+        if (readable(H + 0x7d, 1) && g8(H + 0x7d)) {  // (several views: multiplayer)
+            char line[1024]; int o = snprintf(line, sizeof line, "[view]   multi: idx %u %u %u %u;", g32(H + 0xb0),
+                                              g32(H + 0xb4), g32(H + 0xb8), g32(H + 0xbc));
+            for (int k = 0; k < 5; k++) {
+                uint64_t Vk = ptr_at(H + 0x88 + 8 * k);
+                if (Vk && readable(Vk + 0xc, 16))
+                    o += snprintf(line + o, sizeof line - o, " V%d %g,%g-%g,%g", k, (double)f32_at(Vk + 0xc),
+                                  (double)f32_at(Vk + 0x10), (double)f32_at(Vk + 0x14), (double)f32_at(Vk + 0x18));
+            }
+            for (int k = 0; k < 4; k++) {
+                uint64_t ck = ptr_at(H + 0xc0 + 8 * k), vk = ck ? ptr_at(ck + 0x1f8) : 0;
+                if (vk && readable(vk + 0x18, 16))
+                    o += snprintf(line + o, sizeof line - o, " cam%d %#llx vs %gx%g %gx%g", k, (unsigned long long)ck,
+                                  (double)f32_at(vk + 0x18), (double)f32_at(vk + 0x1c), (double)f32_at(vk + 0x20),
+                                  (double)f32_at(vk + 0x24));
+            }
+            LOG("%s\n", line);
+        }
+        if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 2) {
+            uint64_t objs[4] = {V, ptr_at(H + 0xc0), ptr_at(ptr_at(H + 0xc0) + 0x1f8), H};
+            for (int k = 0; k < 4; k++) {
+                if (!objs[k] || !readable(objs[k], 0x400)) continue;
+                char line[4096]; int o = snprintf(line, sizeof line, "[view] dump %d:", k);
+                for (int q = 0; q < (k == 1 ? 0x300 : 0x100); q += 4) {
+                    float fv = f32_at(objs[k] + q);
+                    if (fv != 0 && fabsf(fv) > 1e-3f && fabsf(fv) < 1e5f) o += snprintf(line + o, sizeof line - o, " %x:%g", q, (double)fv);
+                }
+                LOG("%s\n", line);
+            }
+        }
+    }
+    char state[96];
+    snprintf(state, sizeof state, "%s %s %.0fx%.0f", on ? "on" : "16:9", why, (double)w, (double)h);
+    if (strcmp(state, last_state)) {
+        snprintf(last_state, sizeof last_state, "%s", state);
+        if (on || env_int("RECOMP_NATIVE_VIEW_LOG", 0) || setting_on())
+            LOG("[view] frame %llu: %s (screen %.3f, area %.0fx%.0f%s)\n", (unsigned long long)renderer_present_count(),
+                state, A, (double)aw, (double)ah, low ? " low camera" : "");
+    }
+}
+
+// ---- the 3D cameras (game code hooks: games/smm2/mods/native_view.py), on the game thread
+// 3D World's play field and the 3D backgrounds (NSMBU, 3D World) are perspective cameras updated by main+0x132ee70.
+// Their aspect is a constant 16:9 and their zoom is the view rect's width over 384, so with a taller view they drew a
+// 16:9 picture stretched to the view's shape. In the view's shape: aspect = w / h; the field's zoom (its distance)
+// times h / 216, so its visible plane is w x h; the background's vertical field of view widened to tan(fov / 2) * h /
+// 216, so it keeps the 16:9 picture's scale and a taller view shows more of it.
+static bool view_size(float *w, float *h) {
+    if (!atomic_load(&g_on)) return false;
+    uint64_t H = ptr_at(CAMERAS);
+    if (!H || !readable(H + 0x70, 8)) return false;
+    *w = f32_at(H + 0x70), *h = f32_at(H + 0x74);
+    return *w >= BASE_W * 0.5f && *h >= BASE_H * 0.5f && *w < 8192 && *h < 8192;
+}
+static void put_s(Cpu *c, int r, float f) { uint32_t w; memcpy(&w, &f, 4); c->v[r] = w; }
+static float get_s(Cpu *c, int r) { float f; uint32_t w = (uint32_t)c->v[r]; memcpy(&f, &w, 4); return f; }
+
+void native_view_after(Cpu *c, uint64_t addr) {
+    float w, h;
+    if (!view_size(&w, &h) || (w == BASE_W && h == BASE_H)) return;
+    uint32_t off = (uint32_t)(addr - MAIN_ADDR(0));
+    static int other = -2, log3d = -1;
+    if (other == -2) other = env_int("RECOMP_NATIVE_VIEW_3D", 0), log3d = env_int("RECOMP_NATIVE_VIEW_LOG", 0);
+    if (log3d) {
+        static uint32_t seen[16];
+        static int nseen;
+        bool found = false;
+        for (int i = 0; i < nseen && !found; i++) found = seen[i] == off;
+        if (!found && nseen < 16) {
+            seen[nseen++] = off;
+            LOG("[view] 3D hook main+%#x first hit (x19 %#llx, frame %llu)\n", off, (unsigned long long)c->x[19],
+                (unsigned long long)renderer_present_count());
+        }
+    }
+    if (off >= 0x1626000 && off < 0x162d000) {  // the other perspective cameras: only when asked (tests)
+        if (!other) return;
+        float a = w / h;
+        uint32_t bits;
+        memcpy(&bits, &a, 4);
+        c->x[8] = bits;
+        return;
+    }
+    switch (off) {
+    case 0x132ef3c: {  // str s4, [x19, #0x468]: the zoom, the view rect's width / 384 (times +0x478)
+        // The game's own zoom is the view rect over H's size (s4 * 384 / w); the play field's distance is that times
+        // h / 216, and the next instruction stores s4 (now the game's own zoom) to +0x29c for the background.
+        float own = get_s(c, 4) * (BASE_W / w);
+        f32_put(c->x[19] + 0x468, own * (h / BASE_H));
+        put_s(c, 4, own);
+        break;
+    }
+    case 0x132fec0: {  // fmul s0, s0, s11: the background's vertical field of view (radians), widened by h / 216
+        float fov = get_s(c, 0), t = tanf(fov * 0.5f) * (h / BASE_H);
+        if (fov > 0.0f && fov < 3.0f) put_s(c, 0, 2.0f * atanf(t));
+        break;
+    }
+    case 0x132fddc:  // ldr s12, [x8, #0x10]: the view's bottom, for the background's camera height. With a taller
+    case 0x133008c:  // view the background sat too low (a black strip at the top of an NSMBU or 3D World area).
+        // The factor was measured (NSMBU and 3D World editor at 4:3, top and over a pit): +0.5 widened the strip,
+        // 0 left 25 px, -0.5 left 7 px, -0.7 none, with no gap at the bottom.
+        if (h > BASE_H) put_s(c, 12, get_s(c, 12) - (h - BASE_H) * 0.7f);
+        break;
+    case 0x132f414:  // movk w8: the play field's aspect
+    case 0x132fee8: {  // movk w8: the background's aspect
+        float a = w / h;
+        uint32_t bits;
+        memcpy(&bits, &a, 4);
+        c->x[8] = bits;
+        break;
+    }
+    }
+}
+
+// ---- the renderers' side (runtime/game_hooks.c), on the present / render threads
+bool widescreen_allowed(void) { return atomic_load(&g_on); }
+double widescreen_shape(double window_shape) {
+    (void)window_shape;
+    float w = atomic_load(&g_w), h = atomic_load(&g_h);
+    return h > 0 ? (w / h) / (16.0 / 9.0) : 1.0;
+}
+
+// The game's 2D UI (nn::ui2d layouts: the HUD, the title's logo, course cards, pause menus) by its vertex programs'
+// hashes (runtime/nvn/renderer.m: the code's first 0x200 bytes past its header); RECOMP_NATIVE_VIEW_BOX=<hash>,...
+// adds more (tests). RECOMP_NATIVE_VIEW_DRAWS=1 logs each new vertex / fragment program pair drawn into a reshaped
+// target.
+static const uint64_t k_ui_vs[] = {
+    0x67ef2df8d06d8ed7ull,  // textured panes and text (the HUD's coin count, score, time)
+    0x7fa5a6247c63472dull,  // (the title's logo and Press L + R)
+    0x339c0a26cf48a81cull,  // untextured panes (the title's "Ver." box)
+    0xf1fcbd6b38454340ull,  // masked panes (the pause menu's buttons and their shadows)
+};
+// (The renderers never box a draw that samples a reshaped texture: a pane that draws the scene itself, as the
+// course-in and multiplayer play do with 0x7fa5a6247c63472d, keeps the whole image.)
+bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
+    if (!atomic_load(&g_on)) return false;
+    static uint64_t extra[16];
+    static int nextra = -1, log_draws = -1;
+    if (nextra < 0) {
+        nextra = 0;
+        for (const char *p = getenv("RECOMP_NATIVE_VIEW_BOX"); p && *p && nextra < 16;) {
+            extra[nextra++] = strtoull(p, (char **)&p, 16);
+            while (*p == ',') p++;
+        }
+        log_draws = env_int("RECOMP_NATIVE_VIEW_DRAWS", 0);
+    }
+    static uint64_t nobox[16];
+    static int nnobox = -1;
+    if (nnobox < 0) {
+        nnobox = 0;
+        for (const char *p = getenv("RECOMP_NATIVE_VIEW_NOBOX"); p && *p && nnobox < 16;) {  // (tests: fs hashes)
+            nobox[nnobox++] = strtoull(p, (char **)&p, 16);
+            while (*p == ',') p++;
+        }
+    }
+    bool box = false;
+    for (size_t i = 0; i < sizeof k_ui_vs / sizeof k_ui_vs[0] && !box; i++) box = vs_hash == k_ui_vs[i];
+    {   // (tests: RECOMP_NATIVE_VIEW_BOXFS=<fs hash>,...: box these fragment programs' draws too, to find a draw)
+        static uint64_t boxfs[32];
+        static int nboxfs = -1;
+        if (nboxfs < 0) {
+            nboxfs = 0;
+            for (const char *p = getenv("RECOMP_NATIVE_VIEW_BOXFS"); p && *p && nboxfs < 32;) {
+                boxfs[nboxfs++] = strtoull(p, (char **)&p, 16);
+                while (*p == ',') p++;
+            }
+        }
+        for (int i = 0; i < nboxfs && !box; i++) box = fs_hash == boxfs[i];
+    }
+    for (int i = 0; i < nnobox && box; i++) box = fs_hash != nobox[i];
+    for (int i = 0; i < nextra && !box; i++) box = vs_hash == extra[i];
+    if (log_draws) {
+        static uint64_t seen[512][2];
+        static int nseen;
+        bool found = false;
+        for (int i = 0; i < nseen && !found; i++) found = seen[i][0] == vs_hash && seen[i][1] == fs_hash;
+        if (!found && nseen < 512) {
+            seen[nseen][0] = vs_hash, seen[nseen++][1] = fs_hash;
+            LOG("[view] draw vs %016llx fs %016llx%s (frame %llu)\n", (unsigned long long)vs_hash,
+                (unsigned long long)fs_hash, box ? " boxed" : "", (unsigned long long)renderer_present_count());
+        }
+    }
+    return box;
+}
+
+// A layout draw's place in the box. SMM2's 2D UI programs read the layout's projection (a 4 x 4, rows, at the start
+// of vertex uniform buffer 0), the pane's model-view (3 x 4 rows at +0x40) and the pane's size and top-left corner
+// (+0x210: w, h, x, y) [obs: a dump of the boxed draws, 2026-12-16]. Their layout screen is 1280 x 720 around the origin.
+//   - A pane exactly the screen's size (the pause menu's and the death's dimming, full-screen tints) fills the whole
+//     image: not boxed (1).
+//   - Every other pane is boxed by its projection (2): rows 0 and 1 scaled by the box's share of the image, drawn with
+//     the whole image's viewport, so the HUD and menus keep their size and place in the centre box, and what reaches
+//     past the screen (circle and star wipes, the course clear's banners) goes on into the rest of the image instead
+//     of being cut at the box's edge.
+//   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
+static void ui_rect_note(const float r[4], int ax, int ay);
+static int ui_neighbour_anchor(const float r[4], float gap, float wider);
+static _Atomic uint64_t g_menu_frame;  // (the last frame a menu's frosted panel was drawn)
+static _Atomic uint64_t g_fill_frame = ~0ull;  // (the frame a screen-sized pane - a dimming - was last drawn in)
+static float g_box_fx = 1, g_box_fy = 1;  // (the box's share of the image, last seen: for touches on moved panes)
+#define MENU_MID 64.0f  // (layout px: a menu pane centred within this of the middle stays in the middle)
+static bool menu_up(void) { return renderer_present_count() - atomic_load(&g_menu_frame) <= 3; }
+static bool anchor_on(void) {  // (tests: RECOMP_NATIVE_VIEW_ANCHOR=0 leaves the HUD in the box)
+    static int on = -1;
+    if (on < 0) on = env_int("RECOMP_NATIVE_VIEW_ANCHOR", 1) != 0;
+    return on;
+}
+static bool layout_rect(const float *u, uint64_t size, float r[4]) {
+    if (!u || size < 0x220) return false;
+    float W = u[132], Hh = u[133], ox = u[134], oy = u[135];
+    if (!(W >= 0 && Hh >= 0 && W < 1e6f && Hh < 1e6f)) return false;
+    float cx[4] = {ox, ox + W, ox, ox + W}, cy[4] = {oy, oy, oy - Hh, oy - Hh};
+    r[0] = r[1] = 1e9f, r[2] = r[3] = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        float X = u[16] * cx[i] + u[17] * cy[i] + u[19], Y = u[20] * cx[i] + u[21] * cy[i] + u[23];
+        r[0] = fminf(r[0], X), r[2] = fmaxf(r[2], X), r[1] = fminf(r[1], Y), r[3] = fmaxf(r[3], Y);
+    }
+    return r[0] < r[2] && r[1] < r[3];
+}
+static bool layout_projection(const float *u, uint64_t size) {
+    // a perspective (row 3 = 0, 0, -1, 0) or ortho (row 3 = 0, 0, 0, 1) projection with no shear in x / y
+    return u && size >= 64 && u[0] > 0 && u[5] > 0 && u[1] == 0 && u[4] == 0 && u[12] == 0 && u[13] == 0 &&
+           ((u[14] == -1 && u[15] == 0) || (u[14] == 0 && u[15] == 1));
+}
+// nn::ui2d's own projection: the 1280 x 720 screen in perspective (u[0] 1.54546, u[5] 2.74748: 16:9, row 3 0 0 -1 0).
+// Any program drawing with it is a layout's (the Course Maker's palette icons, buttons and its other panes use
+// programs beyond k_ui_vs).
+static bool ui2d_projection(const float *u, uint64_t size) {
+    return layout_projection(u, size) && u[14] == -1 && fabsf(u[0] - 1.54546f) < 0.002f && fabsf(u[5] / u[0] - 16.0f / 9.0f) < 0.002f;
+}
+// Course play's HUD at the image's corners: in course play and test play, with no menu up (no frosted panel in the
+// last frames), a pane near an edge of the screen (within 200 of it, not reaching past the centre line) moves with
+// that edge: rows 0 / 1 of the projection scaled into the box, plus the box's offset (1 - f) times row 3 (w). The pause
+// menu and other menus stay in the box (their panes don't all sit near the edge their panel does: they'd come apart).
+// Notes the pane for touches (with how it moved). True: moved (drawn with the whole image's viewport).
+static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool note) {
+    int ax = 0, ay = 0;
+    bool full_w = false, full_h = false;  // (a menu's pane as wide / tall as the screen: as wide / tall as the image)
+    if (atomic_load(&g_play) && anchor_on() && r[1] < 360 && r[3] > -360 && r[0] < 640 && r[2] > -640) {
+        const float EDGE = 200;
+        if (!menu_up()) {
+            // (over a dimming drawn earlier in this frame is a dialog - 100 Mario's hint, a confirmation - whose side
+            // pieces would come apart from it: it and everything after it stay in the box)
+            if (atomic_load(&g_fill_frame) == renderer_present_count()) goto done;
+            ax = fx >= 1 ? 0 : r[0] < -640 + EDGE && r[2] < 0 ? -1 : r[2] > 640 - EDGE && r[0] > 0 ? 1 : 0;
+            if (!ax && fx < 1 && (r[2] < 0 || r[0] > 0)) ax = ui_neighbour_anchor(r, 24, 0);  // (the next in a row: the P meter's P)
+            ay = fy >= 1 ? 0 : r[1] < -360 + EDGE && r[3] < 0 ? -1 : r[3] > 360 - EDGE && r[1] > 0 ? 1 : 0;
+        } else if (fx < 1 && r[2] - r[0] < 0.6f * 1280) {  // (a menu: each side of it goes to its side of the image)
+            float cx = (r[0] + r[2]) * 0.5f;
+            ax = cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0;
+            int nb = r[2] - r[0] <= 16 ? ui_neighbour_anchor(r, 1, 4) : 0;  // (a line's end cap goes with its line)
+            if (nb) ax = nb;
+        }
+    done:
+        if (menu_up()) full_w = fx < 1 && r[0] <= -638 && r[2] >= 638, full_h = fy < 1 && r[1] <= -358 && r[3] >= 358;
+    }
+    if (note) ui_rect_note(r, ax, ay);
+    if (!ax && !ay && !full_w && !full_h) return false;
+    float sx = ax * (1 - fx), sy = ay * (1 - fy), kx = full_w ? 1 : fx, ky = full_h ? 1 : fy;
+    for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * kx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * ky + sy * ub0[12 + i];
+    return true;
+}
+int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    if (!widescreen_box_draw(vs_hash, fs_hash) && !(atomic_load(&g_on) && ui2d_projection(ub0, ub0_size))) return 0;
+    static int mode = -1;  // (tests: RECOMP_NATIVE_VIEW_BOXMODE=1 boxes every UI draw by the viewport, as before)
+    if (mode < 0) mode = env_int("RECOMP_NATIVE_VIEW_BOXMODE", 2);
+    if (mode == 1) return 1;
+    g_box_fx = fx, g_box_fy = fy;
+    float r[4];
+    if (!layout_projection(ub0, ub0_size)) {
+        // A glyph or digit program with projection and model-view in one (vs 0x7fa5a6247c63472d: row 3 0 0 -1 d, the
+        // pane's place in column 3): boxed by the viewport, or moved to the HUD's corner as a point at its origin.
+        if (!ub0 || ub0_size < 64 || ub0[1] != 0 || ub0[4] != 0 || ub0[12] != 0 || ub0[13] != 0 || !(ub0[14] < 0) ||
+            !(ub0[15] > 0))
+            return 1;
+        r[0] = r[2] = ub0[3] / ub0[15] * 640, r[1] = r[3] = ub0[7] / ub0[15] * 360;
+        return hud_anchor(r, ub0, fx, fy, false) ? 2 : 1;
+    }
+    if (!layout_rect(ub0, ub0_size, r)) return 1;
+    if (fabsf(r[0] + 640) < 2 && fabsf(r[2] - 640) < 2 && fabsf(r[1] + 360) < 2 && fabsf(r[3] - 360) < 2) {
+        atomic_store(&g_fill_frame, renderer_present_count());
+        return 0;  // the whole screen: the whole image
+    }
+    if (hud_anchor(r, ub0, fx, fy, true)) return 2;
+    // Only panes that are on the screen and reach well past it (wipes, bands) go on past the box; the rest stay cut at
+    // the box's edge as on a 16:9 screen (a button parked just below the screen, the pause menu's header that runs a
+    // little past its right edge).
+    bool on_screen = r[0] < 640 && r[2] > -640 && r[1] < 360 && r[3] > -360;
+    float past = fmaxf(fmaxf(-640 - r[0], r[2] - 640), fmaxf(-360 - r[1], r[3] - 360));
+    if (!on_screen || past < 160) return 1;
+    for (int i = 0; i < 4; i++) ub0[i] *= fx, ub0[4 + i] *= fy;
+    return 2;
+}
+
+// A copy of part of the screen for a layout pane (the pause menu's frosted panel: program 0x33067840cc99b18a into a
+// 753 x 1079 target) reads the scene where the pane is shown, i.e. through the 16:9 box. Its texture coordinates are
+// 0.5 + S * R(angle) * (corner + offset), S at +0x60 (u[24], u[25]), the angle at u[26] [obs: its vertex program,
+// 2026-12-17]; scaling S by the box's share of the image maps them into the box. A copy of the whole scene (S = 1,
+// no offset: the blurred background behind menus, shown over the whole image) is left alone.
+bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    (void)fs_hash;
+    if (!atomic_load(&g_on) || vs_hash != 0x33067840cc99b18aull || !ub0 || ub0_size < 0x70) return false;
+    if (ub0[24] == 1 && ub0[25] == 1 && ub0[22] == 0 && ub0[23] == 0) return false;  // the whole scene
+    atomic_store(&g_menu_frame, renderer_present_count());
+    // (in course play the menu's sides go to the image's sides (hud_anchor): the panel then reads the scene there)
+    float cx = ub0[24] * ub0[22] * 1280;
+    int ax = atomic_load(&g_play) && anchor_on() && fx < 1 && ub0[26] == 0 ? (cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0) : 0;
+    // (a menu panel as tall / wide as the screen is drawn as tall / wide as the image: it reads all of it)
+    bool menu = atomic_load(&g_play) && anchor_on() && ub0[26] == 0;
+    if (!(menu && ub0[24] == 1 && ub0[22] == 0)) ub0[24] *= fx;
+    if (!(menu && ub0[25] == 1 && ub0[23] == 0)) ub0[25] *= fy;
+    if (ax && ub0[24] != 0) ub0[22] += ax * (1 - fx) * 0.5f / ub0[24];
+    return true;
+}
+
+// Touches (runtime/hle/touch.c). While the native view shows, the layouts are in the image's centred 16:9 box and
+// the course fills the image. In course play every tap is for a layout (no taps on the course itself): through the
+// box. In the Course Maker a touch over a layout pane drawn in the last frame (a palette, a button: the boxed draws'
+// rects, less those covering much of the screen) goes through the box, anywhere else through the whole image, where
+// the course is drawn (the game turns a touch into a course position through the view, which is the whole image).
+#include <pthread.h>
+#define MAX_UI_RECTS 512
+static pthread_mutex_t g_ui_lock = PTHREAD_MUTEX_INITIALIZER;
+static float g_ui_rects[2][MAX_UI_RECTS][6];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1, ax, ay)
+static int g_ui_n[2];
+static uint64_t g_ui_frame;
+static void ui_rect_note(const float r[4], int ax, int ay) {
+    if ((r[2] - r[0]) * (r[3] - r[1]) > 0.4f * 1280 * 720) return;  // (backgrounds, frames round the course)
+    pthread_mutex_lock(&g_ui_lock);
+    uint64_t f = renderer_present_count();
+    if (f != g_ui_frame) {
+        memcpy(g_ui_rects[1], g_ui_rects[0], sizeof g_ui_rects[0]), g_ui_n[1] = g_ui_n[0], g_ui_n[0] = 0;
+        g_ui_frame = f;
+    }
+    if (g_ui_n[0] < MAX_UI_RECTS) {
+        float *o = g_ui_rects[0][g_ui_n[0]++];
+        memcpy(o, r, sizeof(float) * 4), o[4] = (float)ax, o[5] = (float)ay;
+    }
+    pthread_mutex_unlock(&g_ui_lock);
+}
+// The horizontal anchor of a pane in the last frame (at least `wider` times as wide) that this one continues: within
+// `gap` of its left or right end, overlapping it vertically. 0 if none.
+static int ui_neighbour_anchor(const float r[4], float gap, float wider) {
+    int a = 0;
+    pthread_mutex_lock(&g_ui_lock);
+    int k = renderer_present_count() == g_ui_frame ? 1 : 0;
+    for (int i = 0; i < g_ui_n[k] && !a; i++) {
+        const float *q = g_ui_rects[k][i];
+        if (q[4] != 0 && q[2] - q[0] >= wider * (r[2] - r[0]) && q[1] < r[3] && q[3] > r[1] &&
+            ((r[0] >= q[2] - 1 && r[0] - q[2] <= gap) || (q[0] >= r[2] - 1 && q[0] - r[2] <= gap)))
+            a = (int)q[4];
+    }
+    pthread_mutex_unlock(&g_ui_lock);
+    return a;
+}
+// (game screen pixels, through the box) on a layout pane drawn in the last whole frame; a pane moved to an edge of
+// the image is hit where it is shown, and *dx, *dy (when given) get how far it was moved (game pixels)
+static bool ui_hit(float x, float y, float *dx, float *dy) {
+    x -= 640, y = 360 - y;  // (layout space: origin in the centre, y up)
+    float mx = g_box_fx > 0 ? (1 - g_box_fx) / g_box_fx * 640 : 0, my = g_box_fy > 0 ? (1 - g_box_fy) / g_box_fy * 360 : 0;
+    bool hit = false;
+    pthread_mutex_lock(&g_ui_lock);
+    int k = renderer_present_count() == g_ui_frame ? 1 : 0;  // (the last whole frame)
+    for (int i = 0; i < g_ui_n[k] && !hit; i++) {
+        const float *q = g_ui_rects[k][i];
+        float ox = q[4] * mx, oy = q[5] * my;
+        if ((hit = x - ox >= q[0] && x - ox <= q[2] && y - oy >= q[1] && y - oy <= q[3])) {
+            if (dx) *dx = ox, *dy = -oy;
+            if (env_int("RECOMP_NATIVE_VIEW_LOG", 0))
+                LOG("[view] touch on pane %.0f,%.0f..%.0f,%.0f moved %.0f,%.0f\n", q[0], q[1], q[2], q[3], ox, oy);
+        }
+    }
+    pthread_mutex_unlock(&g_ui_lock);
+    return hit;
+}
+// The Course Maker turns a touch into a course position through the view (the whole image) [obs: a part placed at
+// 21:9 lands under the finger through the whole image, 1.9 tiles off through the box], but tests it against its
+// layout's panes first. So: over a pane (through the box) -> through the box; elsewhere inside the box -> through the
+// whole image; in the strips beside or above / below the box, through the whole image unless that point is on a pane
+// (it would press a button the finger isn't on): then the game doesn't get the touch.
+int widescreen_touch_map(double bx, double by, double wx, double wy, double *dx, double *dy) {
+    if (!atomic_load(&g_on)) return 0;
+    if (!atomic_load(&g_maker)) {  // (course play: through the box, or onto a HUD pane moved to an edge where it shows)
+        float mx = 0, my = 0;
+        if (atomic_load(&g_play) && ui_hit((float)bx, (float)by, &mx, &my)) *dx = mx, *dy = my;
+        return 1;
+    }
+    static int force = -2;  // (tests: RECOMP_NATIVE_VIEW_TOUCH=1 always through the box, 0 always the whole image)
+    if (force == -2) force = env_int("RECOMP_NATIVE_VIEW_TOUCH", -1);
+    if (force >= 0) return force != 0;
+    bool in_box = bx >= 0 && bx < 1280 && by >= 0 && by < 720;
+    int m = in_box ? (ui_hit((float)bx, (float)by, NULL, NULL) ? 1 : 0) : ui_hit((float)wx, (float)wy, NULL, NULL) ? 2 : 0;
+    if (env_int("RECOMP_NATIVE_VIEW_LOG", 0))
+        LOG("[view] touch box %.0f,%.0f whole %.0f,%.0f -> %s\n", bx, by, wx, wy, m == 1 ? "box" : m == 2 ? "dropped" : "whole");
+    return m;
+}

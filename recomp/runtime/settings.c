@@ -102,6 +102,7 @@ void settings_load(void) {
         else if (!strcmp(key, "screen_fit"))
             g_settings.screen_fit = !strcmp(val, "fill") ? FIT_FILL : !strcmp(val, "zoom") ? FIT_ZOOM : FIT_FIT;
         else if (!strcmp(key, "touch_in_bars")) g_settings.touch_in_bars = atoi(val) != 0;
+        else if (!strcmp(key, "native_view")) g_settings.native_view = atoi(val) != 0;
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
@@ -184,6 +185,7 @@ void settings_save(void) {
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
     fprintf(f, "screen_fit = %s\n", g_settings.screen_fit == FIT_FILL ? "fill" : g_settings.screen_fit == FIT_ZOOM ? "zoom" : "fit");
     fprintf(f, "touch_in_bars = %d\n", g_settings.touch_in_bars);
+    fprintf(f, "native_view = %d\n", g_settings.native_view);
     fprintf(f, "volume = %.2f\n", g_settings.volume);
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);

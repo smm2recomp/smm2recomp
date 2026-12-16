@@ -63,6 +63,9 @@ static void dyn_update(double now, double gpu_ms) {
 
 double output_scale_dynamic_factor(void) { return g_dyn; }
 
+static double g_shape = 1.0;  // the last frame's image shape (its aspect / 16:9; 1 = not reshaped)
+double output_scale_shape(void) { return g_shape; }
+
 static double g_last[4];  // the last frame's render size (1920x1080 scaled) and window size (runtime/bench.c)
 void output_scale_last(double *w, double *h, double *dw, double *dh) {
     *w = g_last[0], *h = g_last[1], *dw = g_last[2], *dh = g_last[3];
@@ -74,15 +77,25 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     if (forced < 0) forced = getenv("LARECOMP_SCALE") ? atof(getenv("LARECOMP_SCALE")) : 0;
     if (wide_test < 0) wide_test = getenv("LARECOMP_WIDE_TEST") ? atof(getenv("LARECOMP_WIDE_TEST")) : 0;
     double shape = wide_test > 0 ? wide_test : (dw / dh) / (16.0 / 9.0);
-    bool reshape = reshape_allowed && fabs(shape - 1.0) > 0.005;
+    // the game's own shape for the image (SMM2's native view: the view's aspect, kept to the area's size), else the
+    // window's (runtime/game_hooks.c)
+    extern double widescreen_shape(double window_shape);
+    if (reshape_allowed && wide_test <= 0) shape = widescreen_shape(shape);
+    bool reshape = reshape_allowed && shape > 0 && fabs(shape - 1.0) > 0.005;
     if (!reshape) shape = 1.0;
+    // the box the image goes into: the window, or the part of it in the image's shape (bars on one axis)
+    double bw = dw, bh = dh;
+    if (reshape) {
+        double a = 16.0 / 9.0 * shape;
+        if (dw / dh > a) bw = dh * a; else bh = dw / a;
+    }
     // render height in units of the Switch's 1080 lines
     double h;
     int mode = g_settings.res_mode;
     if (forced > 0) h = forced;
     else if (mode >= 1 && mode <= 8) h = mode;
     else {
-        h = reshape ? dh / 1080.0 : fit;  // Match display
+        h = reshape ? bh / 1080.0 : fit;  // Match display
         if (mode == RES_DYNAMIC) { dyn_update(now, gpu_ms); h *= g_dyn; }
         else if (mode == RES_Q75) h *= 0.75;
         else if (mode == RES_Q25) h *= 0.25;
@@ -91,7 +104,8 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     h = fmax(h, 0.1);  // (.25x of a small window)
     // Screen fit: how far past Fit the image is scaled (1 = Fit; Fill = the scale that covers the window)
     double zoom = 1.0;
-    if (!reshape && wide_test <= 0 && g_settings.screen_fit != FIT_FIT && fit > 0) {
+    // (not while the game reshapes: its view already has the window's shape, or its own with bars that stay)
+    if (!reshape_allowed && wide_test <= 0 && g_settings.screen_fit != FIT_FIT && fit > 0) {
         double cover = fmax(dw / 1920.0, dh / 1080.0) / fit;
         zoom = g_settings.screen_fit == FIT_FILL ? cover : 1.0 + (cover - 1.0) / 2.0;
         if (zoom < 1.001) zoom = 1.0;  // (a 16:9 window: nothing to fill)
@@ -117,11 +131,19 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
             rx = floor(sx * 5.0 + 1e-6) / 5.0, ry = floor(sy * 5.0 + 1e-6) / 5.0;
         sx = fmax(0.2, rx);
         sy = fmax(0.2, ry);
+        // Reshaped, the two scales stay apart (the renderers tell the reshaped targets, whose 2D UI goes into a 16:9
+        // box, by their scales differing): rounded to the same step, the image's narrower axis goes a step down
+        if (reshape && sx == sy) {
+            if (shape < 1.0) { if (sx > 0.2) sx -= 0.2; else sy += 0.2; }
+            else { if (sy > 0.2) sy -= 0.2; else sx += 0.2; }
+        }
     }
     o->sx = sx; o->sy = sy; o->shape = shape;
+    g_shape = shape;
     g_last[0] = 1920.0 * sx, g_last[1] = 1080.0 * sy, g_last[2] = dw, g_last[3] = dh;
-    // where the image goes in the window: fills it when reshaped, else a fitted 16:9 box
-    if (reshape) { o->vw = dw; o->vh = dh; }
+    // where the image goes in the window: its box when reshaped (the whole window unless the game's shape differs),
+    // else a fitted 16:9 box
+    if (reshape) { o->vw = bw; o->vh = bh; }
     else { o->vw = 1920.0 * fit * zoom; o->vh = 1080.0 * fit * zoom; }
     if (wide_test > 0) {
         double f2 = fmin(dw / (1920.0 * wide_test), dh / 1080.0);

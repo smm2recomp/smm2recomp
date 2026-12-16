@@ -42,6 +42,8 @@ typedef struct {
     bool fullscreen;
     int screen_fit;      // FIT_*: the 16:9 image on a screen of another shape (runtime/nvn/output_scale.c)
     bool touch_in_bars;  // the on-screen controller goes into the bars beside the picture when they're big enough
+    bool native_view;    // (experimental, off by default) the game's own view in the screen's shape instead of a 16:9
+                         // picture: SMM2's games/smm2/native_view.c (Display tab, ini native_view)
     int res_mode;        // RES_MATCH, 1..4 (N x the Switch's 1080p), RES_DYNAMIC, RES_Q75/50/25 (share of the display)
     int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (MetalFX: macOS, FSR 1: Windows)
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window

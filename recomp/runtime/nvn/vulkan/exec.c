@@ -1272,12 +1272,32 @@ static void pass_size(int *w, int *h) {
     *h = (int)lroundf(*h * pass_sy);
 }
 
+// A reshaped target's centred 16:9 box, by the image's shape as shown (as renderer.m's box_16_9)
+static void box_factors(float *fx, float *fy) {
+    extern double output_scale_shape(void);
+    float shape = (float)output_scale_shape();
+    if (!(shape > 0.0f) || fabsf(shape - 1.0f) < 0.005f) shape = pass_sx / pass_sy;
+    *fx = shape > 1.0f ? 1.0f / shape : 1.0f, *fy = shape < 1.0f ? shape : 1.0f;
+}
+// (box_proj: the draw's projection was scaled into the box - widescreen_box_ui - so it gets the whole target's
+// viewport; vp_* keep the box for the scissor and rscale, as renderer.m)
+static bool box_proj;
+static void box_16_9(void) {
+    float fx, fy;
+    box_factors(&fx, &fy);
+    vp_sx = pass_sx * fx, vp_sy = pass_sy * fy;
+    vp_ox = pass_sx * st.rt.color[0]->width * (1.0f - fx) * 0.5f;
+    vp_oy = pass_sy * st.rt.color[0]->height * (1.0f - fy) * 0.5f;
+}
+
 static VkRect2D scissor_rect(void) {
     int w, h;
     pass_size(&w, &h);
     if (!w) return (VkRect2D){{0, 0}, {pass_w, pass_h}};
     int x = st.scissor[0][0], y = st.scissor[0][1], sw = st.scissor[0][2], sh = st.scissor[0][3];
-    if (vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) {
+    int gw = st.rt.ncolor && st.rt.color[0] ? (int)st.rt.color[0]->width : 0, gh = gw ? (int)st.rt.color[0]->height : 0;
+    bool whole = box_proj && x <= 0 && y <= 0 && x + sw >= gw && y + sh >= gh;  // (a whole-target scissor stays whole)
+    if ((vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) && !whole) {
         double x0 = floor(x * (double)vp_sx + vp_ox), y0 = floor(y * (double)vp_sy + vp_oy);
         double x1 = ceil(((double)x + sw) * vp_sx + vp_ox), y1 = ceil(((double)y + sh) * vp_sy + vp_oy);
         if (sw >= 16384) x1 = 1e9;
@@ -1285,6 +1305,9 @@ static VkRect2D scissor_rect(void) {
         if (x1 > 1e9) x1 = 1e9;
         if (y1 > 1e9) y1 = 1e9;
         x = (int)x0; y = (int)y0; sw = (int)(x1 - x0); sh = (int)(y1 - y0);
+    } else if (whole) {
+        x = (int)floor(x * (double)pass_sx), y = (int)floor(y * (double)pass_sy);
+        sw = sw >= 16384 ? 1 << 30 : (int)ceil(sw * (double)pass_sx), sh = sh >= 16384 ? 1 << 30 : (int)ceil(sh * (double)pass_sy);
     }
     if (x < 0) { sw += x; x = 0; }
     if (y < 0) { sh += y; y = 0; }
@@ -1960,7 +1983,7 @@ static void build_pipeline(void *arg) {
 static NvnTexture *feedback_tex[4];
 static VkImageView feedback_view[4];
 static int nfeedback;
-static uint64_t g_cur_fs_hash;
+static uint64_t g_cur_fs_hash, g_cur_vs_hash;
 static NvnTexture *snap_tex[8];
 static bool snap_ok[8];
 static const char *snap_why[8];
@@ -2291,6 +2314,9 @@ static VkDescriptorBufferInfo ubo_span(VkSpan s, uint64_t size) {
 }
 
 // Constant buffer k of a stage (renderer.m bind_cbufs), copied into transient memory.
+// (a patched copy of the vertex stage's uniform buffer 0 to bind instead of the guest's: widescreen_box_ui)
+static const void *g_vs_ub0_patch;
+static uint64_t g_vs_ub0_patch_size;
 static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz) {
     static const uint8_t zeros[0x10000];
     if (k == 0) {
@@ -2325,6 +2351,12 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
     int idx = k - 3;  // cbuf_base
     Range r = (idx >= 0 && idx < 18) ? st.ubuf[stage][idx] : (Range){0, 0};
     uint64_t size = si->cbuf_size[k] ? si->cbuf_size[k] : 256;
+    if (stage == 0 && idx == 0 && g_vs_ub0_patch && r.addr) {  // (the native view's boxed layout projection)
+        if ((si->cbuf_dynamic & (1u << k)) && r.size) size = r.size > 0x10000 ? 0x10000 : r.size;
+        if (size > g_vs_ub0_patch_size) size = g_vs_ub0_patch_size;
+        if (size < 16) size = 16;
+        return ubo_span(vk_transient_copy(g_vs_ub0_patch, size, 256), size);
+    }
     if (!r.addr) return ubo_span(vk_transient_copy(zeros, size, 256), size);
     if ((si->cbuf_dynamic & (1u << k)) && r.size) size = r.size > 0x10000 ? 0x10000 : r.size;
     if (size > r.size && r.size) size = r.size;
@@ -3267,6 +3299,13 @@ static void draw_(CmdRec *r, bool indexed) {
         if (last_hash == 0xa2177dbb72197bd9ull && pot_level_active()) SKIP_DRAW();
         if (g_debug_frame && getenv("LARECOMP_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
         g_cur_fs_hash = last_hash;
+        static uint64_t last_vs, last_vs_hash;  // (the vertex program's, likewise: widescreen_box_draw)
+        uint64_t vs = st.program->stages[0].code_addr;
+        if (vs != last_vs) {
+            last_vs = vs;
+            last_vs_hash = vs ? hmix(1469598103934665603ull, (const void *)(uintptr_t)(vs + 0x30), 0x200) : 0;
+        }
+        g_cur_vs_hash = last_vs_hash;
         extern void widescreen_backdrop_seen(uint64_t hash);
         if (last_hash) widescreen_backdrop_seen(last_hash);
         extern void widescreen_scene_ubo(const float *u, uint64_t size);  // (the camera's view-projection)
@@ -3486,21 +3525,57 @@ static void draw_(CmdRec *r, bool indexed) {
         }
         bool composite = reads_scene || fade_fill || (fullscreen_fill && wide_frame == renderer_present_count());
         if (!composite) wide_frame = ~0ull;
-        if (!composite) {
-            int pw, ph;
-            pass_size(&pw, &ph);
-            float u = fminf(pass_sx, pass_sy);
-            vp_sx = vp_sy = u;
-            vp_ox = (pw - st.rt.color[0]->width * u) * 0.5f;
-            vp_oy = (ph - st.rt.color[0]->height * u) * 0.5f;
+        if (!composite) box_16_9();
+    } else if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {
+        // the game's own reshaped targets: the game picks the draws that go into the 16:9 box (renderer.m)
+        // (never a draw that samples a reshaped texture: that is the scene itself, or part of it, drawn by a layout
+        // pane - the course-in and multiplayer play draw the course that way - and it keeps the whole image)
+        bool reads_reshaped = false;
+        for (int i = 0; i < pr->fi->ntex && i < 64; i++)
+            if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
+        extern int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
+        static float ub0[1024];  // (a copy: the guest's snapshot is shared with other draws of the submission)
+        Range u0 = st.ubuf[0][0];
+        uint64_t n = u0.addr ? (u0.size < sizeof ub0 ? u0.size : sizeof ub0) : 0;
+        if (n) memcpy(ub0, (const void *)(uintptr_t)u0.addr, n);
+        float bfx, bfy;
+        box_factors(&bfx, &bfy);
+        int mode = reads_reshaped ? 0 : widescreen_box_ui(g_cur_vs_hash, g_cur_fs_hash, n ? ub0 : NULL, n, bfx, bfy);
+        if (mode) box_16_9();
+        if (mode == 2) {  // the vertex set again, with the scaled projection
+            box_proj = true;
+            g_vs_ub0_patch = ub0, g_vs_ub0_patch_size = n;
+            vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL);
+            g_vs_ub0_patch = NULL;
+        }
+    } else if (st.rt.ncolor && st.rt.color[0] && st.ubuf[0][0].addr) {
+        // a plain target filled from the reshaped scene: a copy of part of the screen for a layout pane reads it
+        // through the 16:9 box (renderer.m, widescreen_box_sample)
+        bool reads_reshaped = false;
+        for (int i = 0; i < pr->fi->ntex && i < 64; i++)
+            if (tex_sc[1][i][0] != 1 || tex_sc[1][i][1] != 1) reads_reshaped = true;
+        if (reads_reshaped) {
+            extern bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
+            static float ub0[1024];
+            Range u0 = st.ubuf[0][0];
+            uint64_t n = u0.size < sizeof ub0 ? u0.size : sizeof ub0;
+            memcpy(ub0, (const void *)(uintptr_t)u0.addr, n);
+            float bfx, bfy;
+            box_factors(&bfx, &bfy);
+            if (widescreen_box_sample(g_cur_vs_hash, g_cur_fs_hash, ub0, n, bfx, bfy)) {
+                g_vs_ub0_patch = ub0, g_vs_ub0_patch_size = n;
+                vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL);
+                g_vs_ub0_patch = NULL;
+            }
         }
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
         float k = widescreen_effect_stretch(g_cur_fs_hash);
-        float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx;
+        float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx, vy = vp[1] * vp_sy + vp_oy, vh = vp[3] * vp_sy;
+        if (box_proj) vx = vp[0] * pass_sx, vw = vp[2] * pass_sx, vy = vp[1] * pass_sy, vh = vp[3] * pass_sy;
         if (k > 1.0f) { vx -= vw * (k - 1) / 2; vw *= k; }
-        set_viewport(vx, vp[1] * vp_sy + vp_oy, vw, vp[3] * vp_sy, zn, zf);
+        set_viewport(vx, vy, vw, vh, zn, zf);
         if (g_debug_frame) {
             VkRect2D sr = scissor_rect();
             LOG("[draw]   vp %.2f %.2f %.2f %.2f (stretch %.3f, fs hash %016llx) scissor %d %d %u %u | guest sc %d %d %d %d | pass %ux%u s %.4f %.4f\n",
@@ -3510,6 +3585,7 @@ static void draw_(CmdRec *r, bool indexed) {
         }
     }
     apply_scissor();
+    box_proj = false;
     float rs0[4] = {vp_sx, vp_sy, vp_ox, vp_oy};
     uint64_t prof_t1_ = prof ? SDL_GetTicksNS() : 0;
     VkDescriptorSet fset = stage_set(pr, pr->set_layout[1], 1, 1, pr->fi, rs0, tint, 0, 0, 0, fii);

@@ -181,7 +181,7 @@ void boot_game_tick(Cpu *c) {
         _exit(0);
     }
     if (state != WAITING) return;
-    if (mode == MODE_PLAY && tries) {
+    if ((mode == MODE_PLAY || (kind == 3 && mode == 1)) && tries) {  // (kind 3: the Course Maker is scene mode 1)
         state = IN_COURSE;
         LOG("[boot] in Coursebot play after %u frames of title and %u tries\n", title_frames, tries);
         return;

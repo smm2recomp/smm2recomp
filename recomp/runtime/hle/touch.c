@@ -3,6 +3,7 @@
 // are in the game's 1280x720 screen space, through where the game image is drawn in the window (the presenters call
 // input_set_game_rect every frame). RECOMP_NO_MOUSE_TOUCH=1: the mouse doesn't touch.
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@ typedef struct {
     uint8_t started;  // not reported yet: the next sample carries the Start attribute
     uint8_t ended;    // released: reported once more with the End attribute, then freed
     uint32_t finger;  // finger id the game sees (small, stable while the touch lasts)
+    uint8_t dropped;  // started where the game must not get it (widescreen_touch_map): never reported
 } Touch;
 static Touch touches[MAX_TOUCH];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -41,11 +43,27 @@ void input_game_visible(float out[4]) {
 }
 
 // (lock held) a point in the window, as a fraction of its size -> game screen pixels (clamped to the screen)
-static void to_game(float fx, float fy, int32_t *gx, int32_t *gy) {
+// A game image of another shape (the native view: games/smm2/native_view.c) has its 2D UI in a centred 16:9 box and
+// the course over the whole image: the game says per point (widescreen_touch_map, given the point through the box and
+// through the whole image) whether a touch goes through the box (over a button: the tap lands on it), through the
+// whole image (the Course Maker's course) or not to the game at all (false: a point it must not get).
+static bool to_game(float fx, float fy, int32_t *gx, int32_t *gy) {
     double px = fx * rect[4], py = fy * rect[5];
-    double x = rect[2] > 0 ? (px - rect[0]) / rect[2] * 1280.0 : 0, y = rect[3] > 0 ? (py - rect[1]) / rect[3] * 720.0 : 0;
+    double rx = rect[0], ry = rect[1], rw = rect[2], rh = rect[3];
+    extern int widescreen_touch_map(double bx, double by, double wx, double wy, double *dx, double *dy);
+    if (rw > 0 && rh > 0 && fabs(rw / rh - 16.0 / 9.0) > 0.01) {
+        double bw = rw / rh > 16.0 / 9.0 ? rh * 16.0 / 9.0 : rw, bh = bw * 9.0 / 16.0;
+        double bx = rx + (rw - bw) * 0.5, by = ry + (rh - bh) * 0.5;
+        double dx = 0, dy = 0;  // (a pane the game moved: how far, game pixels)
+        int m = widescreen_touch_map((px - bx) / bw * 1280.0, (py - by) / bh * 720.0, (px - rx) / rw * 1280.0,
+                                     (py - ry) / rh * 720.0, &dx, &dy);
+        if (m == 2) return false;
+        if (m == 1) rx = bx + dx / 1280.0 * bw, ry = by + dy / 720.0 * bh, rw = bw, rh = bh;
+    }
+    double x = rw > 0 ? (px - rx) / rw * 1280.0 : 0, y = rh > 0 ? (py - ry) / rh * 720.0 : 0;
     *gx = x < 0 ? 0 : x > 1279 ? 1279 : (int32_t)x;
     *gy = y < 0 ? 0 : y > 719 ? 719 : (int32_t)y;
+    return true;
 }
 
 // A two-finger tap (both fingers down together, up within 0.4 s): L + R for a few frames. Without a controller (iPad,
@@ -79,7 +97,9 @@ static void touch_event(SDL_FingerID id, float fx, float fy, int kind) {  // kin
         for (int i = 0; i < MAX_TOUCH && !t; i++)
             if (!touches[i].id) { t = &touches[i]; memset(t, 0, sizeof *t); t->id = id; t->started = 1; t->finger = next_finger++; }
     if (t) {
-        to_game(fx, fy, &t->x, &t->y);
+        int32_t x = t->x, y = t->y;
+        if (to_game(fx, fy, &x, &y)) t->x = x, t->y = y;
+        else if (kind == 0) t->dropped = 1;
         if (kind == 2) t->ended = 1;
     }
     pthread_mutex_unlock(&lock);
@@ -92,7 +112,7 @@ bool touch_first(int32_t *x, int32_t *y) {
     bool any = false;
     pthread_mutex_lock(&lock);
     for (int i = 0; i < MAX_TOUCH && !any; i++)
-        if (touches[i].id && !touches[i].ended) *x = touches[i].x, *y = touches[i].y, any = true;
+        if (touches[i].id && !touches[i].ended && !touches[i].dropped) *x = touches[i].x, *y = touches[i].y, any = true;
     pthread_mutex_unlock(&lock);
     return any;
 }
@@ -157,7 +177,7 @@ static void fill_touch(Cpu *c, int n) {
     for (int i = 0; i < MAX_TOUCH && k < n; i++) {
         Touch *t = &touches[i];
         if (!t->id) continue;
-        if (hidden) { t->started = 0; if (t->ended) t->id = 0; continue; }
+        if (hidden || t->dropped) { t->started = 0; if (t->ended) t->id = 0; continue; }
         uint8_t *s = out + 16 + 0x28 * k++;
         *(uint32_t *)(s + 8) = (t->started ? 1u : 0u) | (t->ended ? 2u : 0u);
         *(uint32_t *)(s + 12) = t->finger;

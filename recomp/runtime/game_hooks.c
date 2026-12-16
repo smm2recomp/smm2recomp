@@ -87,6 +87,7 @@ WEAK void warp_frame(uint64_t frame) { (void)frame; }
 WEAK void boot_game_tick(Cpu *c) { (void)c; }
 WEAK bool boot_holds(void) { return false; }
 WEAK void boot_player_updated(uint64_t player) { (void)player; }
+WEAK void game_view_tick(void) {}  // (the game's per-frame view work: none)
 WEAK void save_editor_frame(uint64_t frame) { (void)frame; }
 
 // ---- input (runtime/hle/input.c)
@@ -155,6 +156,24 @@ WEAK char g_frame_shot_request[256];  // (runtime/nvn: the next presented frame,
 
 // ---- widescreen (renderers): the game's own 16:9 output, unchanged
 WEAK bool widescreen_allowed(void) { return false; }
+WEAK bool game_native_view_supported(void) { return false; }  // (Display tab "Native view": none)
+WEAK double widescreen_shape(double window_shape) { return window_shape; }  // (reshaped: the image fills the window)
+WEAK bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) { (void)vs_hash, (void)fs_hash; return false; }
+// (0 not boxed, 1 into the 16:9 box by the viewport, 2 the draw's projection in its uniform buffer 0 - the snapshot
+// the draw uses - was scaled by fx, fy into the box: drawn with the whole target's viewport)
+WEAK int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    (void)ub0, (void)ub0_size, (void)fx, (void)fy;
+    return widescreen_box_draw(vs_hash, fs_hash) ? 1 : 0;
+}
+// (a draw into a plain target that reads the reshaped scene: true if the game scaled its texture coordinates, in its
+// uniform buffer 0's snapshot, to read through the 16:9 box)
+// (a touch at game point bx, by through the image's 16:9 box, wx, wy through the whole image: 0 through the whole
+// image, 1 through the box, 2 not to the game: hle/touch.c)
+WEAK int widescreen_touch_map(double bx, double by, double wx, double wy, double *dx, double *dy) { (void)bx, (void)by, (void)wx, (void)wy, (void)dx, (void)dy; return 0; }
+WEAK bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    (void)vs_hash, (void)fs_hash, (void)ub0, (void)ub0_size, (void)fx, (void)fy;
+    return false;
+}
 WEAK void widescreen_set_factor(float f) { (void)f; }
 WEAK void widescreen_frame_end(uint64_t frame) { (void)frame; }
 WEAK void widescreen_present_crop(uint64_t frame, double shape, float *crop, double *vx, double *vy, double *vw,
