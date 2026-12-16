@@ -1,0 +1,185 @@
+# A native non-16:9 view for SMM2 (iPhone Duo #151, ultrawide #123): findings 2026-12-16
+
+Branch `research/native-aspect` (local only, not pushed). Throwaway experiment code is in
+`recomp/games/smm2/na_exp.c`, a block marked "NA EXPERIMENT" in `recomp/runtime/nvn/renderer.m`, and a one-line change
+in `recomp/games/smm2/mods/boot.c` that lets `RECOMP_BOOT_KIND=3` boot into the editor. Scripts are in
+`research/native-aspect/scripts/`. Screenshots are in `~/.switchboard/share/native-aspect/`.
+Addresses are SMM2 v3.0.3 offsets in `main` (`MAIN_ADDR`; Ghidra 0x71xxxxxxxx minus 0x7100000000).
+
+## Short answer
+
+It is feasible, and for gameplay it is much cheaper than the earlier "weeks of RE per screen" estimate. The course
+camera does not hard-code its size: it reads it from a **runtime field**. If the runtime writes a new view size there
+each frame, and turns on the renderer's existing "reshape" path (from LAS), SMB1, SMB3, SMW and NSMBU courses render
+natively at 1.42 (iPhone Duo), 4:3 and 21:9. They show more of the course, and nothing is stretched. This needs **no
+change to the game code, so no GAMELIB_ID change and no recompile for players**.
+
+What is still missing is all in presentation:
+- The HUD and every layout are drawn stretched unless they are boxed.
+- 3D World's play field and the 3D backgrounds (NSMBU, 3D World) keep a 16:9 perspective, so they come out distorted.
+- Areas narrower or shorter than the new view show past their edges.
+- The Course Maker's UI and touch need real work.
+
+## 1. Where 16:9 is fixed
+
+| Layer | What | Evidence |
+|---|---|---|
+| Renderers (Metal, Vulkan) | `output_scale.c` fits a 1920x1080 image. The reshape path already exists (from LAS): render targets are allocated at `sx = h·shape, sy = h`, the composite fills the window, and 2D draws *into the swapchain image* go in a centred 16:9 box. Today it is off: `widescreen_allowed()` is a weak `false`. | read, and proved: `02_…reshape_only_stretched.png` |
+| Game camera | Camera holder `H = *(main+0x2c55080)`: **+0x70 / +0x74 = view width / height (384 / 216)**. The view object `V = *(H+0x88)` holds the rect at +0x0c..+0x18. The course camera, its clamps, the play-field ortho projection, the editor camera, actor visibility (0x139f540) and tile drawing all follow H's size. H is re-created on each scene change, so the value has to be written every frame (or at scene start). | **proved**: writing 384x270, 384x288 or 504x216 there gives a correct native view (`03`, `06`, `13`, `14`) |
+| `.rodata` constants | 384.0 at 0x2318acc (32 loads), 216.0 at 0x23190a4 (20), 192.0 at 0x23194ac (31), 108.0 at 0x2318a7c (9). Only H's initial value and some camera maths read them. Patching them alone changes nothing on screen (`02` vs the same run with 216 replaced by 270: identical). One of the 4 runs with this patch hung during the course load; the holder-only runs never hung. **Don't patch these.** Their other users (0xd97…, 0xdc4…, 0xf6d…, 0x1041…, 0x132…/0x1333… editor, 0x16c…) are not audited. | `research/native-aspect/xref_view.tsv` |
+| Inline constants | The low-camera top limit `L.top = 216 (+o)` is `mov w8,#0x43580000` at 0x179d948. With a taller view the clamp still works out: the area clamp moves the view back to 0..270. | read, and course start proved |
+| 3D World field, 3D backgrounds | A `sead::PerspectiveProjection` whose aspect is fixed at 16:9 (render-3d.md). With a taller H, the 3D World field draws a taller view squeezed into 16:9: Goombas come out about 1.2x too tall (`08a` / `08b`). The NSMBU and 3D World "DV" background cameras are stretched vertically too (`06`, `08`). Writing the one 1.7778 float found from H (H+0x20 → +0x250) had no effect; the projection objects are not found yet. | proved distorted; fix not found |
+| Layouts (HUD, menus, editor UI, title, cards, fades) | nn::ui2d layouts on a 1280x720 screen, drawn into the same reshaped scene target before the final copy. That is why LAS's swapchain-only boxing doesn't catch them: they come out stretched (`03`, `10`). | proved |
+
+## 2. Camera and gameplay
+
+The earlier estimate's "fixed 24 x 13.5-tile view" is **corrected**: the view is a 384x216 *default* held in a
+runtime field. Every camera stage (dead zone, followers, limits, area clamp) uses it, so the camera behaves correctly
+at other sizes.
+
+- **Course start, bottom and left edges:** **proved** at 270 tall and 504 wide. The view starts at the area's
+  bottom-left, scrolls only once Mario passes the new centre, and never goes below the area bottom.
+- **Top edge:** inferred, not run. The vertical follower clamps the centre to at least 108 and at most top − 108
+  (216-based constants). The final area clamp keeps the rect inside, so expect at most a small hitch at the very top.
+- **What shows beyond the normal view:** real course content (`03`: the 13.5-tile line, a ledge and a Goomba above it,
+  all live). The view can only go past the area when the area is smaller than the view. Then it shows the background
+  and empty space, and the ground stops abruptly (`15`, a 24-tile course at 21:9: the view rect is −60..444). This
+  needs a runtime rule: per axis, view size = min(wanted, area size), and bars only on that axis. Affected areas:
+  - vertical sub-areas, always exactly 24 tiles wide (a problem for ultrawide);
+  - short horizontal sub-areas;
+  - low-camera areas (boundary type 1: nothing is built above 13.5 tiles, so it shows empty sky only).
+- **Spawning and activation:** these follow the view rect.
+  - **Proved:** Goombas 3–5 tiles outside the normal 16:9 view are drawn and moving (`14`, `03`).
+  - Inferred: enemies wake earlier and despawn later.
+- **This changes play:**
+  - Setups that depend on timing: kaizo, enemy waves.
+  - Autoscroll: the screen edges that push the player move.
+  - Vision: more foresight, especially vertically on 4:3 and the Duo.
+  - Clear times and difficulty shift a little.
+- **Online:** OpenCourse World records and clear-check uploads become non-comparable. 100 Mario and Endless runs are
+  easier. **Network Play and local co-op must be 16:9 on every player**, because activation differences would desync
+  peers (inferred).
+- **Recordings and replays:** play recordings, `tools/play_replay.py` and the benchmark assume 16:9 and must force it.
+
+## 3. HUD, menus, editor, title, effects
+
+- **HUD:** boxing the two ui2d vertex programs into a centred 16:9 box works (`04`, `12`, `13`): correct proportions,
+  but the HUD sits in the middle box, not at the real screen corners.
+  - The experiment matched shaders by guest code address (stable across runs here, not robust). A real version
+    should match them by a hash of the shader code.
+  - Untextured layout panes use another program, and were left stretched in the experiment (the grey "Ver." box on
+    the title).
+  - A HUD at the true corners needs each layout's root pane size and anchors changed. Switch ultrawide mods do this
+    with edited BFLYTs in the romfs; see TOTK-Ultrawide below. That is per layout.
+- **Title:** the course behind it widens (`12`). The logo and "Press L+R" are fine when boxed.
+- **Course Maker:**
+  - The editor camera follows H and shows more course (`10`).
+  - The palettes and buttons are stretched unless boxed.
+  - Boxed UI conflicts with touch. Inferred from title-scene.md: the game converts touches in 1280x720 space to world
+    coordinates through the view rect. World taps want the touch mapped over the whole window; UI hits want it mapped
+    into the box.
+  - Editor zoom-out, scrolling bounds and multi-select: not tested.
+- **Full-screen effects:** not tested here. Fades and wipes are layouts, so they would be boxed or stretched.
+  Darkness / spotlight, water and lava surfaces, night filters and the 3D World blur use camera-sized quads or
+  screen-space maths. Expect some at 16:9 size (needing `widescreen_effect_stretch`-style fixes, as LAS has) and
+  some correct.
+
+## 4. Touch, performance, GAMELIB_ID
+
+- **Touch:** with reshape on, `input_set_game_rect` gets the whole window, which matches a stretched UI. A boxed UI
+  needs its own mapping, and the editor needs both (above).
+- **Performance**, M-series Mac, hidden 1335x939 window, a loaded machine:
+  - GPU time per 2 s: SMB1 about 190 → 260 ms (+37%), NSMBU 160 → 195 (+20%), 3D World 315 → 370 (+18%). The frame
+    rate was the same (about 35 fps, limited by the load).
+  - Pixels: the Duo renders 2670x1878 instead of 2670x1502 (+25%); 4:3 +33%; 21:9 +31%.
+  - Active objects rise by roughly the area ratio.
+  - On iPad and iPhone, expect Dynamic resolution to step down more often.
+- **GAMELIB_ID:**
+  - The proved path (a holder write from host code plus renderer changes) does **not** change it.
+  - Fixing the 3D perspective, or anchoring layouts by hooking game code, would add hook points to
+    `games/smm2/mods/*.py`, which changes it (a 10–20 minute first-launch rebuild). Batch those with a release that
+    changes it anyway.
+- **Vulkan:** `device.c` and `exec.c` carry the same reshape code; the HUD boxing would have to be ported there too.
+
+## 5. #123 and other mods
+
+- **#123** (32:9): asks that "Aspect ratio: Unlocked" fill the screen. That LAS setting never worked in SMM2 and was
+  removed in v0.7.20.
+- **Other mods:** no SMM2 widescreen or ultrawide mod was found on GameBanana or in the yuzu/Ryujinx mod lists.
+- **TOTK-Ultrawide** (https://github.com/Fruithapje21/TOTK-Ultrawide) is a typical Switch ultrawide mod: exefs
+  patches for the camera aspect plus generated romfs layout edits, per aspect ratio. Emulator "21:9" mods for other
+  games do the same, with the emulator set to stretch. That is the same split as here (camera size + layouts); we can
+  do the camera part at runtime.
+
+## Options (cheapest to fullest)
+
+Estimates are for an AI agent like me working on this repo. They rest on this session: the runtime-only gameplay view
+worked after about 3 hours of reading and experiments. Earlier sessions took about a day per new RE subsystem (camera,
+quick-retry).
+
+1. **Native view in course play only** (and the title). The editor and menus stay 16:9 Fit; render targets reshape
+   per scene (a short hitch at the switch).
+   - Contents:
+     - holder write;
+     - reshape on in play;
+     - HUD boxed by shader hash;
+     - per-axis clamp to the area size;
+     - forced 16:9 in Network Play, co-op, recordings and replays (and maybe in Endless, 100 Mario and uploads);
+     - a setting, off by default;
+     - Metal and Vulkan.
+   - Size: **3–5 agent-days** for 2D styles. Add **2–4 days** to find and fix the 3D World and DV background
+     perspectives (likely a GAMELIB_ID change). Add **1–2 days** for the effects pass (darkness, water, night,
+     wipes) across 5 styles, about 10 themes and 3 aspects.
+2. **+ Course Maker:** boxed UI, a split touch mapping, editor bounds, zoom-out and multi-select. **+5–10 days**, risky
+   (touch).
+3. **Everything at the true screen edges:**
+   - every layout re-anchored (romfs BFLYT edits or hooks);
+   - course cards, Course World, Story mode, results, wipes;
+   - touch areas per screen.
+   - Size: **4–8+ agent-weeks**, plus a large test matrix.
+
+## Risks
+
+- **Gameplay and fairness:** online records, uploads, 100 Mario and Endless, and Network Play desync. Keep it off, or
+  force 16:9, there.
+- **Unaudited users of the 384/216 assumption:** effects, sounds and particles culled at the old size; pop-in at the
+  new edges.
+- **Presentation:** 3D World and the 3D backgrounds are distorted until their projections are found. The HUD sits
+  boxed in the middle. Areas smaller than the view need bars on one axis.
+- **Shader matching** by hash may miss variants: UI pieces left stretched.
+- **Performance** on phones (+25–33% pixels).
+- **The one hang** came with the `.rodata` constant patch (cause unknown). The proved approach doesn't patch them.
+
+## Recommendation
+
+Do option 1 for 2D styles first, behind an off-by-default setting:
+- with the clamp to the area size;
+- with HUD boxing;
+- off in online and replay paths.
+It is runtime-only (no GAMELIB_ID change), and it gives the Duo, iPad 4:3 and ultrawide players a real "more course"
+view while playing. Then find the 3D perspective objects (3D World field, DV backgrounds) and batch that hook with the
+next GAMELIB_ID-changing release. Leave the editor (option 2) until option 1 has been on players' screens. Option 3 is
+not worth it for now.
+
+## Proved vs guessed
+
+**Proved (screenshots in `~/.switchboard/share/native-aspect/`):**
+- `01` / `05` / `07` / `09` / `11`: today, Fit at 1335x939.
+- `02`: reshape alone stretches the image.
+- `03` / `04`: the H write gives a native 384x270 SMB1 view, with the HUD stretched (`03`) and boxed (`04`).
+- `06` / `13`: NSMBU at 270 and at 4:3 (288): the field is right, the background is stretched.
+- `08`, `08a`, `08b`: 3D World is distorted.
+- `10`: the editor shows more course; its UI is stretched.
+- `12`: the title.
+- `14`: 21:9 (504 wide).
+- `15`: a narrow area at 21:9 shows past its edges.
+- The performance numbers above.
+- The `.rodata` constants alone do nothing.
+
+**Guessed (inferred, not run):**
+- the top-edge clamp behaviour;
+- full-screen effects;
+- editor touch and world mapping;
+- autoscroll, vertical areas, multiplayer and desync;
+- where the 3D perspective objects are;
+- the HUD at real edges via BFLYT anchors.
