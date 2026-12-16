@@ -3416,6 +3416,31 @@ static void draw(CmdRec *r, bool indexed) {
             }
         }
     }
+    if (getenv("NV_SCANPROJ") && st.rt.ncolor && st.rt.color[0] && renderer_present_count() >= (uint64_t)atoi(getenv("NV_SCANPROJ"))) {  // TEMP
+        static uint64_t seen[1024]; static int ns;
+        for (int b = 0; b < 6; b++) {
+            if (!st.ubuf[0][b].addr || st.ubuf[0][b].size < 64) continue;
+            const float *u = (const float *)(uintptr_t)st.ubuf[0][b].addr;
+            int n = (int)(st.ubuf[0][b].size / 4) - 5;
+            if (n > 4096) n = 4096;
+            for (int i = 0; i < n; i++) {
+                float a = u[i], c = u[i + 5];
+                if (!(a > 1e-6f && c > 1e-6f)) continue;
+                float r = c / a;
+                if (fabsf(r - 16.0f / 9.0f) > 0.002f) continue;
+                uint64_t key = g_cur_vs_hash * 131 + b * 7919 + i;
+                bool f = false; for (int k = 0; k < ns && !f; k++) f = seen[k] == key;
+                if (f || ns >= 1024) continue;
+                seen[ns++] = key;
+                LOG("[scanproj] vs %016llx fs %016llx ub%d @%d: %g %g %g %g / %g %g %g %g / %g %g %g %g / %g %g %g %g rt %ux%u sc %.2f,%.2f (frame %llu)\n",
+                    (unsigned long long)g_cur_vs_hash, (unsigned long long)g_cur_fs_hash, b, i * 4, u[i], u[i+1], u[i+2], u[i+3], u[i+4],
+                    u[i+5], u[i+6], u[i+7], i + 11 < n + 5 ? u[i+8] : 0, i + 11 < n + 5 ? u[i+9] : 0, i + 11 < n + 5 ? u[i+10] : 0,
+                    i + 11 < n + 5 ? u[i+11] : 0, i + 15 < n + 5 ? u[i+12] : 0, i + 15 < n + 5 ? u[i+13] : 0,
+                    i + 15 < n + 5 ? u[i+14] : 0, i + 15 < n + 5 ? u[i+15] : 0, st.rt.color[0]->width, st.rt.color[0]->height,
+                    pass_sx, pass_sy, (unsigned long long)renderer_present_count());
+            }
+        }
+    }
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
         // Draws into the swapchain image: draws that sample the full-size reshaped scene (the final
         // composite, blurred menu backgrounds) and untextured full-screen fades fill the window; everything

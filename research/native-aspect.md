@@ -1,5 +1,3 @@
-> **PAUSED 2026-12-16 ~22:30 by the owner:** helper stopped mid stage 3 (was checking death-sequence shots). Uncommitted: recomp/runtime/nvn/renderer.m (run check.sh, review, commit). Last commit 31df7d26.
-
 # RESUME NOTE (implementation, branch feat/native-aspect) - keep this block updated
 
 - **Stage:** 1 DONE, 2 DONE (commits 06f07655 3D hooks, daee5fad locks per owner + scene-copy panes). Stage 3
@@ -44,7 +42,19 @@
 - **Build:** gen 40 s `cd recomp && make -s GAME=smm2 DATA=../research/native-aspect/data gen`; `make -s GAME=smm2
   DATA=../research/native-aspect/data -j6 all` (only changed chunks rebuild). tools/venv is a symlink to the main
   checkout's venv. The scratch `data/extracted/smm2game.dylib` link was removed (own lib is next to the exe).
-- **Next:** stage 3.
+- **Stage 3 progress (2026-12-17):** layouts are boxed by scaling their projection (rows 0/1 of the 4x4 at the
+  start of vertex ubo 0, in the draw's own snapshot) and drawn with the whole target's viewport
+  (`widescreen_box_ui`, mode 2), so circle/star wipes and panes wider than the screen reach into the rest of the image;
+  a pane exactly the 1280x720 screen (rect from ubo +0x210 size/corner and the model-view at +0x40) is not boxed
+  (death dimming, pause dimming fill the image); a whole-target scissor stays whole. The pause menu's frosted panel
+  (copy program 0x33067840cc99b18a into a 753x1079 target) gets its UV scale (ubo u[24], u[25]) times the box factors
+  (`widescreen_box_sample`): checked at Duo and 21:9, the panel shows what is behind it. Tests: title wipe and SMW
+  pit death at 21:9, pause at Duo / 21:9. Debug: LARECOMP_TRACE_TARGETS=1 (also dumps vb0/ubo and the MSL to
+  /tmp/na_msl_*), NV_DUMP=1 (boxed rects), RECOMP_NATIVE_VIEW_BOXMODE=1 (old viewport boxing).
+  `research/native-aspect/scripts/nv.sh` only refuses when *our* exe runs (the owner's app may be open).
+  Contact sheets: `/tmp/na_tools/sheet.sh out.png cols width imgs...` (ffmpeg; no PIL here).
+- **Next:** rest of stage 3 (darkness/spotlight, water/lava, night, autoscroll, vertical, pipes/doors, bosses, clear,
+  SMM1 card, overlapping pipes), then 4, 5.
 
 # Stage 1 implementation (2026-12-16)
 

@@ -14,7 +14,7 @@ typeset -A WIN=(169 1280x720 duo 1335x939 43 1200x900 1610 1440x900 219 1680x720
 exe=${EXE:-build/smm2/smm2recomp}
 mkdir -p "$D/build/na"
 for c in $courses; do for a in $aspects; do
-  pgrep -x smm2recomp >/dev/null && { echo "another smm2recomp is running"; exit 2; }
+  pgrep -f "agent-a8f0e3d121055f929/recomp/build/smm2/smm2recomp" >/dev/null && { echo "our smm2recomp is running"; exit 2; }
   tag=${prefix}_${c}_${a}
   (cd "$R/recomp" && env LARECOMP_DATA_ROOT="$D" LARECOMP_NO_AUDIO=1 LARECOMP_HIDDEN=1 LARECOMP_WINDOW=${WIN[$a]} \
     RECOMP_MOD_INI="$D/smm2mods.ini" RECOMP_ONLINE_SETUP=0 RECOMP_BOOT_COURSE="$D/c_$c.dat" RECOMP_BOOT_KEEP=1 \

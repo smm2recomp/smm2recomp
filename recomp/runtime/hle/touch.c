@@ -3,6 +3,7 @@
 // are in the game's 1280x720 screen space, through where the game image is drawn in the window (the presenters call
 // input_set_game_rect every frame). RECOMP_NO_MOUSE_TOUCH=1: the mouse doesn't touch.
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,9 +42,20 @@ void input_game_visible(float out[4]) {
 }
 
 // (lock held) a point in the window, as a fraction of its size -> game screen pixels (clamped to the screen)
+// A game image of another shape (the native view: games/smm2/native_view.c) has its 2D UI in a centred 16:9 box and
+// the course over the whole image: a touch goes through the box where the game says (widescreen_touch_boxed, given
+// the point through the box: over a button), so a tap lands on the button under it, and through the whole image
+// elsewhere (the Course Maker's course).
 static void to_game(float fx, float fy, int32_t *gx, int32_t *gy) {
     double px = fx * rect[4], py = fy * rect[5];
-    double x = rect[2] > 0 ? (px - rect[0]) / rect[2] * 1280.0 : 0, y = rect[3] > 0 ? (py - rect[1]) / rect[3] * 720.0 : 0;
+    double rx = rect[0], ry = rect[1], rw = rect[2], rh = rect[3];
+    extern bool widescreen_touch_boxed(double bx, double by);
+    if (rw > 0 && rh > 0 && fabs(rw / rh - 16.0 / 9.0) > 0.01) {
+        double bw = rw / rh > 16.0 / 9.0 ? rh * 16.0 / 9.0 : rw, bh = bw * 9.0 / 16.0;
+        double bx = rx + (rw - bw) * 0.5, by = ry + (rh - bh) * 0.5;
+        if (widescreen_touch_boxed((px - bx) / bw * 1280.0, (py - by) / bh * 720.0)) rx = bx, ry = by, rw = bw, rh = bh;
+    }
+    double x = rw > 0 ? (px - rx) / rw * 1280.0 : 0, y = rh > 0 ? (py - ry) / rh * 720.0 : 0;
     *gx = x < 0 ? 0 : x > 1279 ? 1279 : (int32_t)x;
     *gy = y < 0 ? 0 : y > 719 ? 719 : (int32_t)y;
 }

@@ -69,6 +69,7 @@ static void f32_put(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); *(vola
 // What the present thread reads (set on the game's thread)
 static _Atomic bool g_on;
 static _Atomic float g_w = BASE_W, g_h = BASE_H;
+static _Atomic bool g_maker;  // (the scene is the Course Maker)
 
 static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
 
@@ -97,12 +98,14 @@ static bool run_locked(void) {
 // Mario, events: the owner, 2026-12-16: "non competitive as its community servers") and local co-op on one screen;
 // not online multiplayer (each device simulates the course, and what is active follows the view: a wider view on one
 // device would make the devices go out of step) nor, for now, the Course Maker (stage 4).
+static bool sub_is_maker(uint32_t sub) { (void)sub; return true; }
 static int scene_allows(const char **why) {
     uint64_t gpm = ptr_at(GPM), pi = gpm ? ptr_at(gpm + 0x30) : 0;
     if (!pi || !readable(pi + 0x10, 8)) { *why = "no scene"; return 0; }
     uint32_t mode = g32(pi + 0x10), sub = g32(pi + 0x14);
     if (mode == 1 && sub == 6) { *why = "title"; return 1; }
-    if (mode != 2) { *why = mode == 0 ? "Course Maker" : "not course play"; return 0; }
+    if (mode == 0 && sub_is_maker(sub)) { *why = "Course Maker"; return 2; }
+    if (mode != 2) { *why = mode == 0 ? "Course Maker (other)" : "not course play"; return 0; }
     uint64_t ps = ptr_at(PLAY_STATE);
     uint32_t play_mode = ps && readable(ps + 0xe0, 4) ? g32(ps + 0xe0) : 0;
     if (play_mode == 2 || (sub >= 0xc && sub <= 0xe) || sub == 0x13) { *why = "online multiplayer"; return 0; }
@@ -140,13 +143,14 @@ void game_view_tick(void) {
     bool on = false;
     float w = BASE_W, h = BASE_H, aw = 0, ah = 0;
     bool low = false;
+    int allow = 0;
     double rw, rh, dw = 0, dh = 0;
     output_scale_last(&rw, &rh, &dw, &dh);
     double A = dw > 0 && dh > 0 ? dw / dh : 16.0 / 9.0;
     if (!setting_on()) why = "setting off";
     else if (run_locked()) why = "recording / replay / benchmark";
     else if (!H || !readable(H + 0x70, 8)) why = "no camera";
-    else if (scene_allows(&why)) {
+    else if ((allow = scene_allows(&why))) {
         w = fmaxf(BASE_W, (float)(BASE_H * A)), h = fmaxf(BASE_H, (float)(BASE_W / A));
         if (area_size(H, &aw, &ah, &low)) {
             if (low && ah > LOW_CAMERA_H) ah = LOW_CAMERA_H;
@@ -173,7 +177,7 @@ void game_view_tick(void) {
                 if (known && (vw != w || vh != h)) f32_put(vs + k, w), f32_put(vs + k + 4, h);
             }
     }
-    atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on);
+    atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on), atomic_store(&g_maker, on && allow == 2);
     if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
         uint64_t V = ptr_at(H + 0x88);
         if (V && readable(V + 0x0c, 16))
@@ -368,6 +372,7 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 //     past the screen (circle and star wipes, the course clear's banners) goes on into the rest of the image instead
 //     of being cut at the box's edge.
 //   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
+static void ui_rect_note(const float r[4]);
 static bool layout_rect(const float *u, uint64_t size, float r[4]) {
     if (!u || size < 0x220) return false;
     float W = u[132], Hh = u[133], ox = u[134], oy = u[135];
@@ -385,15 +390,28 @@ static bool layout_projection(const float *u, uint64_t size) {
     return u && size >= 64 && u[0] > 0 && u[5] > 0 && u[1] == 0 && u[4] == 0 && u[12] == 0 && u[13] == 0 &&
            ((u[14] == -1 && u[15] == 0) || (u[14] == 0 && u[15] == 1));
 }
+// nn::ui2d's own projection: the 1280 x 720 screen in perspective (u[0] 1.54546, u[5] 2.74748: 16:9, row 3 0 0 -1 0).
+// Any program drawing with it is a layout's (the Course Maker's palette icons, buttons and its other panes use
+// programs beyond k_ui_vs).
+static bool ui2d_projection(const float *u, uint64_t size) {
+    return layout_projection(u, size) && u[14] == -1 && fabsf(u[0] - 1.54546f) < 0.002f && fabsf(u[5] / u[0] - 16.0f / 9.0f) < 0.002f;
+}
 int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
-    if (!widescreen_box_draw(vs_hash, fs_hash)) return 0;
+    if (!widescreen_box_draw(vs_hash, fs_hash) && !(atomic_load(&g_on) && ui2d_projection(ub0, ub0_size))) return 0;
     static int mode = -1;  // (tests: RECOMP_NATIVE_VIEW_BOXMODE=1 boxes every UI draw by the viewport, as before)
     if (mode < 0) mode = env_int("RECOMP_NATIVE_VIEW_BOXMODE", 2);
     if (mode == 1 || !layout_projection(ub0, ub0_size)) return 1;
     float r[4];
-    if (layout_rect(ub0, ub0_size, r) && fabsf(r[0] + 640) < 2 && fabsf(r[2] - 640) < 2 && fabsf(r[1] + 360) < 2 &&
-        fabsf(r[3] - 360) < 2)
+    if (!layout_rect(ub0, ub0_size, r)) return 1;
+    if (fabsf(r[0] + 640) < 2 && fabsf(r[2] - 640) < 2 && fabsf(r[1] + 360) < 2 && fabsf(r[3] - 360) < 2)
         return 0;  // the whole screen: the whole image
+    ui_rect_note(r);
+    // Only panes that are on the screen and reach well past it (wipes, bands) go on past the box; the rest stay cut at
+    // the box's edge as on a 16:9 screen (a button parked just below the screen, the pause menu's header that runs a
+    // little past its right edge).
+    bool on_screen = r[0] < 640 && r[2] > -640 && r[1] < 360 && r[3] > -360;
+    float past = fmaxf(fmaxf(-640 - r[0], r[2] - 640), fmaxf(-360 - r[1], r[3] - 360));
+    if (!on_screen || past < 160) return 1;
     for (int i = 0; i < 4; i++) ub0[i] *= fx, ub0[4 + i] *= fy;
     return 2;
 }
@@ -409,4 +427,39 @@ bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
     if (ub0[24] == 1 && ub0[25] == 1 && ub0[22] == 0 && ub0[23] == 0) return false;  // the whole scene
     ub0[24] *= fx, ub0[25] *= fy;
     return true;
+}
+
+// Touches (runtime/hle/touch.c). While the native view shows, the layouts are in the image's centred 16:9 box and
+// the course fills the image. In course play every tap is for a layout (no taps on the course itself): through the
+// box. In the Course Maker a touch over a layout pane drawn in the last frame (a palette, a button: the boxed draws'
+// rects, less those covering much of the screen) goes through the box, anywhere else through the whole image, where
+// the course is drawn (the game turns a touch into a course position through the view, which is the whole image).
+#include <pthread.h>
+#define MAX_UI_RECTS 512
+static pthread_mutex_t g_ui_lock = PTHREAD_MUTEX_INITIALIZER;
+static float g_ui_rects[2][MAX_UI_RECTS][4];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1)
+static int g_ui_n[2];
+static uint64_t g_ui_frame;
+static void ui_rect_note(const float r[4]) {
+    if ((r[2] - r[0]) * (r[3] - r[1]) > 0.4f * 1280 * 720) return;  // (backgrounds, frames round the course)
+    pthread_mutex_lock(&g_ui_lock);
+    uint64_t f = renderer_present_count();
+    if (f != g_ui_frame) {
+        memcpy(g_ui_rects[1], g_ui_rects[0], sizeof g_ui_rects[0]), g_ui_n[1] = g_ui_n[0], g_ui_n[0] = 0;
+        g_ui_frame = f;
+    }
+    if (g_ui_n[0] < MAX_UI_RECTS) memcpy(g_ui_rects[0][g_ui_n[0]++], r, sizeof(float) * 4);
+    pthread_mutex_unlock(&g_ui_lock);
+}
+bool widescreen_touch_boxed(double bx, double by) {
+    if (!atomic_load(&g_on)) return false;
+    if (!atomic_load(&g_maker)) return true;
+    float x = (float)bx - 640, y = 360 - (float)by;  // (layout space: origin in the centre, y up)
+    bool hit = false;
+    pthread_mutex_lock(&g_ui_lock);
+    int k = renderer_present_count() == g_ui_frame ? 1 : 0;  // (the last whole frame)
+    for (int i = 0; i < g_ui_n[k] && !hit; i++)
+        hit = x >= g_ui_rects[k][i][0] && x <= g_ui_rects[k][i][2] && y >= g_ui_rects[k][i][1] && y <= g_ui_rects[k][i][3];
+    pthread_mutex_unlock(&g_ui_lock);
+    return hit;
 }
