@@ -620,6 +620,19 @@ static void pass_size(int *w, int *h) {
     *h = (int)lroundf(*h * pass_sy);
 }
 
+// A reshaped target's centred 16:9 box (2D UI drawn there keeps its proportions): the viewport scale and offset that
+// put the target's guest pixels into it. By the image's shape as shown (output_scale_shape), not by the target's
+// rounded scales, whose ratio can be several percent off it.
+static void box_16_9(void) {
+    extern double output_scale_shape(void);
+    float shape = (float)output_scale_shape();
+    if (!(shape > 0.0f) || fabsf(shape - 1.0f) < 0.005f) shape = pass_sx / pass_sy;
+    float fx = shape > 1.0f ? 1.0f / shape : 1.0f, fy = shape < 1.0f ? shape : 1.0f;
+    vp_sx = pass_sx * fx, vp_sy = pass_sy * fy;
+    vp_ox = pass_sx * st.rt.color[0]->width * (1.0f - fx) * 0.5f;
+    vp_oy = pass_sy * st.rt.color[0]->height * (1.0f - fy) * 0.5f;
+}
+
 static void apply_scissor(void) {
     int w, h;
     pass_size(&w, &h);
@@ -2274,7 +2287,7 @@ static int nfeedback;
 // Snapshots stay valid until their texture is written again (a draw writing that attachment, a clear, copy or
 // compute). Soft particles (grass-cut leaves, smoke) sample the depth buffer they're tested against but don't
 // write it, so a burst of them shares one snapshot instead of a pass break + full-screen copy per draw.
-static uint64_t g_cur_fs_hash;
+static uint64_t g_cur_fs_hash, g_cur_vs_hash;
 static const char *snap_why[8];
 static const char *snap_reason = "?";
 static void snapshots_invalidate(NvnTexture *t) {  // NULL = all
@@ -3112,6 +3125,14 @@ static void draw(CmdRec *r, bool indexed) {
             if (last_hash == 0xa2177dbb72197bd9ull && pot_level_active()) { stat_skipped++; return; }  // item twinkle
         }
         g_cur_fs_hash = last_hash;
+        static uint64_t last_vs, last_vs_hash;  // (the vertex program's, likewise: widescreen_box_draw)
+        uint64_t vs = st.program->stages[0].code_addr;
+        if (vs != last_vs) {
+            last_vs = vs;
+            last_vs_hash = vs ? hmix(1469598103934665603ull, (const void *)(uintptr_t)(vs + 0x30), 0x200) : 0;
+        }
+        g_cur_vs_hash = last_vs_hash;
+        if (!log_hash && g_debug_frame) LOG("[vshash] vs=%llx hash %016llx\n", vs, last_vs_hash);
         extern void widescreen_backdrop_seen(uint64_t hash);
         if (last_hash) widescreen_backdrop_seen(last_hash);
         extern void widescreen_scene_ubo(const float *u, uint64_t size);  // (the camera's view-projection)
@@ -3382,14 +3403,12 @@ static void draw(CmdRec *r, bool indexed) {
             LOG(" | rt %ux%u vp %.0f,%.0f %.0fx%.0f\n", st.rt.color[0]->width, st.rt.color[0]->height, st.viewport[0][0],
                 st.viewport[0][1], st.viewport[0][2], st.viewport[0][3]);
         }
-        if (!composite) {  // centred 16:9 region with a uniform scale
-            int pw, ph;
-            pass_size(&pw, &ph);
-            float u = fminf(pass_sx, pass_sy);
-            vp_sx = vp_sy = u;
-            vp_ox = (pw - st.rt.color[0]->width * u) * 0.5f;
-            vp_oy = (ph - st.rt.color[0]->height * u) * 0.5f;
-        }
+        if (!composite) box_16_9();  // centred 16:9 region
+    } else if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {
+        // Draws into the game's own reshaped targets: the game picks the ones that go into the 16:9 box (SMM2's
+        // layouts, drawn into the scene image before its copy to the window: games/smm2/native_view.c)
+        extern bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash);
+        if (widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash)) box_16_9();
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);

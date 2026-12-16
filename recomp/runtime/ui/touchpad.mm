@@ -17,6 +17,7 @@
 extern "C" {
 #include "../settings.h"
 void input_game_visible(float out[4]);  // runtime/hle/touch.c: the picture's part of the window (fractions)
+bool widescreen_allowed(void);  // runtime/game_hooks.c: the game reshapes its picture (SMM2's native view)
 }
 
 extern "C" void menu_toggle(void);                // runtime/ui/menu.mm
@@ -118,7 +119,9 @@ static void layout(float w, float h, Layout *o) {
     input_game_visible(g);
     g[0] *= w, g[1] *= h, g[2] *= w, g[3] *= h;
     o->gx0 = g[0], o->gy0 = g[1], o->gx1 = g[2], o->gy1 = g[3];
-    o->bars = g_settings.touch_in_bars && bar_layout(w, h, il, ir, g, o->p);
+    // (not while the game shows its native view, SMM2's: its picture has the window's shape, and the bars a small area
+    // gets come and go with the area - the controls stay put over the picture)
+    o->bars = g_settings.touch_in_bars && !widescreen_allowed() && bar_layout(w, h, il, ir, g, o->p);
     if (o->bars) return;
     for (int i = 0; i < NCONTROLS; i++) o->p[i] = {cx(CONTROLS[i], w, h), CONTROLS[i].y * h, CONTROLS[i].r * h};
 }

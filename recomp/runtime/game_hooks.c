@@ -87,6 +87,7 @@ WEAK void warp_frame(uint64_t frame) { (void)frame; }
 WEAK void boot_game_tick(Cpu *c) { (void)c; }
 WEAK bool boot_holds(void) { return false; }
 WEAK void boot_player_updated(uint64_t player) { (void)player; }
+WEAK void game_view_tick(void) {}  // (the game's per-frame view work: none)
 WEAK void save_editor_frame(uint64_t frame) { (void)frame; }
 
 // ---- input (runtime/hle/input.c)
@@ -155,6 +156,9 @@ WEAK char g_frame_shot_request[256];  // (runtime/nvn: the next presented frame,
 
 // ---- widescreen (renderers): the game's own 16:9 output, unchanged
 WEAK bool widescreen_allowed(void) { return false; }
+WEAK bool game_native_view_supported(void) { return false; }  // (Display tab "Native view": none)
+WEAK double widescreen_shape(double window_shape) { return window_shape; }  // (reshaped: the image fills the window)
+WEAK bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) { (void)vs_hash, (void)fs_hash; return false; }
 WEAK void widescreen_set_factor(float f) { (void)f; }
 WEAK void widescreen_frame_end(uint64_t frame) { (void)frame; }
 WEAK void widescreen_present_crop(uint64_t frame, double shape, float *crop, double *vx, double *vy, double *vw,

@@ -1272,6 +1272,17 @@ static void pass_size(int *w, int *h) {
     *h = (int)lroundf(*h * pass_sy);
 }
 
+// A reshaped target's centred 16:9 box, by the image's shape as shown (as renderer.m's box_16_9)
+static void box_16_9(void) {
+    extern double output_scale_shape(void);
+    float shape = (float)output_scale_shape();
+    if (!(shape > 0.0f) || fabsf(shape - 1.0f) < 0.005f) shape = pass_sx / pass_sy;
+    float fx = shape > 1.0f ? 1.0f / shape : 1.0f, fy = shape < 1.0f ? shape : 1.0f;
+    vp_sx = pass_sx * fx, vp_sy = pass_sy * fy;
+    vp_ox = pass_sx * st.rt.color[0]->width * (1.0f - fx) * 0.5f;
+    vp_oy = pass_sy * st.rt.color[0]->height * (1.0f - fy) * 0.5f;
+}
+
 static VkRect2D scissor_rect(void) {
     int w, h;
     pass_size(&w, &h);
@@ -1960,7 +1971,7 @@ static void build_pipeline(void *arg) {
 static NvnTexture *feedback_tex[4];
 static VkImageView feedback_view[4];
 static int nfeedback;
-static uint64_t g_cur_fs_hash;
+static uint64_t g_cur_fs_hash, g_cur_vs_hash;
 static NvnTexture *snap_tex[8];
 static bool snap_ok[8];
 static const char *snap_why[8];
@@ -3267,6 +3278,13 @@ static void draw_(CmdRec *r, bool indexed) {
         if (last_hash == 0xa2177dbb72197bd9ull && pot_level_active()) SKIP_DRAW();
         if (g_debug_frame && getenv("LARECOMP_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
         g_cur_fs_hash = last_hash;
+        static uint64_t last_vs, last_vs_hash;  // (the vertex program's, likewise: widescreen_box_draw)
+        uint64_t vs = st.program->stages[0].code_addr;
+        if (vs != last_vs) {
+            last_vs = vs;
+            last_vs_hash = vs ? hmix(1469598103934665603ull, (const void *)(uintptr_t)(vs + 0x30), 0x200) : 0;
+        }
+        g_cur_vs_hash = last_vs_hash;
         extern void widescreen_backdrop_seen(uint64_t hash);
         if (last_hash) widescreen_backdrop_seen(last_hash);
         extern void widescreen_scene_ubo(const float *u, uint64_t size);  // (the camera's view-projection)
@@ -3486,14 +3504,11 @@ static void draw_(CmdRec *r, bool indexed) {
         }
         bool composite = reads_scene || fade_fill || (fullscreen_fill && wide_frame == renderer_present_count());
         if (!composite) wide_frame = ~0ull;
-        if (!composite) {
-            int pw, ph;
-            pass_size(&pw, &ph);
-            float u = fminf(pass_sx, pass_sy);
-            vp_sx = vp_sy = u;
-            vp_ox = (pw - st.rt.color[0]->width * u) * 0.5f;
-            vp_oy = (ph - st.rt.color[0]->height * u) * 0.5f;
-        }
+        if (!composite) box_16_9();
+    } else if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {
+        // the game's own reshaped targets: the game picks the draws that go into the 16:9 box (renderer.m)
+        extern bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash);
+        if (widescreen_box_draw(g_cur_vs_hash, g_cur_fs_hash)) box_16_9();
     }
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);

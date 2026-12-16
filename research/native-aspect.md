@@ -1,3 +1,24 @@
+# RESUME NOTE (implementation, branch feat/native-aspect) - keep this block updated
+
+- **Stage:** 1 (2D styles + title) in progress. Stages 2-5 not started.
+- **Done so far (uncommitted until the first stage-1 commit):** `recomp/games/smm2/native_view.c` (the feature: H write
+  on the game thread via `game_view_tick` from `runtime/hle/input.c`, scene/fairness locks, per-axis area clamp, ui2d
+  boxing by vertex-shader hash), `runtime/nvn/output_scale.c` (`widescreen_shape` hook: the image's shape and its box
+  with bars on one axis; Fill/Zoom off while the game reshapes; reshaped scales kept apart), `renderer.m` /
+  `vulkan/exec.c` (`box_16_9` by the shown shape, `widescreen_box_draw` hook for the game's own reshaped targets, vs
+  hash), `settings` (`native_view` ini key), menu Display tab toggle, touchpad overlay while native.
+- **Key addresses (v3.0.3, found 2026-12-16):** area rects `*(main+0x2a692c8)+0x28+8*i` (+4 l, +8 b, +0xc r, +0x10 t);
+  current area index `*(*(H+0xc0)+0xa8)`; area header `*(*(main+0x2a67b70)+0x28) + i*0x2dee0 + 0x210` (+2 boundary,
+  +3 orientation) - from the camera limits function 0x710179c1b0. UI vertex-shader hashes in native_view.c `k_ui_vs`.
+- **How to test:** scratch data `research/native-aspect/data` (gitignored; links to the shared extracted game, never the
+  owner's). Build: `cd recomp && make -s GAME=smm2 GAMELIB_ID=66b5d1bbe46389a7 -j4 build/smm2/smm2recomp` (exe only,
+  matches the installed game library). Runs: `research/native-aspect/scripts/matrix.sh <prefix> <on> <courses> --
+  <aspects>` (shots in `data/build/na/`), `scripts/nv.sh` for one run; test courses `scripts/mkcourse_nv.py`.
+  v0.8.0 reference exe: `/tmp/smm2recomp-v080` (rebuild from fc27dac6 if gone); pixel compare `/tmp/na_tools/imgcmp`
+  (source in the scratch notes below if gone).
+- **Next:** stage-1 matrix (all 2D styles x 16:9 / Duo / 4:3 / 16:10 / 21:9 / 32:9), sub-areas, pause menu, perf,
+  check.sh, commit, stage-1 report.
+
 # A native non-16:9 view for SMM2 (iPhone Duo #151, ultrawide #123): findings 2026-12-16
 
 Branch `research/native-aspect` (local only, not pushed). Throwaway experiment code is in

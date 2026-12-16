@@ -1,35 +1,217 @@
-// (work in progress) native view probe
+// Native view (Display tab "Native view (experimental)", smm2.ini native_view=1, off by default; #151, #123): on a
+// screen that isn't 16:9 (the iPhone Duo's inner display, an iPad, a 16:10 Mac, ultrawides) the course is shown in
+// the screen's own shape, not as a 16:9 picture with bars. No game code changes (research/native-aspect.md):
+//
+//   - The course camera reads its view size from a runtime field, the camera holder H = *(main+0x2c55080):
+//     +0x70 / +0x74 = 384 x 216 (world px). The camera, its limits, the play field's projection, actor visibility
+//     and tile drawing all follow it. Each frame, on the game's thread before its update (runtime/hle/input.c
+//     game_view_tick), it is set to a size that holds the Switch's 384 x 216 and has the screen's shape:
+//     w = max(384, 216 * A), h = max(216, 384 / A) for a screen of aspect A. H is made again for each scene, so the
+//     write is repeated (a value the game set itself, not 384 x 216 or ours, is left alone).
+//   - The renderers' reshape path (runtime/nvn/output_scale.c; Link's Awakening's widescreen) allocates the game's
+//     1920 x 1080 targets in that shape (widescreen_shape: w / h over 16:9) and shows the image in a box of that
+//     shape in the window: the whole window, or with bars on one axis (below).
+//   - Small areas: per axis the view is at most the area's size (H's camera: area index at +0xa8 of *(H+0xc0); the
+//     area rects at *(main+0x2a692c8)+0x28+8*i: +4 left, +8 bottom, +0xc right, +0x10 top), so a 24-tile vertical
+//     area on an ultrawide screen shows bars left and right instead of what lies past its edges. Low-camera areas
+//     (horizontal, boundary type != 0 in the area's header: *(main+0x2a67b70)+0x28 -> course, + i*0x2dee0 + 0x210,
+//     +2 boundary type, +3 orientation) are as tall as the camera may go there, 216 + 16 (camera.md 5.2).
+//   - Layouts (the HUD, the title's logo, pause menus, course cards, fades) are drawn into the scene image by the
+//     game's 2D UI shaders: those draws go into the image's centred 16:9 box (widescreen_box_draw), so they keep
+//     their proportions.
+//
+// Where it applies: course play from My Courses, Story mode and Super Worlds (PlayInfo *(*(main+0x2c57d58)+0x30)
+// +0x10 mode 2, +0x14 sub-mode 7, 0x10, 0x11, 0x15..0x19) and the title screen's course (mode 1 / 6), with one player
+// (the course's play mode, *(main+0x2a6bcd0)+0xe0, is 0). Locked to 16:9 for fairness everywhere else: Course World
+// play and downloaded courses (records, clears; 9, 8), clear checks and uploads (0xa, 0xb), Network Play and co-op
+// (0xc..0xe, 0x13; play mode 1 / 2), Endless and 100 Mario (0xf, bridge_endless_course), event courses (0x14), and
+// in play recordings (RECOMP_PLAY_RECORD), replays (RECOMP_PAD_SCRIPT) and the benchmark (RECOMP_BENCH). The Course
+// Maker and the menus stay 16:9 too (for now).
+//
+// Screen fit: while the native view is showing, Fit / Zoom / Fill don't apply (nothing to fit: the image already
+// has the screen's shape; in a small area the bars stay, no zoom). The on-screen controls go over the picture then
+// (runtime/ui/touchpad.mm: the bars of a small area come and go with the area, the controls don't follow them).
+//
+// Tests: RECOMP_NATIVE_VIEW=0/1 overrides the setting; RECOMP_NATIVE_VIEW_TEST=1 lets a pad script (a test's walk,
+// not a replay) keep it; RECOMP_NATIVE_VIEW_LOG=1 logs each change.
+#include <math.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../runtime/settings.h"
 #include "mods/mod.h"
 
-static float gf(uint64_t a) { float f; uint32_t w = g32(a); memcpy(&f, &w, 4); return f; }
-static bool ok(uint64_t p) { return p >= 0x7000000000ull && p < 0x8000000000ull && !(p & 3); }
+#define CAMERAS MAIN_ADDR(0x2c55080)     // H: +0x70 / +0x74 view size, +0xc0 the first camera (+0xa8 its area)
+#define GPM MAIN_ADDR(0x2c57d58)         // *: +0x30 PlayInfo (+0x10 mode, +0x14 sub-mode)
+#define PLAY_STATE MAIN_ADDR(0x2a6bcd0)  // *: +0xe0 the course's play mode (0 one player, 1 local, 2 online)
+#define AREA_RECTS MAIN_ADDR(0x2a692c8)  // *: +0x28 + 8 * area -> rect (+4 left, +8 bottom, +0xc right, +0x10 top)
+#define COURSE MAIN_ADDR(0x2a67b70)      // *: +0x28 -> the course file; + area * 0x2dee0 + 0x210: the area's header
+#define BASE_W 384.0f
+#define BASE_H 216.0f
+#define LOW_CAMERA_H (216.0f + 16.0f)    // a low-camera area's highest view top (camera.md 5.2)
 
-void native_view_probe(uint64_t frame) {
-    if (!getenv("NATIVE_VIEW_PROBE") || frame % 120) return;
-    uint64_t gpm = g64(MAIN_ADDR(0x2c57d58)), inner = ok(gpm) ? g64(gpm + 0x30) : 0;
-    char line[2048];
-    int o = snprintf(line, sizeof line, "[nvprobe] f%llu gpm-inner:", (unsigned long long)frame);
-    if (ok(inner))
-        for (int k = 0; k < 0x40; k += 4) o += snprintf(line + o, sizeof line - o, " %x", g32(inner + k));
-    uint64_t sc = g64(MAIN_ADDR(0x2a6bcd0));
-    o += snprintf(line + o, sizeof line - o, " | playmode %d", ok(sc) ? (int)g32(sc + 0xe0) : -1);
-    uint64_t pm = g64(MAIN_ADDR(0x2c19290));
-    int np = 0;
-    uint64_t p0 = 0;
-    if (ok(pm))
-        for (int i = 0; i < 4; i++) { uint64_t p = g64(pm + 0x28 + 8 * i); if (p) { np++; if (!p0) p0 = p; } }
-    o += snprintf(line + o, sizeof line - o, " | players %d", np);
-    LOG("%s\n", line);
-    if (ok(p0) && ok(g64(p0 + 0x48)) && ok(g64(g64(p0 + 0x48) + 0x140))) {
-        uint64_t a = g64(g64(p0 + 0x48) + 0x140);
-        o = snprintf(line, sizeof line, "[nvprobe] area obj %llx:", (unsigned long long)a);
-        for (int k = 0; k < 0x80; k += 4) o += snprintf(line + o, sizeof line - o, " %x:%g", k, (double)gf(a + k));
-        LOG("%s\n", line);
+extern uint64_t renderer_present_count(void);
+void output_scale_last(double *w, double *h, double *dw, double *dh);  // runtime/nvn/output_scale.c
+bool bridge_endless_course(void);                                       // mods/bridge.c
+bool coop_in_course(void);                                              // mods/coop.c
+
+static bool readable(uint64_t p, uint64_t n) { return p >= GUEST_LO && p + n <= GUEST_HI && p + n > p; }
+static uint64_t ptr_at(uint64_t a) { return readable(a, 8) ? g64(a) : 0; }
+static float f32_at(uint64_t a) { float f; uint32_t w = g32(a); memcpy(&f, &w, 4); return f; }
+static void f32_put(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); *(volatile uint32_t *)(uintptr_t)a = w; }
+
+// What the present thread reads (set on the game's thread)
+static _Atomic bool g_on;
+static _Atomic float g_w = BASE_W, g_h = BASE_H;
+
+static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
+
+bool game_native_view_supported(void) { return true; }
+
+static bool setting_on(void) {
+    static int forced = -2;
+    if (forced == -2) forced = env_int("RECOMP_NATIVE_VIEW", -1);
+    return forced >= 0 ? forced != 0 : g_settings.native_view;
+}
+
+// Runs that must stay 16:9: play recordings, replays, the benchmark
+static bool run_locked(void) {
+    static int locked = -1;
+    if (locked < 0) {
+        bool pad = getenv("RECOMP_PAD_SCRIPT") && *getenv("RECOMP_PAD_SCRIPT") && !env_int("RECOMP_NATIVE_VIEW_TEST", 0);
+        locked = pad || (getenv("RECOMP_PLAY_RECORD") && *getenv("RECOMP_PLAY_RECORD")) ||
+                 (getenv("RECOMP_BENCH") && *getenv("RECOMP_BENCH"));
+        if (locked) LOG("[view] native view: 16:9 in this run (a recording, replay or benchmark)\n");
     }
+    return locked;
+}
+
+// The scene allows the native view: 0 no (and why, for the log), 1 yes
+static int scene_allows(const char **why) {
+    uint64_t gpm = ptr_at(GPM), pi = gpm ? ptr_at(gpm + 0x30) : 0;
+    if (!pi || !readable(pi + 0x10, 8)) { *why = "no scene"; return 0; }
+    uint32_t mode = g32(pi + 0x10), sub = g32(pi + 0x14);
+    if (mode == 1 && sub == 6) { *why = "title"; return 1; }
+    if (mode != 2) { *why = mode == 0 ? "Course Maker" : "not course play"; return 0; }
+    bool ok = sub == 7 || sub == 0x10 || sub == 0x11 || (sub >= 0x15 && sub <= 0x19);
+    if (!ok) {
+        *why = sub == 8 ? "downloaded course" : sub == 9 ? "Course World" : sub == 0xa || sub == 0xb ? "clear check"
+             : sub == 0xf ? "Endless / 100 Mario" : sub == 0x14 ? "event course" : "multiplayer";
+        return 0;
+    }
+    uint64_t ps = ptr_at(PLAY_STATE);
+    if (ps && readable(ps + 0xe0, 4) && g32(ps + 0xe0) != 0) { *why = "multiplayer"; return 0; }
+    if (bridge_endless_course()) { *why = "Endless / 100 Mario"; return 0; }
+    if (coop_in_course()) { *why = "co-op"; return 0; }
+    *why = sub == 7 ? "My Courses" : sub <= 0x11 ? "Story mode" : "Super World";
+    return 1;
+}
+
+// The current area's size (world px) and whether it's a low-camera one; false: not known
+static bool area_size(uint64_t H, float *w, float *h, bool *low) {
+    uint64_t cam = ptr_at(H + 0xc0);
+    if (!cam || !readable(cam + 0xa8, 4)) return false;
+    uint32_t i = g32(cam + 0xa8);
+    if (i > 1) i = 0;  // (as the camera's own limits do)
+    uint64_t rects = ptr_at(AREA_RECTS), r = rects ? ptr_at(rects + 0x28 + 8 * i) : 0;
+    if (!r || !readable(r + 4, 16)) return false;
+    float l = f32_at(r + 4), b = f32_at(r + 8), rt = f32_at(r + 0xc), t = f32_at(r + 0x10);
+    if (!(rt - l > 0 && t - b > 0)) return false;
+    *w = rt - l, *h = t - b, *low = false;
+    uint64_t course = ptr_at(COURSE), file = course ? ptr_at(course + 0x28) : 0;
+    uint64_t head = file ? file + i * 0x2dee0ull + 0x210 : 0;
+    if (head && readable(head, 4)) *low = g8(head + 3) == 0 && g8(head + 2) != 0;  // horizontal, boundary type != 0
+    return true;
+}
+
+void game_view_tick(void) {
+    static uint64_t last_H;
+    static float put_w, put_h;  // what was written into last_H
+    static char last_state[96];
+    uint64_t H = ptr_at(CAMERAS);
+    const char *why = "off";
+    bool on = false;
+    float w = BASE_W, h = BASE_H, aw = 0, ah = 0;
+    bool low = false;
+    double rw, rh, dw = 0, dh = 0;
+    output_scale_last(&rw, &rh, &dw, &dh);
+    double A = dw > 0 && dh > 0 ? dw / dh : 16.0 / 9.0;
+    if (!setting_on()) why = "setting off";
+    else if (run_locked()) why = "recording / replay / benchmark";
+    else if (!H || !readable(H + 0x70, 8)) why = "no camera";
+    else if (scene_allows(&why)) {
+        w = fmaxf(BASE_W, (float)(BASE_H * A)), h = fmaxf(BASE_H, (float)(BASE_W / A));
+        if (area_size(H, &aw, &ah, &low)) {
+            if (low && ah > LOW_CAMERA_H) ah = LOW_CAMERA_H;
+            w = fminf(w, fmaxf(BASE_W, aw)), h = fminf(h, fmaxf(BASE_H, ah));
+        }
+        on = true;  // (16:9 after all - a 16:9 screen, a 24-tile area on a wide one - is still the native view: no Zoom)
+        if (fabsf(w / h - BASE_W / BASE_H) < 0.005f * (BASE_W / BASE_H)) w = BASE_W, h = BASE_H;
+    }
+    if (H != last_H) last_H = H, put_w = put_h = 0;
+    if (H && readable(H + 0x70, 8)) {
+        float cw = f32_at(H + 0x70), ch = f32_at(H + 0x74);
+        bool ours = (cw == BASE_W && ch == BASE_H) || (cw == put_w && ch == put_h);
+        if (ours && (cw != w || ch != h)) { f32_put(H + 0x70, w), f32_put(H + 0x74, h); put_w = w, put_h = h; }
+        else if (!ours) on = false, why = "the game's own view size";  // (left alone)
+    }
+    atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on);
+    char state[96];
+    snprintf(state, sizeof state, "%s %s %.0fx%.0f", on ? "on" : "16:9", why, (double)w, (double)h);
+    if (strcmp(state, last_state)) {
+        snprintf(last_state, sizeof last_state, "%s", state);
+        if (on || env_int("RECOMP_NATIVE_VIEW_LOG", 0) || setting_on())
+            LOG("[view] frame %llu: %s (screen %.3f, area %.0fx%.0f%s)\n", (unsigned long long)renderer_present_count(),
+                state, A, (double)aw, (double)ah, low ? " low camera" : "");
+    }
+}
+
+// ---- the renderers' side (runtime/game_hooks.c), on the present / render threads
+bool widescreen_allowed(void) { return atomic_load(&g_on); }
+double widescreen_shape(double window_shape) {
+    (void)window_shape;
+    float w = atomic_load(&g_w), h = atomic_load(&g_h);
+    return h > 0 ? (w / h) / (16.0 / 9.0) : 1.0;
+}
+
+// The game's 2D UI (nn::ui2d layouts: the HUD, the title's logo, course cards, pause menus) by its vertex programs'
+// hashes (runtime/nvn/renderer.m: the code's first 0x200 bytes past its header); RECOMP_NATIVE_VIEW_BOX=<hash>,...
+// adds more (tests). RECOMP_NATIVE_VIEW_DRAWS=1 logs each new vertex / fragment program pair drawn into a reshaped
+// target.
+static const uint64_t k_ui_vs[] = {
+    0x67ef2df8d06d8ed7ull,  // textured panes and text (the HUD's coin count, score, time)
+    0x7fa5a6247c63472dull,  // (the title's logo and Press L + R)
+    0x339c0a26cf48a81cull,  // untextured panes (the title's "Ver." box)
+};
+bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
+    if (!atomic_load(&g_on)) return false;
+    static uint64_t extra[16];
+    static int nextra = -1, log_draws = -1;
+    if (nextra < 0) {
+        nextra = 0;
+        for (const char *p = getenv("RECOMP_NATIVE_VIEW_BOX"); p && *p && nextra < 16;) {
+            extra[nextra++] = strtoull(p, (char **)&p, 16);
+            while (*p == ',') p++;
+        }
+        log_draws = env_int("RECOMP_NATIVE_VIEW_DRAWS", 0);
+    }
+    bool box = false;
+    for (size_t i = 0; i < sizeof k_ui_vs / sizeof k_ui_vs[0] && !box; i++) box = vs_hash == k_ui_vs[i];
+    for (int i = 0; i < nextra && !box; i++) box = vs_hash == extra[i];
+    if (log_draws) {
+        static uint64_t seen[512][2];
+        static int nseen;
+        bool found = false;
+        for (int i = 0; i < nseen && !found; i++) found = seen[i][0] == vs_hash && seen[i][1] == fs_hash;
+        if (!found && nseen < 512) {
+            seen[nseen][0] = vs_hash, seen[nseen++][1] = fs_hash;
+            LOG("[view] draw vs %016llx fs %016llx%s (frame %llu)\n", (unsigned long long)vs_hash,
+                (unsigned long long)fs_hash, box ? " boxed" : "", (unsigned long long)renderer_present_count());
+        }
+    }
+    return box;
 }
