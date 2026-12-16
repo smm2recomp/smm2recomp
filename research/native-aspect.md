@@ -53,8 +53,21 @@
   /tmp/na_msl_*), NV_DUMP=1 (boxed rects), RECOMP_NATIVE_VIEW_BOXMODE=1 (old viewport boxing).
   `research/native-aspect/scripts/nv.sh` only refuses when *our* exe runs (the owner's app may be open).
   Contact sheets: `/tmp/na_tools/sheet.sh out.png cols width imgs...` (ffmpeg; no PIL here).
-- **Next:** rest of stage 3 (darkness/spotlight, water/lava, night, autoscroll, vertical, pipes/doors, bosses, clear,
-  SMM1 card, overlapping pipes), then 4, 5.
+- **Stage 3 (done, Mac):** also checked darkness/spotlight (SMB1, NSMBU), night, lava, water, autoscroll, SMB3
+  vertical sub-area at Duo, 3D World at 21:9, Bowser (SMB1, NSMBU: wakes earlier, wider view), clear sequences. NSMBU
+  and 3D World background camera height: hooks 0x132fddc / 0x133008c (ldr s12, the view's bottom) lowered by
+  0.7 * (h - 216) (measured; e9abd0c2) - no black strip at the top, no gap over a pit.
+- **Stage 4 (done, Mac, a8c19679):** the Course Maker (scene mode 0) and test play (mode 1 sub 5) are native; boot
+  into the editor with RECOMP_BOOT_KIND=3 (boot.c accepts scene mode 1 for kind 3). Any draw with nn::ui2d's
+  projection is boxed (palette icons); panes off the screen or barely past it (<160 px) stay clipped at the box.
+  Touch (`runtime/hle/touch.c` to_game + `widescreen_touch_map`): over a layout pane (rect registry of this frame's
+  boxed panes) a touch maps through the box; elsewhere through the whole image (a part placed at 21:9 lands under
+  the finger; box mapping put it 1.9 tiles off); in the strips past the box a touch whose whole-image point is on a
+  pane is dropped. Limitation: course parts in the strips in line with a pane can't be touched (use the pad cursor
+  or scroll). Touch tests: LARECOMP_HOST_INPUT=frame:touch:x/y:frames (x, y = window fraction * 1280 / 720).
+  Screens s4_* in ~/.switchboard/share/native-aspect. Not tested: map view, multi-select, real touch hardware.
+- **Next:** stage 5 (HUD at the real corners, menus), final pass; remove TEMP debug in renderer.m (NV_DUMP,
+  NV_SCANPROJ, TRACE_TARGETS MSL/ubo dumps).
 
 # Stage 1 implementation (2026-12-16)
 
