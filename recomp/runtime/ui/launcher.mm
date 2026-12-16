@@ -31,7 +31,7 @@
 // presses Set up after a moment (as the player would); in it the card's online=<n | part of a name | later | keep>,
 // row=<label>:<text> (a field of the service picked, e.g. row=Domain:ocw.example), switch=<label>:<0|1>,
 // pack=<size index>; RECOMP_LAUNCHER_SHOTS=<dir> saves the window as PNG whenever the screen changes (and every 30 s
-// while a step runs), with RECOMP_LAUNCHER_SHOW=card / card_end the card's top / end scrolled into view;
+// while a step runs), with RECOMP_LAUNCHER_SHOW=card / card_end the card's top / end scrolled into view (smm1: the SMM1 card's end);
 // RECOMP_NO_UPDATE_CHECK=1; RECOMP_UPDATE_TAGS=<tag>: pretend that release exists (no network).
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -89,6 +89,7 @@ extern "C" bool launcher_has_settings(void) { return false; }
 #endif
 #include "option_rows.h"
 #include "osk.h"
+#include "smm1_dump.h"
 
 extern "C" {
 #include "game_rows.h"
@@ -366,25 +367,10 @@ static Check check_firmware(const std::string &p) {
     return c;
 }
 
-// SMM1 (Wii U): decrypted titles - meta/meta.xml with Super Mario Maker's title id next to content/ (as smm1_data.c)
+// SMM1 (Wii U): decrypted titles - meta/meta.xml with Super Mario Maker's title id next to content/ (runtime/smm1_dump.h)
 static void smm1_scan(const std::string &dir, int depth, std::vector<int> &versions) {
-    std::string meta = dir + SEP "meta" SEP "meta.xml";
-    if (FILE *f = fopen(meta.c_str(), "rb")) {
-        char buf[8192];
-        size_t n = fread(buf, 1, sizeof buf - 1, f);
-        fclose(f);
-        buf[n] = 0;
-        std::string x = lower(buf);
-        size_t t = x.find("<title_id");
-        if (t != std::string::npos && (t = x.find('>', t)) != std::string::npos && dir_exists(dir + SEP "content")) {
-            std::string id = x.substr(t + 1, 16);
-            if (id.size() == 16 && (id.substr(8) == "1018dc00" || id.substr(8) == "1018dd00" || id.substr(8) == "1014b700")) {
-                size_t v = x.find("<title_version");
-                versions.push_back(v != std::string::npos && (v = x.find('>', v)) != std::string::npos ? atoi(x.c_str() + v + 1) : 0);
-                return;
-            }
-        }
-    }
+    int ver = smm1_title_version(dir.c_str());
+    if (ver >= 0) { versions.push_back(ver); return; }
     if (depth <= 0) return;
     DIR *d = opendir(dir.c_str());
     if (!d) return;
@@ -399,7 +385,10 @@ static Check check_smm1(const std::string &p) {
     if (p.empty()) { c.ok = true; c.text = "optional"; return c; }
     std::vector<int> v;
     smm1_scan(p, 3, v);
-    if (v.empty()) { c.text = "no decrypted Super Mario Maker (Wii U) title found here"; return c; }
+    if (v.empty()) {  // (a disc image is looked for only then: a folder of titles never pays for it)
+        c.text = smm1_has_disc_image(p.c_str(), 3) ? SMM1_DISC_IMAGE_TEXT : "no decrypted Super Mario Maker (Wii U) title found here";
+        return c;
+    }
     c.ok = true;
     c.text = "found: ";
     for (size_t i = 0; i < v.size(); i++) c.text += (i ? ", v" : "v") + std::to_string(v[i]);
@@ -1067,6 +1056,7 @@ static void settings_card(float s, SDL_Window *win) {
     const char *show = getenv("RECOMP_LAUNCHER_SHOW");
     ImGui::Spacing();
     if (show && !strcmp(show, "card")) ImGui::SetScrollHereY(0.0f);  // (tests: its top in view for the screenshots)
+    if (show && !strcmp(show, "smm1")) ImGui::SetScrollHereY(1.0f);  // (... or the SMM1 card's end, just above it)
     card_begin("##c5", "4", "Online and settings", s);
     wrapped(DIM, "What the game starts with. You can change all of it later in the game's menu (F1).");
     if (ImGui::BeginTable("##cols", 2, ImGuiTableFlags_SizingStretchSame, ImVec2(0, 0))) {

@@ -18,6 +18,7 @@
 #include "gamebuild.h"
 #include "paths.h"
 #include "rt.h"
+#include "smm1_dump.h"
 
 #ifndef GAMELIB_ID
 #error "GAMELIB_ID comes from the Makefile"
@@ -163,28 +164,11 @@ static bool copy_file(const char *src, const char *dst) { return copyfile(src, d
 
 // The SMM1 dump (optional, for the SMM1 mods: 100 Mario, the costumes; #88): the Super Mario Maker titles in the
 // folder the player chose on the setup screen (launcher.ini smm1=, or RECOMP_SMM1_DUMP), found as smm1_data.c finds
-// them: a meta/meta.xml with Super Mario Maker's title id next to content/. Each one's meta/ and content/ go into
-// the app's data/smm1/<n>/ (code/ is never read); runtime/paths.c links data/smm1 into Documents, where smm1_data.c
-// looks. About 1.2 GB with the update.
-static bool smm1_title(const char *dir) {
-    char meta[1200], content[1200];
-    snprintf(meta, sizeof meta, "%s/meta/meta.xml", dir);
-    snprintf(content, sizeof content, "%s/content", dir);
-    struct stat st;
-    if (stat(content, &st) != 0 || !S_ISDIR(st.st_mode)) return false;
-    FILE *f = fopen(meta, "rb");
-    if (!f) return false;
-    char x[8192];
-    size_t n = fread(x, 1, sizeof x - 1, f);
-    fclose(f);
-    x[n] = 0;
-    char *t = strstr(x, "<title_id");
-    if (!t || !(t = strchr(t, '>')) || strlen(t + 1) < 16) return false;
-    char id[17] = {0};
-    memcpy(id, t + 1, 16);
-    for (char *q = id; *q; q++) *q = (char)(*q >= 'a' && *q <= 'f' ? *q - 32 : *q);
-    return !strcmp(id + 8, "1018DC00") || !strcmp(id + 8, "1018DD00") || !strcmp(id + 8, "1014B700");
-}
+// them: a meta/meta.xml with Super Mario Maker's title id next to content/ (runtime/smm1_dump.h). Each one's meta/
+// and content/ go into the app's data/smm1/<n>/ (code/ is never read); runtime/paths.c links data/smm1 into
+// Documents, where smm1_data.c looks. About 1.2 GB with the update.
+static bool smm1_title(const char *dir) { return smm1_title_version(dir) >= 0; }
+static bool g_smm1_disc_image;  // no title in the chosen folder, but an encrypted disc image (said in the log)
 static void smm1_find(const char *dir, int depth, char (*out)[1100], int *nout) {
     if (*nout >= 8) return;
     for (int i = 0; i < *nout; i++)
@@ -219,10 +203,13 @@ static int smm1_titles(const char *data_root, char (*out)[1100]) {
         }
         if (f) fclose(f);
     }
+    g_smm1_disc_image = false;
     for (char *s = roots, *e; s && *s; s = e ? e + 1 : NULL) {
         e = strchr(s, ':');
         if (e) *e = 0;
+        int had = nout;
         smm1_find(s, 3, out, &nout);
+        if (nout == had && smm1_has_disc_image(s, 3)) g_smm1_disc_image = true;
     }
     char own[1100];
     snprintf(own, sizeof own, "%s/smm1", data_root);  // (a dump put in the data folder itself)
@@ -425,6 +412,9 @@ bool iosbuild_run(const char *data_root, const IosBuildOpts *o, char *why, size_
                 }
                 LOG("[iosbuild] SMM1 dump: %s%s\n", titles[i], ok ? "" : " (failed)");
             }
+        } else if (ok && g_smm1_disc_image) {
+            LOG("[iosbuild] no SMM1 dump: the folder chosen for it holds " SMM1_DISC_IMAGE_TEXT
+                " (the SMM1 mods stay off on the device)\n");
         } else if (ok) {
             LOG("[iosbuild] no SMM1 dump chosen: the SMM1 mods (100 Mario, costumes) stay off on the device\n");
         }
