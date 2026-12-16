@@ -1,23 +1,75 @@
 # RESUME NOTE (implementation, branch feat/native-aspect) - keep this block updated
 
-- **Stage:** 1 (2D styles + title) in progress. Stages 2-5 not started.
-- **Done so far (uncommitted until the first stage-1 commit):** `recomp/games/smm2/native_view.c` (the feature: H write
-  on the game thread via `game_view_tick` from `runtime/hle/input.c`, scene/fairness locks, per-axis area clamp, ui2d
-  boxing by vertex-shader hash), `runtime/nvn/output_scale.c` (`widescreen_shape` hook: the image's shape and its box
-  with bars on one axis; Fill/Zoom off while the game reshapes; reshaped scales kept apart), `renderer.m` /
-  `vulkan/exec.c` (`box_16_9` by the shown shape, `widescreen_box_draw` hook for the game's own reshaped targets, vs
-  hash), `settings` (`native_view` ini key), menu Display tab toggle, touchpad overlay while native.
-- **Key addresses (v3.0.3, found 2026-12-16):** area rects `*(main+0x2a692c8)+0x28+8*i` (+4 l, +8 b, +0xc r, +0x10 t);
-  current area index `*(*(H+0xc0)+0xa8)`; area header `*(*(main+0x2a67b70)+0x28) + i*0x2dee0 + 0x210` (+2 boundary,
-  +3 orientation) - from the camera limits function 0x710179c1b0. UI vertex-shader hashes in native_view.c `k_ui_vs`.
-- **How to test:** scratch data `research/native-aspect/data` (gitignored; links to the shared extracted game, never the
-  owner's). Build: `cd recomp && make -s GAME=smm2 GAMELIB_ID=66b5d1bbe46389a7 -j4 build/smm2/smm2recomp` (exe only,
-  matches the installed game library). Runs: `research/native-aspect/scripts/matrix.sh <prefix> <on> <courses> --
-  <aspects>` (shots in `data/build/na/`), `scripts/nv.sh` for one run; test courses `scripts/mkcourse_nv.py`.
-  v0.8.0 reference exe: `/tmp/smm2recomp-v080` (rebuild from fc27dac6 if gone); pixel compare `/tmp/na_tools/imgcmp`
-  (source in the scratch notes below if gone).
-- **Next:** stage-1 matrix (all 2D styles x 16:9 / Duo / 4:3 / 16:10 / 21:9 / 32:9), sub-areas, pause menu, perf,
-  check.sh, commit, stage-1 report.
+- **Stage:** 1 (2D styles + title) DONE (commits 56ff3142, 006f49f6 and the f1fc-boxing commit after). Stage 2 (3D
+  World + 3D backgrounds) next. Stages 3-5 not started.
+- **What stage 1 is:** `recomp/games/smm2/native_view.c` (H write on the game thread via `game_view_tick` from
+  `runtime/hle/input.c`; scene/fairness locks; per-axis area clamp; the course camera's own view-size object kept in
+  sync; ui2d boxing by vertex-shader hash), `runtime/nvn/output_scale.c` (`widescreen_shape` hook), `renderer.m` /
+  `vulkan/exec.c` (`box_16_9`, `widescreen_box_draw`), `settings` (`native_view` ini key), Display tab toggle,
+  touchpad overlay while native. Details in "Stage 1 implementation" below.
+- **Key addresses (v3.0.3):** see "Stage 1 implementation". Stage 2 leads: field projection aspect store at
+  main+0x132f414 (imm 1.7778 -> +0x3b8 of FUN_710132ee70's object, projection at +0x308; zoom +0x468 =
+  (Vw/384)*(+0x478)); DV background projection aspect store at main+0x132fee8 (+0x138 of layer obj
+  FUN_71008b02c0(10), projection at +0x88; fovy = +0x14c * fVar34). Other 1.7778 stores: 0x1626f30, 0x1626fdc,
+  0x162a4b4, 0x162be0c, 0x162c67c (unidentified). Ghidra dumps in /tmp/na_gh/ (cam3d.c, asp.c).
+- **How to test:** scratch data `research/native-aspect/data` (gitignored, NEVER commit; links to the shared extracted
+  game, never the owner's). Build: `cd recomp && make -s GAME=smm2 GAMELIB_ID=66b5d1bbe46389a7 -j4
+  build/smm2/smm2recomp` (exe only, matches the installed game library; stage 2 needs `make gen` + own library and
+  the scratch `data/extracted/smm2game.dylib` link replaced by it). Runs: `scripts/matrix.sh`, `scripts/nv.sh`,
+  `scripts/sq.sh` (shot sequences; `EXTRA` env adds args); courses `scripts/mkcourse_nv.py`. v0.8.0 reference exe
+  `/tmp/smm2recomp-v080` (rebuild from fc27dac6 with the 66b5 id if gone); pixel compare `/tmp/na_tools/imgcmp`;
+  GPU ms `/tmp/na_tools/perf.py`.
+- **Next:** stage 2: game-code hooks at the two aspect stores (new mods .py, merged via patches.py), host code in
+  native_view.c, `make gen` + library, test 3D World + NSMBU backgrounds at Duo/4:3/21:9.
+
+# Stage 1 implementation (2026-12-16)
+
+## How it works
+- `game_view_tick()` (game thread, once per presented frame) decides on/off: the setting (`native_view` ini key, or
+  `RECOMP_NATIVE_VIEW` env), not a locked run, and an allowed scene. Then the wanted view is w = max(384, 216*A),
+  h = max(216, 384/A) for the window shape A, clamped per axis to the current area's size (a low-camera area counts
+  as 216+16 tall). It writes H+0x70/+0x74 only when they hold the default or our last value, and keeps the course
+  camera's own view-size object (`*(cam+0x1f8)` +0x18/+0x1c and +0x20/+0x24) in step: the camera copies H's size into
+  it only at a reset (course start, area change), and a stale copy zooms the view (a vertical sub-area at 21:9 showed
+  a 504-wide view squeezed into 384).
+- The renderer reshapes the 1920x1080 targets to the view's shape (`widescreen_shape`), boxed into the window with bars
+  on one axis only when the area is smaller than the screen.
+- ui2d layout draws into the reshaped targets are boxed into a centred 16:9 box when their vertex shader is a known UI
+  program (`k_ui_vs`: textured panes/text 0x67ef2df8d06d8ed7, logo 0x7fa5a6247c63472d, untextured panes
+  0x339c0a26cf48a81c, masked panes 0xf1fcbd6b38454340). NOT 0xe9045d4ac3c81c25 (a full-scene copy).
+
+## Locks (stays 16:9)
+Allowed: the title, My Courses play (sub 7), Story (0x10/0x11), Super World (0x15-0x19), play mode 0 only. So
+16:9 in: Course World / downloaded courses (sub 8/9), clear checks and uploads (0xa/0xb), online versus/co-op
+(0xc/0xd/0xe/0x13), Endless and 100 Mario (0xf, plus `bridge_endless_course()`), events (0x14), local or online
+multiplayer (play mode != 0, `coop_in_course()`), the Course Maker (until stage 4), pad scripts, play recordings,
+replays and the benchmark. Downloaded courses are locked too (they count for records when cleared online).
+
+## Decisions
+- **Screen fit:** while the native view is showing, Fill/Zoom are ignored (the image already fills the window); bars
+  remain only on the axis where the area is smaller than the screen. When the view is locked to 16:9, Screen fit works
+  as before.
+- **Touch controls in the bars:** while the native view is on there are no bars to use, so the controls overlay the
+  game (as when the setting "in bars" is off).
+
+## Tests (Mac, hidden windows, scratch data)
+- Matrix: SMB1, SMB3, SMW, NSMBU courses and the title at 16:9 / Duo 1335x939 / 4:3 / 16:10 / 21:9 / 32:9. View
+  sizes 384x216, 384x270, 384x288, 384x240, 504x216, 768x216. All native, nothing stretched in 2D.
+- Area clamp: a 24-tile course and a vertical sub-area at 21:9 show exactly 24 tiles, pillarboxed. Horizontal and
+  low sub-areas through a pipe: clamped vertically. The low-camera rule was confirmed on the title course only
+  (direct-boot courses read the title course's header buffer; the camera reads the same buffer, so the clamp mirrors
+  the game either way).
+- Setting off: pixel-identical to v0.8.0 where frames are deterministic (SMB1 Duo); other diffs equal v0.8.0-vs-v0.8.0
+  run noise (timer, animation). With the setting off nothing is written and the new renderer branch is unreachable.
+- Performance (GPU ms/frame, hidden window, loaded machine about 35 fps): SMB1 2.76 -> 3.32 (Duo, +20%), 2.69 -> 3.36
+  (21:9, +25%); NSMBU 2.17 -> 2.46 (Duo, +13%), 2.14 -> 2.45 (21:9, +14%); 16:9 unchanged (2.65 vs 2.63).
+
+## Known defects after stage 1 (owners: later stages)
+- NSMBU and 3D World 3D backgrounds stretched; 3D World field distorted (stage 2).
+- HUD boxed in a centred 16:9 box, not at the real corners (stage 5).
+- Pause menu at Duo: the right frosted panel shows a displaced scene copy (the game copies a scene region into a
+  753x1079 texture with unboxed UVs), and the dim panels do not cover the bar areas above and below the box (stage 5).
+- Only confirmable on devices: real Duo / iPad display, real touches, phone performance.
 
 # A native non-16:9 view for SMM2 (iPhone Duo #151, ultrawide #123): findings 2026-12-16
 

@@ -216,6 +216,7 @@ static const uint64_t k_ui_vs[] = {
     0x67ef2df8d06d8ed7ull,  // textured panes and text (the HUD's coin count, score, time)
     0x7fa5a6247c63472dull,  // (the title's logo and Press L + R)
     0x339c0a26cf48a81cull,  // untextured panes (the title's "Ver." box)
+    0xf1fcbd6b38454340ull,  // masked panes (the pause menu's buttons and their shadows)
 };
 bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
     if (!atomic_load(&g_on)) return false;
