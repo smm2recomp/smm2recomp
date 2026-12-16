@@ -800,10 +800,10 @@ static void tab_display(void) {
         opt_toggle("Native view (experimental)", &g_settings.native_view, false,
                    "For screens that aren't 16:9: the course is shown in your screen's own shape instead of a 16:9 "
                    "picture with bars - more of the course, nothing stretched (the Switch's view is always inside it). "
-                   "Course play and the title screen, in the 2D styles; menus stay 16:9. Areas smaller than the view "
-                   "get bars on that side only. Screen fit (Zoom / Fill) doesn't apply while it's showing. Always 16:9 "
-                   "online (Course World, uploads and clear checks, Network Play), in Endless / 100 Mario, in "
-                   "multiplayer and in recordings and replays.");
+                   "All course play (any course, Endless and 100 Mario, local co-op) and the title screen; menus "
+                   "and the Course Maker stay 16:9. Areas smaller than the view get bars on that side only. Screen "
+                   "fit (Zoom / Fill) doesn't apply while it's showing. Always 16:9 in online multiplayer (every "
+                   "player must see the same course) and in recordings, replays and the benchmark.");
     opt_toggle("On-screen controls in the bars", &g_settings.touch_in_bars, true,
                "When the picture has black bars beside it (Screen fit Fit or Zoom on an iPad, the iPhone Duo's inner "
                "display, an ultrawide screen) and they're big enough, the on-screen controller goes into them instead "

@@ -48,11 +48,19 @@
   0x339c0a26cf48a81c, masked panes 0xf1fcbd6b38454340). NOT 0xe9045d4ac3c81c25 (a full-scene copy).
 
 ## Locks (stays 16:9)
-Allowed: the title, My Courses play (sub 7), Story (0x10/0x11), Super World (0x15-0x19), play mode 0 only. So
-16:9 in: Course World / downloaded courses (sub 8/9), clear checks and uploads (0xa/0xb), online versus/co-op
-(0xc/0xd/0xe/0x13), Endless and 100 Mario (0xf, plus `bridge_endless_course()`), events (0x14), local or online
-multiplayer (play mode != 0, `coop_in_course()`), the Course Maker (until stage 4), pad scripts, play recordings,
-replays and the benchmark. Downloaded courses are locked too (they count for records when cleared online).
+Owner, 2026-12-16: "let them have native whenever - its non competitive as its community servers". So every course
+play is allowed: My Courses, Story, Super Worlds, Course World and downloaded courses (clears, records), clear checks
+and uploads, Endless and 100 Mario (with the SMM1 screens), events, and local co-op on one screen. 16:9 stays only
+where a different view breaks something technically. The evidence for all of them: what is active in a course follows
+the view rect (stage-1 shots 03 / 14: Goombas 3-5 tiles outside the 16:9 view are drawn and walking), so the same
+inputs give a different game at another view size.
+- **Online multiplayer** (the course's play mode 2, or Network Play's sub-modes 0xc..0xe, 0x13): each device simulates
+  the course; a device with a wider view would wake enemies the others don't, and the devices go out of step.
+- **Play recordings, replays and pad scripts** (RECOMP_PLAY_RECORD, RECOMP_PAD_SCRIPT): an input recording replays
+  the same game only at the view it was recorded in; kept 16:9 so every recording replays everywhere.
+  (RECOMP_NATIVE_VIEW_TEST=1 lets a test's pad script keep the native view.)
+- **The benchmark** (RECOMP_BENCH): its numbers are compared between machines, so the work per frame must match.
+- **The Course Maker and the menus:** not done yet (stages 4 and 5), not a fairness lock.
 
 ## Decisions
 - **Screen fit:** while the native view is showing, Fill/Zoom are ignored (the image already fills the window); bars

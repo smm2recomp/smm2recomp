@@ -20,13 +20,15 @@
 //     game's 2D UI shaders: those draws go into the image's centred 16:9 box (widescreen_box_draw), so they keep
 //     their proportions.
 //
-// Where it applies: course play from My Courses, Story mode and Super Worlds (PlayInfo *(*(main+0x2c57d58)+0x30)
-// +0x10 mode 2, +0x14 sub-mode 7, 0x10, 0x11, 0x15..0x19) and the title screen's course (mode 1 / 6), with one player
-// (the course's play mode, *(main+0x2a6bcd0)+0xe0, is 0). Locked to 16:9 for fairness everywhere else: Course World
-// play and downloaded courses (records, clears; 9, 8), clear checks and uploads (0xa, 0xb), Network Play and co-op
-// (0xc..0xe, 0x13; play mode 1 / 2), Endless and 100 Mario (0xf, bridge_endless_course), event courses (0x14), and
-// in play recordings (RECOMP_PLAY_RECORD), replays (RECOMP_PAD_SCRIPT) and the benchmark (RECOMP_BENCH). The Course
-// Maker and the menus stay 16:9 too (for now).
+// Where it applies: all course play (PlayInfo *(*(main+0x2c57d58)+0x30) +0x10 mode 2: My Courses, Story mode, Super
+// Worlds, Course World and downloaded courses, clear checks, Endless and 100 Mario, events; one player or local co-op
+// on one screen) and the title screen's course (mode 1 / 6). Kept 16:9 only where a different view would break
+// something, because what is active in a course follows the view (enemies outside the 16:9 view wake and move):
+// online multiplayer (the course's play mode, *(main+0x2a6bcd0)+0xe0, is 2, or Network Play's sub-modes 0xc..0xe,
+// 0x13: each device simulates the course, a wider view would put them out of step), play recordings
+// (RECOMP_PLAY_RECORD) and replays / pad scripts (RECOMP_PAD_SCRIPT: an input recording replays only in the view it
+// was made in), and the benchmark (RECOMP_BENCH: its numbers are compared across machines). The Course Maker and the
+// menus stay 16:9 for now.
 //
 // Screen fit: while the native view is showing, Fit / Zoom / Fill don't apply (nothing to fit: the image already
 // has the screen's shape; in a small area the bars stay, no zoom). The on-screen controls go over the picture then
@@ -90,24 +92,25 @@ static bool run_locked(void) {
     return locked;
 }
 
-// The scene allows the native view: 0 no (and why, for the log), 1 yes
+// The scene allows the native view: 0 no (and why, for the log), 1 yes. Every course play is allowed, whatever the
+// course's source (My Courses, Story, Super Worlds, Course World and downloaded courses, clear checks, Endless and 100
+// Mario, events: the owner, 2026-12-16: "non competitive as its community servers") and local co-op on one screen;
+// not online multiplayer (each device simulates the course, and what is active follows the view: a wider view on one
+// device would make the devices go out of step) nor, for now, the Course Maker (stage 4).
 static int scene_allows(const char **why) {
     uint64_t gpm = ptr_at(GPM), pi = gpm ? ptr_at(gpm + 0x30) : 0;
     if (!pi || !readable(pi + 0x10, 8)) { *why = "no scene"; return 0; }
     uint32_t mode = g32(pi + 0x10), sub = g32(pi + 0x14);
     if (mode == 1 && sub == 6) { *why = "title"; return 1; }
     if (mode != 2) { *why = mode == 0 ? "Course Maker" : "not course play"; return 0; }
-    bool ok = sub == 7 || sub == 0x10 || sub == 0x11 || (sub >= 0x15 && sub <= 0x19);
-    if (!ok) {
-        *why = sub == 8 ? "downloaded course" : sub == 9 ? "Course World" : sub == 0xa || sub == 0xb ? "clear check"
-             : sub == 0xf ? "Endless / 100 Mario" : sub == 0x14 ? "event course" : "multiplayer";
-        return 0;
-    }
     uint64_t ps = ptr_at(PLAY_STATE);
-    if (ps && readable(ps + 0xe0, 4) && g32(ps + 0xe0) != 0) { *why = "multiplayer"; return 0; }
-    if (bridge_endless_course()) { *why = "Endless / 100 Mario"; return 0; }
-    if (coop_in_course()) { *why = "co-op"; return 0; }
-    *why = sub == 7 ? "My Courses" : sub <= 0x11 ? "Story mode" : "Super World";
+    uint32_t play_mode = ps && readable(ps + 0xe0, 4) ? g32(ps + 0xe0) : 0;
+    if (play_mode == 2 || (sub >= 0xc && sub <= 0xe) || sub == 0x13) { *why = "online multiplayer"; return 0; }
+    *why = play_mode == 1 || coop_in_course() ? "local multiplayer"
+         : bridge_endless_course() || sub == 0xf ? "Endless / 100 Mario"
+         : sub == 7 ? "My Courses" : sub == 8 ? "downloaded course" : sub == 9 ? "Course World"
+         : sub == 0xa || sub == 0xb ? "clear check" : sub == 0x10 || sub == 0x11 ? "Story mode"
+         : sub == 0x14 ? "event course" : sub >= 0x15 && sub <= 0x19 ? "Super World" : "course play";
     return 1;
 }
 
@@ -177,6 +180,24 @@ void game_view_tick(void) {
             LOG("[view] frame %llu: H %gx%g view %g,%g-%g,%g\n", (unsigned long long)renderer_present_count(),
                 (double)f32_at(H + 0x70), (double)f32_at(H + 0x74), (double)f32_at(V + 0xc), (double)f32_at(V + 0x10),
                 (double)f32_at(V + 0x14), (double)f32_at(V + 0x18));
+        if (readable(H + 0x7d, 1) && g8(H + 0x7d)) {  // (several views: multiplayer)
+            char line[1024]; int o = snprintf(line, sizeof line, "[view]   multi: idx %u %u %u %u;", g32(H + 0xb0),
+                                              g32(H + 0xb4), g32(H + 0xb8), g32(H + 0xbc));
+            for (int k = 0; k < 5; k++) {
+                uint64_t Vk = ptr_at(H + 0x88 + 8 * k);
+                if (Vk && readable(Vk + 0xc, 16))
+                    o += snprintf(line + o, sizeof line - o, " V%d %g,%g-%g,%g", k, (double)f32_at(Vk + 0xc),
+                                  (double)f32_at(Vk + 0x10), (double)f32_at(Vk + 0x14), (double)f32_at(Vk + 0x18));
+            }
+            for (int k = 0; k < 4; k++) {
+                uint64_t ck = ptr_at(H + 0xc0 + 8 * k), vk = ck ? ptr_at(ck + 0x1f8) : 0;
+                if (vk && readable(vk + 0x18, 16))
+                    o += snprintf(line + o, sizeof line - o, " cam%d %#llx vs %gx%g %gx%g", k, (unsigned long long)ck,
+                                  (double)f32_at(vk + 0x18), (double)f32_at(vk + 0x1c), (double)f32_at(vk + 0x20),
+                                  (double)f32_at(vk + 0x24));
+            }
+            LOG("%s\n", line);
+        }
         if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 2) {
             uint64_t objs[4] = {V, ptr_at(H + 0xc0), ptr_at(ptr_at(H + 0xc0) + 0x1f8), H};
             for (int k = 0; k < 4; k++) {
@@ -284,6 +305,12 @@ static const uint64_t k_ui_vs[] = {
     0x339c0a26cf48a81cull,  // untextured panes (the title's "Ver." box)
     0xf1fcbd6b38454340ull,  // masked panes (the pause menu's buttons and their shadows)
 };
+// ... but not these fragment programs with them: panes that show a copy of the scene itself (the course-in and
+// multiplayer play draw the course through a full-screen pane: boxed, the whole view came out squeezed into the
+// middle 16:9 with the live picture beside it)
+static const uint64_t k_scene_fs[] = {
+    0xdc2faa3b45ad597bull,  // (with 0x7fa5a6247c63472d: the course drawn by a full-screen pane)
+};
 bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
     if (!atomic_load(&g_on)) return false;
     static uint64_t extra[16];
@@ -296,8 +323,19 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
         }
         log_draws = env_int("RECOMP_NATIVE_VIEW_DRAWS", 0);
     }
+    static uint64_t nobox[16];
+    static int nnobox = -1;
+    if (nnobox < 0) {
+        nnobox = 0;
+        for (const char *p = getenv("RECOMP_NATIVE_VIEW_NOBOX"); p && *p && nnobox < 16;) {  // (tests: fs hashes)
+            nobox[nnobox++] = strtoull(p, (char **)&p, 16);
+            while (*p == ',') p++;
+        }
+    }
     bool box = false;
     for (size_t i = 0; i < sizeof k_ui_vs / sizeof k_ui_vs[0] && !box; i++) box = vs_hash == k_ui_vs[i];
+    for (size_t i = 0; i < sizeof k_scene_fs / sizeof k_scene_fs[0] && box; i++) box = fs_hash != k_scene_fs[i];
+    for (int i = 0; i < nnobox && box; i++) box = fs_hash != nobox[i];
     for (int i = 0; i < nextra && !box; i++) box = vs_hash == extra[i];
     if (log_draws) {
         static uint64_t seen[512][2];
