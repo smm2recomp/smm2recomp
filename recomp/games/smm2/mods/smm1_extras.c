@@ -96,7 +96,8 @@ int smm1_extras_toggles(GameModToggle *out, int room) {
          &shown[0], false},
         {"Overlapping pipes (SMM1)",
          "Pipes may overlap other pipes, in the Course Maker and in courses, as in SMM1 (SMM2 refuses the placement "
-         "and treats such a course as broken). From the next course start.",
+         "and treats such a course as broken). The pipe placed later is drawn in front, and a pipe another pipe "
+         "covers can still be entered from above. From the next course start.",
          &shown[1], false},
         {"SMM1 course card (100 Mario)",
          "In the 100 Mario Challenge, SMM1's course card (the course, its maker and the lives) after the map instead "
@@ -175,6 +176,111 @@ void smm1_extras_player_frame(void) {
 static float f32v(Cpu *c, int r) { float f; memcpy(&f, &c->v[r], 4); return f; }
 static float g32f(uint64_t a) { float f; uint32_t w = g32(a); memcpy(&f, &w, 4); return f; }
 
+// ---- Overlapping pipes (SMM1): which of two overlapping pipes is drawn in front, which one's tiles collide, and
+// entering a pipe whose mouth another pipe overlaps (docs/mods.md "Overlapping pipes").
+//
+// Both games build an area's tile-like parts the same way: one BgUnitGroup per part, sorted by the group's z from
+// front to back (SMM1 0x020d3064, its compare 0x020d301c on group +0x3c; SMM2 main+0xdbada0, inlined, on +0x74), then
+// each group's tiles are drawn at its z and written into the area's collision grid in that order, a later write
+// replacing an earlier one in a cell. SMM1 gives every pipe its own z, 4400 + its place in the course's object list
+// (the course file stores it), so a later pipe is drawn in front and the pipe behind it owns the cells they share:
+// a pipe hidden behind another keeps its mouth. SMM2 numbers its pipes' z another way: in a test course a 2-tall
+// pipe got 4402 and a 4-tall one beside it 4401 whatever their order, while two equal pipes got 4401 and 4402 by
+// order, so a shorter pipe is drawn in front of a longer one it overlaps. With the setting on, each pipe group gets
+// SMM1's z, the lowest of the area's pipe z plus its placement's order, before the sort (main+0xdbafd0).
+//
+// Entering: SMM1's entrance search (0x0212b70c) takes the nearest record of the right direction whose box holds the
+// probe, its box 16 px wide for every pipe (0x0212a1dc); SMM2's (main+0xe62bb0) narrows a box to 2 * 7.85 px
+// (main+0x2319448), so a player stopped by the wall of a pipe overlapping the mouth's other tile (x 0.1 px inside
+// SMM1's box) is outside it, and it casts two short lines at the mouth (main+0xd83600), refusing a mouth with
+// anything solid there. With the setting on the box is SMM1's (main+0xe62c40), and a pipe whose mouth tiles another
+// pipe covers skips that cast (main+0xe6305c).
+#define PLACEMENTS MAIN_ADDR(0x2b2b718)  // the edit placements: per area a list at +0x28 + area * 0xc70
+#define BG_GROUPS MAIN_ADDR(0x2a61288)   // BgUnitGroupMgr: per area a list of groups at +0x28 + area * 0x18
+#define PART_PIPE 9
+#define PIPE_GROUP 7                    // (the pipes' BgUnitGroup type, group +0x50)
+#define PIPE_Z_STEP 1.0f                 // (SMM1's course z: 4400, 4401, ... a pipe)
+
+static int16_t g16s(uint64_t a) { return *(volatile int16_t *)(uintptr_t)a; }
+static void sf32p(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); s32(a, w); }
+
+// an intrusive list the game's way: first element [list + 8] - off, next [e + off + 8] - off, end list - off
+#define LIST_EACH(e, list)                                                                                    \
+    for (int64_t off_ = (int32_t)g32((list) + 0x14), e = (int64_t)g64((list) + 8) - off_;                     \
+         (uint64_t)e != (list) - (uint64_t)off_; e = (int64_t)g64((uint64_t)e + (uint64_t)off_ + 8) - off_)
+
+static uint64_t area_list(uint64_t base, int area, uint64_t stride) {
+    return base + 0x28 + (area >= 0 && area < 2 ? (uint64_t)area * stride : 0);
+}
+
+// a group's tiles, as the builder places them: tile (i, j) of its w (+0x64) x h (+0x68) at +0x6c / +0x70 plus
+// i * 16 across and j * 16 along its direction (+0x90, +0x94); the cell is that point's 16-px square
+static bool group_covers(uint64_t g, float x, float y) {
+    float ox = g32f(g + 0x6c), oy = g32f(g + 0x70), dx = g32f(g + 0x90), dy = g32f(g + 0x94);
+    int w = (int32_t)g32(g + 0x64), h = (int32_t)g32(g + 0x68);
+    int cx = (int)floorf(x / 16), cy = (int)floorf(y / 16);
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            float tx = ox + dy * i * 16 + dx * j * 16, ty = oy - dx * i * 16 + dy * j * 16;
+            if ((int)floorf(tx / 16) == cx && (int)floorf(ty / 16) == cy) return true;
+        }
+    return false;
+}
+
+static void pipes_layer(Cpu *c, bool dbg) {  // main+0xdbafd0: the groups exist, not yet sorted
+    int area = (int32_t)g32(c->x[21]);
+    uint64_t pl = g64(PLACEMENTS);
+    if (!pl) return;
+    uint64_t list = area_list(pl, area, 0xc70);
+    int k = 0;
+    float base = 0;
+    LIST_EACH(p, list) {  // SMM1's numbering starts at the lowest pipe z
+        uint64_t g = g64((uint64_t)p + 0xf8);
+        if (g16s((uint64_t)p + 0x28) != PART_PIPE || !g) continue;
+        float z = g32f(g + 0x74);
+        if (k++ == 0 || z < base) base = z;
+    }
+    k = 0;
+    LIST_EACH(p, list) {
+        uint64_t g = g64((uint64_t)p + 0xf8);
+        if (g16s((uint64_t)p + 0x28) != PART_PIPE || !g) continue;
+        float z = g32f(g + 0x74);
+        if (dbg)
+            LOG("[smm1] pipe %d: group type %d at %.1f %.1f, %d x %d, dir %.2f %.2f, z %.2f%s\n", k,
+                (int)g32(g + 0x50), g32f(g + 0x6c), g32f(g + 0x70), (int)g32(g + 0x64), (int)g32(g + 0x68),
+                g32f(g + 0x90), g32f(g + 0x94), z, overlap_pipes ? " (SMM1: by its order)" : "");
+        if (overlap_pipes) sf32p(g + 0x74, base + PIPE_Z_STEP * k);
+        k++;
+    }
+    if (dbg) {
+        uint64_t gl = area_list(g64(BG_GROUPS), area, 0x18);
+        LIST_EACH(g, gl) LOG("[smm1]   group type %d z %.2f\n", (int)g32((uint64_t)g + 0x50), g32f((uint64_t)g + 0x74));
+    }
+}
+
+static void pipes_entry_cast(Cpu *c, bool dbg) {  // main+0xe6305c, after the mouth cast: w0 1 = clear
+    uint64_t rec = g64(c->x[28]), player = c->x[21];
+    if (!rec || !player) return;
+    float mx = g32f(rec), my = g32f(rec + 4);
+    bool side = g8(rec + 9) != 0;
+    uint64_t mgr = g64(BG_GROUPS), sys = g64(player + 0x48);
+    if (!mgr || !sys || !g64(sys + 0x140)) return;
+    int area = (int32_t)g32(g64(sys + 0x140) + 0x18);
+    bool covered = false;
+    for (int t = -1; t <= 1 && !covered; t += 2) {  // the mouth's two tiles
+        float x = side ? mx : mx + 8 * t, y = side ? my + 8 * t : my;
+        int n = 0;
+        LIST_EACH(g, area_list(mgr, area, 0x18))
+            if ((int)g32((uint64_t)g + 0x50) == PIPE_GROUP && group_covers((uint64_t)g, x, y)) n++;
+        covered = n >= 2;
+    }
+    if (dbg)
+        LOG("[smm1] pipe entry: record %d at %.1f %.1f dir %d, mouth cast %s, mouth under another pipe %d%s\n",
+            (int)g32(rec + 8), mx, my, (int)g32(rec + 0x10), (c->x[0] & 1) ? "clear" : "blocked", covered,
+            overlap_pipes && covered && !(c->x[0] & 1) ? " -> entered (SMM1)" : "");
+    if (overlap_pipes && covered) c->x[0] = 1;
+}
+
 void smm1_extras_after(Cpu *c, uint64_t addr) {
     static int dbg = -1;
     if (dbg < 0) dbg = getenv("RECOMP_SMM1_LOG") != NULL;
@@ -209,6 +315,18 @@ void smm1_extras_after(Cpu *c, uint64_t addr) {
         if (smm1) c->x[0] = 0;
         break;
     }
+    case 0xdbafd0:  // the area's tile builder, before its z sort: ldrsw x8, [x21] (x21 the area, x22 the groups)
+        pipes_layer(c, dbg);
+        break;
+    case 0xe62c40:  // the entrance search: ldr s8, [x8, #0x448] (7.85, half a box's width)
+        if (overlap_pipes) {
+            float h = 8.0f;  // SMM1's: every box 16 px wide
+            memcpy(&c->v[8], &h, 4);
+        }
+        break;
+    case 0xe6305c:  // the entrance search: bl to the mouth cast
+        pipes_entry_cast(c, dbg);
+        break;
     case 0x15c1da8:  // Fire exec: ldrb w8, [x19, #0x488] (bit 2: a twirl) - SMM1 goes on to Fall regardless
     case 0x15c1db0: {  // ... ldr w8, [x19, #0x283c] (the twirl's frames)
         if (!fire_climb) break;

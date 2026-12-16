@@ -26,6 +26,16 @@ HOOK_POINTS = {
     # course loader rejects a course whose pipes overlap and plays a blank one instead): bl to the "is the other part
     # solid" test, which counts pipes. For a pipe against a pipe the host answers "no".
     0xfe827c: (0x94000085, 'pipes: overlap rule, other part solid?'),
+    # Overlapping pipes (SMM1): the area's tile builder after it has made the BgUnitGroups and before it sorts them by
+    # z (ldrsw x8, [x21]: the area). SMM1 gives each pipe its own z by its place in the object list (later = in
+    # front); SMM2 puts a shorter pipe in front of a longer one. The host gives each pipe group SMM1's order.
+    0xdbafd0: (0xB98002A8, 'pipes: tile builder, before the z sort'),
+    # Overlapping pipes (SMM1): the entrance search's half box width (ldr s8: 7.85). SMM1's boxes are 16 px wide; the
+    # host makes it 8.
+    0xe62c40: (0xBD444908, 'pipes: entrance search, box half width'),
+    # Overlapping pipes (SMM1): the entrance search's mouth cast (bl: two short lines at the mouth; SMM1 has none).
+    # For a pipe whose mouth tiles another pipe covers, the host makes it say "clear".
+    0xe6305c: (0x97FC8169, 'pipes: entrance search, mouth cast'),
     # Fire Flower wall climb (SMM1): the Fire state's exec, past the throw (animation frame 10), stays in Fire while an
     # air twirl runs (player +0x488 bit 2, or +0x283c twirl frames): no wall action there, so no regrab mid-twirl. SMM1
     # goes to Fall regardless. The host makes both tests read "no twirl" (ldrb w8, [x19, #0x488] / ldr w8, [x19,
