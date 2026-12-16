@@ -61,11 +61,14 @@ typedef struct Intro Intro;
 Intro *intro_new(int entry, int d, const CardInfo *info, int cleared, bool had_continue, Select *handoff, bool smm2_card);
 void intro_free(Intro *s);
 void intro_card(Intro *s, const CardInfo *info);  // the course's details as they become known
-void intro_started(Intro *s);                     // the course has started: the card may go (Out)
+void intro_started(Intro *s);                     // the course is there (SMM1's card: loaded, waiting at its first
+                                                  // frame; SMM2's: playing): the card may go (Out)
 void intro_course_in(Intro *s);                   // (SMM2's card) SMM2's course scene has begun
 bool intro_full(const Intro *s);                  // covers the game (false during the card's Out)
 bool intro_card_up(const Intro *s);               // the course may come: the card is in (or coming in), or with
                                                   // SMM2's card, Mario's Go has begun
+bool intro_course_may_play(const Intro *s);       // the course may play: SMM1's card has gone (after its Out), or
+                                                  // SMM2's card's black is up
 // EV_FETCH when the course may come (see intro_card_up), EV_DONE when the card's Out has finished (with SMM2's card:
 // when SMM2's course scene has begun, the screen black)
 int intro_step(Intro *s, const UiIn *in);

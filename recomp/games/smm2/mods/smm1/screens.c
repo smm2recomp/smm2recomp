@@ -477,6 +477,9 @@ bool intro_full(const Intro *s) {  // (SMM2's card: black until the flow lets go
     return s->phase < P_CARD_OUT || s->phase == P_HANDOFF || (s->smm2 && s->phase == P_DONE);
 }
 bool intro_card_up(const Intro *s) { return s->smm2 ? s->phase >= P_HANDOFF : s->phase >= P_CARD_IN; }
+// SMM2's card: the course may come once the iris has closed (black). SMM1's: the card holds until the course has loaded,
+// then plays its Out, then the course starts [obs SMM1 0x02547e40 MarioClubIn -> MarioClubOut -> Out -> OutEnd]
+bool intro_course_may_play(const Intro *s) { return s->smm2 ? s->phase >= P_HANDOFF : s->phase == P_DONE; }
 Lay *intro_map_layout(Intro *s) { return s->map && s->phase < P_CARD_IN ? s->map->l : NULL; }
 int intro_tick(const Intro *s) { return s->tick; }
 

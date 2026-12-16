@@ -99,7 +99,7 @@ WEAK void hundred_mode_switch(void) { fake.used = true; }
 WEAK bool hundred_smm1_card(void) { return getenv("RECOMP_HUNDRED_SMM1_CARD") && atoi(getenv("RECOMP_HUNDRED_SMM1_CARD")); }
 
 // ================================================================ queue (mod -> flow)
-enum { Q_OPEN = 1, Q_PAUSE, Q_STARTED, Q_RESULT, Q_ENDING, Q_COURSE_IN, Q_COVER };
+enum { Q_OPEN = 1, Q_PAUSE, Q_STARTED, Q_RESULT, Q_ENDING, Q_COURSE_IN, Q_COVER, Q_READY };
 static pthread_mutex_t g_q = PTHREAD_MUTEX_INITIALIZER;
 static int g_queue[32][2], g_nq;
 static struct hundred_credit g_end_credits[16];
@@ -428,8 +428,9 @@ static void handle_queue(void) {
             }
             break;
         case Q_PAUSE: break;  // (SMM2's own pause)
-        case Q_STARTED:
-            if (F.state == S_INTRO && F.intro) intro_started(F.intro);  // (the card goes: Out over the course)
+        case Q_STARTED:  // (SMM2's card: the course plays)
+        case Q_READY:    // (SMM1's card: the course has loaded and waits for the card's Out, then plays)
+            if (F.state == S_INTRO && F.intro) intro_started(F.intro);  // (the card goes)
             break;
         case Q_COVER:
             if (!F.full) X.veil = X.veil_to = 1, F.covered = true, F.cover_at = F.ov.tick;
@@ -653,9 +654,13 @@ static void tick(unsigned buttons) {
     F.full = F.state == S_SELECT || (F.state == S_INTRO && F.intro && intro_full(F.intro)) || F.state == S_GAMEOVER ||
              F.state == S_ENDING;
     F.card_up = F.state == S_INTRO && F.intro && intro_card_up(F.intro);
-    // the course may start playing: none of the flow's screens is up or coming, or the card is
-    F.may_start = F.card_up || F.state == S_CLOSED || (F.state == S_PLAYING && !X.then);
-    smm1_game_sound(!F.full);  // SMM1's screens have their own sound
+    // the course may start playing: none of the flow's screens is up or coming, or the intro lets it (SMM2's card:
+    // once the iris has closed; SMM1's: once the card has gone, as SMM1 starts the course after its card's Out)
+    F.may_start = (F.state == S_INTRO && F.intro && intro_course_may_play(F.intro)) || F.state == S_CLOSED ||
+                  (F.state == S_PLAYING && !X.then);
+    // SMM1's screens have their own sound; the course's comes with the course (SMM1's card's Out shows a course that
+    // isn't playing yet)
+    smm1_game_sound(!F.full && F.state != S_INTRO);
     F.captured = F.full;
 }
 
@@ -689,6 +694,8 @@ bool hundred_flow_covering(void) { return F.full && X.op >= 1 && !X.then; }
 bool hundred_flow_overlay(void) { return !F.full && F.captured; }
 void hundred_flow_pause(void) { post(Q_PAUSE, 0); }
 void hundred_flow_course_started(void) { post(Q_STARTED, 0); }
+void hundred_flow_course_ready(void) { post(Q_READY, 0); }
+bool hundred_flow_card_shown(void) { return F.card_up; }
 void hundred_flow_course_in(void) { post(Q_COURSE_IN, 0); }
 void hundred_flow_cover(void) { post(Q_COVER, 0); }
 void hundred_course_result(int outcome) { post(Q_RESULT, outcome); }

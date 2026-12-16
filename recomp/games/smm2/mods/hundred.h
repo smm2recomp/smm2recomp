@@ -62,10 +62,14 @@ void hundred_flow_course_in(void);       // SMM2 has left its map for the course
 void hundred_flow_cover(void);           // SMM2's screen is black on its way back to its Endless menu after a Save &
                                          // Quit: keep it black until the select comes out of it
 void hundred_course_result(int outcome);
-bool hundred_flow_ready_to_start(void);  // the course may start playing (the card is up, or no SMM1 screen is): SMM2
-                                         // loads underneath the map and holds the course's first play frame until
-                                         // this is true (asked every frame; the mod's stand-in says yes). With
-                                         // SMM2's card SMM2 waits on its map instead (its Endless menu's CourseIn)
+bool hundred_flow_ready_to_start(void);  // the course may start playing (SMM1's card has gone, or no SMM1 screen is
+                                         // up): SMM2 loads underneath the map and card and holds the course's first
+                                         // play frame until this is true (asked every frame; the mod's stand-in says
+                                         // yes). With SMM2's card SMM2 waits on its map instead (its Endless menu's
+                                         // CourseIn) until the flow's iris has closed
+void hundred_flow_course_ready(void);    // (SMM1's card) the course has loaded and waits at its first play frame: the
+                                         // card may play its Out; the course plays once it has gone
+bool hundred_flow_card_shown(void);      // the flow's start card is up (or leaving)
 bool hundred_smm1_card(void);  // the "SMM1 course card" setting (mods/smm1_extras.c): SMM1's start card at a course's
                                // start; off: SMM2's own course-in card (lives, loading), as after a miss
 
