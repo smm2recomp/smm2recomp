@@ -29,6 +29,17 @@ void input_set_game_rect(double x, double y, double w, double h, double dw, doub
     pthread_mutex_unlock(&lock);
 }
 
+// The part of the window the game picture covers, as fractions of the window (x0, y0, x1, y1): the rest are the bars
+// (Screen fit = Fit / Zoom on a screen that isn't 16:9), where the on-screen controller can go (runtime/ui/touchpad.mm)
+void input_game_visible(float out[4]) {
+    pthread_mutex_lock(&lock);
+    double dw = rect[4] > 0 ? rect[4] : 1, dh = rect[5] > 0 ? rect[5] : 1;
+    double x0 = rect[0] / dw, y0 = rect[1] / dh, x1 = (rect[0] + rect[2]) / dw, y1 = (rect[1] + rect[3]) / dh;
+    pthread_mutex_unlock(&lock);
+    out[0] = (float)(x0 < 0 ? 0 : x0), out[1] = (float)(y0 < 0 ? 0 : y0);
+    out[2] = (float)(x1 > 1 ? 1 : x1), out[3] = (float)(y1 > 1 ? 1 : y1);
+}
+
 // (lock held) a point in the window, as a fraction of its size -> game screen pixels (clamped to the screen)
 static void to_game(float fx, float fy, int32_t *gx, int32_t *gy) {
     double px = fx * rect[4], py = fy * rect[5];
