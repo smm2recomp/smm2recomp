@@ -1016,10 +1016,14 @@ static void fill_state(Cpu *c, uint8_t *s, uint32_t id, bool single) {
     if (!menu) touchpad_state(&touch_b, &touch_lx, &touch_ly);
     uint64_t pb = pad_buttons;
     {   // "A and B swapped in menus" (Controls, #84): a controller's A and B trade places while the game is in a menu
-        // (game_in_play false), so the bottom button confirms there; in play they stay as bound
+        // (game_in_play false; SMM2: the title screen too, #155), so the bottom button confirms there; in play they
+        // stay as bound. A switch waits until the controller's A and B are both up: a button held across it (the press
+        // that leaves the title, a jump held into a pause) would otherwise let go of one game button and press the
+        // other in the same frame.
         extern bool game_in_play(void);
         bool sw = g_settings.menu_ab_swap && !menu && !game_in_play();
         static bool was;
+        if (sw != was && (pad_buttons >> BTN_A & 1 || pad_buttons >> BTN_B & 1)) sw = was;
         if (sw != was) LOG("[input] A and B %s (menus)\n", sw ? "swapped" : "as bound");
         was = sw;
         if (sw) pb = (pb & ~3ull) | (pb >> BTN_A & 1) << BTN_B | (pb >> BTN_B & 1) << BTN_A;

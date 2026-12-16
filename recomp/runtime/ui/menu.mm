@@ -1098,8 +1098,8 @@ static void tab_about(void) {
     if (opt_toggle("A and B swapped in menus", &g_settings.menu_ab_swap, false,
                    "In the game's menus and this one, a controller's A and B trade places from where they are bound: "
                    "with the default bindings the bottom button confirms and the right one goes back (the Xbox "
-                   "habit). While playing a course they stay as set below. The Course Maker counts as a menu while "
-                   "editing.")) {
+                   "habit). While playing a course they stay as set below. The title screen counts as a menu, and so "
+                   "does the Course Maker while editing.")) {
         settings_save();
     }
     controls_bindings_draw(ImGui::GetFontSize() / 34);

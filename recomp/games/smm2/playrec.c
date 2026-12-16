@@ -373,6 +373,9 @@ static void open_attempt(uint64_t self) {
     LOG("[playrec] recording %s\n", a.dir);
 }
 
+// The title screen is up, its own course and menus (trace.c's game_in_play: "A and B swapped in menus", #155).
+bool smm2_on_title(void) { return scene_mode() == SCENE_TITLE; }
+
 // RECOMP_PAD_HELD shows once the title is gone (runtime/hle/padscript.c): the title's own player and menus never see it.
 bool game_pad_held_now(void) {
     uint32_t m = scene_mode();

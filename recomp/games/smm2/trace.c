@@ -117,12 +117,15 @@ static void finish(const char *why) {
 }
 
 // In play or in a menu (runtime/hle/input.c's "A and B swapped in menus", #84): the player is updated each frame while
-// a course runs, and not in the game's menus (Course World, the title's menus, the Course Maker while editing) or
-// while it is paused. A few frames without an update: a menu.
+// a course runs, and not in the game's menus (Course World, the Course Maker while editing) or while it is paused. A
+// few frames without an update: a menu. The title screen counts as a menu too (#155): its own course has a player that
+// runs behind the logo, but it is the screen the game is started from, so its buttons are a menu's. The title is the
+// GamePhaseManager's scene mode 6 (playrec.c, mods/boot.c).
 static _Atomic uint64_t g_player_frame;
 bool game_in_play(void) {
     extern uint64_t renderer_present_count(void);
-    return renderer_present_count() < g_player_frame + 8;
+    extern bool smm2_on_title(void);  // (playrec.c)
+    return renderer_present_count() < g_player_frame + 8 && !smm2_on_title();
 }
 
 void smm2_player_hook(Cpu *c) {
