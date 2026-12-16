@@ -3388,57 +3388,6 @@ static void draw(CmdRec *r, bool indexed) {
                 (int)renderer_texture_presented(st.rt.color[0]), vp[0], vp[1], vp[2], vp[3], pr->fi->ntex,
                 pr->fi->ntex ? tex_wh[1][0][0] : 0, pr->fi->ntex ? tex_wh[1][0][1] : 0,
                 (unsigned long long)renderer_present_count());
-            if (st.vbuf[0].addr) {
-                const float *v = (const float *)(uintptr_t)st.vbuf[0].addr;
-                LOG("[target]   vs code %llx msl %d\n", (unsigned long long)st.program->stages[0].code_addr, pr->vi->msl != NULL);
-                if (pr->vi->msl) {
-                    char path[128];
-                    snprintf(path, sizeof path, "/tmp/na_msl_%016llx.metal", (unsigned long long)g_cur_vs_hash);
-                    FILE *f = fopen(path, "w");
-                    if (f) { fputs(pr->vi->msl, f); fclose(f); }
-                }
-                if (pr->fi->msl) {
-                    char path[128];
-                    snprintf(path, sizeof path, "/tmp/na_msl_fs_%016llx.metal", (unsigned long long)g_cur_fs_hash);
-                    FILE *f = fopen(path, "w");
-                    if (f) { fputs(pr->fi->msl, f); fclose(f); }
-                }
-                LOG("[target]   vb0 size %llu stride %u count %llu first %llu:", (unsigned long long)st.vbuf[0].size, st.stream[0][0],
-                    (unsigned long long)r->x[2], (unsigned long long)r->x[1]);
-                for (int i = 0; i < 24 && i * 4 < (int)st.vbuf[0].size; i++) LOG(" %g", v[i]);
-                LOG("\n");
-            }
-            for (int b = 0; b < 3; b++) if (st.ubuf[0][b].addr && st.ubuf[0][b].size >= 16) {
-                const float *u = (const float *)(uintptr_t)st.ubuf[0][b].addr;
-                LOG("[target]   vub%d size %u:", b, (unsigned)st.ubuf[0][b].size);
-                for (int i = 0; i < 32 && i * 4 < (int)st.ubuf[0][b].size; i++) LOG(" %g", u[i]);
-                LOG("\n");
-            }
-        }
-    }
-    if (getenv("NV_SCANPROJ") && st.rt.ncolor && st.rt.color[0] && renderer_present_count() >= (uint64_t)atoi(getenv("NV_SCANPROJ"))) {  // TEMP
-        static uint64_t seen[1024]; static int ns;
-        for (int b = 0; b < 6; b++) {
-            if (!st.ubuf[0][b].addr || st.ubuf[0][b].size < 64) continue;
-            const float *u = (const float *)(uintptr_t)st.ubuf[0][b].addr;
-            int n = (int)(st.ubuf[0][b].size / 4) - 5;
-            if (n > 4096) n = 4096;
-            for (int i = 0; i < n; i++) {
-                float a = u[i], c = u[i + 5];
-                if (!(a > 1e-6f && c > 1e-6f)) continue;
-                float r = c / a;
-                if (fabsf(r - 16.0f / 9.0f) > 0.002f) continue;
-                uint64_t key = g_cur_vs_hash * 131 + b * 7919 + i;
-                bool f = false; for (int k = 0; k < ns && !f; k++) f = seen[k] == key;
-                if (f || ns >= 1024) continue;
-                seen[ns++] = key;
-                LOG("[scanproj] vs %016llx fs %016llx ub%d @%d: %g %g %g %g / %g %g %g %g / %g %g %g %g / %g %g %g %g rt %ux%u sc %.2f,%.2f (frame %llu)\n",
-                    (unsigned long long)g_cur_vs_hash, (unsigned long long)g_cur_fs_hash, b, i * 4, u[i], u[i+1], u[i+2], u[i+3], u[i+4],
-                    u[i+5], u[i+6], u[i+7], i + 11 < n + 5 ? u[i+8] : 0, i + 11 < n + 5 ? u[i+9] : 0, i + 11 < n + 5 ? u[i+10] : 0,
-                    i + 11 < n + 5 ? u[i+11] : 0, i + 15 < n + 5 ? u[i+12] : 0, i + 15 < n + 5 ? u[i+13] : 0,
-                    i + 15 < n + 5 ? u[i+14] : 0, i + 15 < n + 5 ? u[i+15] : 0, st.rt.color[0]->width, st.rt.color[0]->height,
-                    pass_sx, pass_sy, (unsigned long long)renderer_present_count());
-            }
         }
     }
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
@@ -3509,32 +3458,6 @@ static void draw(CmdRec *r, bool indexed) {
         bool boxed_ = mode != 0;
         if (boxed_) box_16_9();
         box_proj = mode == 2;
-        if (boxed_ && getenv("NV_DUMP")) {  // TEMP
-            extern uint64_t renderer_present_count(void);
-            static uint64_t seen[4096]; static int ns;
-            const float *u = st.ubuf[0][0].addr && st.ubuf[0][0].size >= 560 ? (const float *)(uintptr_t)st.ubuf[0][0].addr : NULL;
-            float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-            if (u) {
-                float W = u[132], Hh = u[133], ox = u[134], oy = u[135];
-                float cx[4] = {ox, ox + W, ox, ox + W}, cy[4] = {oy, oy, oy - Hh, oy - Hh};
-                x0 = y0 = 1e9f; x1 = y1 = -1e9f;
-                for (int i = 0; i < 4; i++) {
-                    float X = u[16] * cx[i] + u[17] * cy[i] + u[19], Y = u[20] * cx[i] + u[21] * cy[i] + u[23];
-                    x0 = fminf(x0, X), x1 = fmaxf(x1, X), y0 = fminf(y0, Y), y1 = fmaxf(y1, Y);
-                }
-            }
-            bool big = u && (x0 < -641 || x1 > 641 || y0 < -361 || y1 > 361);
-            bool full = u && x0 <= -639 && x1 >= 639 && y0 <= -359 && y1 >= 359;
-            uint64_t key = g_cur_vs_hash ^ (g_cur_fs_hash * 3) ^ (uint64_t)big * 77 ^ (uint64_t)full * 1313;
-            bool f = false; for (int i = 0; i < ns && !f; i++) f = seen[i] == key;
-            if ((!f || (big && renderer_present_count() % 30 == 0)) && ns < 4096) { if (!f) seen[ns++] = key;
-                LOG("[nvdump] frame %llu vs %llx fs %llx ub0 %u ntex %d", (unsigned long long)renderer_present_count(), (unsigned long long)g_cur_vs_hash,
-                    (unsigned long long)g_cur_fs_hash, (unsigned)st.ubuf[0][0].size, pr->fi->ntex);
-                if (u) LOG(" rect %.0f,%.0f..%.0f,%.0f%s%s P %g %g %g %g / %g %g %g %g", x0, y0, x1, y1, big ? " BIG" : "", full ? " FULL" : "",
-                           u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7]);
-                if (u) LOG(" P2 %g %g %g %g / %g %g %g %g", u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
-                LOG("\n"); }
-        }
     } else if (st.rt.ncolor && st.rt.color[0] && g_vs_ub0) {
         // A plain target (not reshaped) filled from the reshaped scene: a copy of part of the screen for a layout pane
         // (the pause menu's frosted panel) reads it through the 16:9 box, where the pane is (widescreen_box_sample)

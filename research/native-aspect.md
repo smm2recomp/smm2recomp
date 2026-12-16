@@ -66,8 +66,18 @@
   pane is dropped. Limitation: course parts in the strips in line with a pane can't be touched (use the pad cursor
   or scroll). Touch tests: LARECOMP_HOST_INPUT=frame:touch:x/y:frames (x, y = window fraction * 1280 / 720).
   Screens s4_* in ~/.switchboard/share/native-aspect. Not tested: map view, multi-select, real touch hardware.
-- **Next:** stage 5 (HUD at the real corners, menus), final pass; remove TEMP debug in renderer.m (NV_DUMP,
-  NV_SCANPROJ, TRACE_TARGETS MSL/ubo dumps).
+- **Stage 5 (Mac, 56114c4d):** `hud_anchor` in native_view.c. Course play and test play (g_play), no menu up: a
+  pane within 200 layout px of a screen edge that doesn't reach past the centre line moves with that edge (rows 0/1 of
+  its projection: scale f plus (1 - f) * row 3). Glyph/digit draws (vs 0x7fa5a6247c63472d, projection and model-view
+  in one) are placed by their origin (u[3]/u[15], u[7]/u[15]). Menu up (the frosted panel was drawn in the last 3
+  frames): each pane goes to its side by its centre (|cx| > 64), narrow end caps follow the line they continue, panes
+  as tall/wide as the screen fill the image (pause panel at Duo), the frosted copy's UV follows (offset, unscaled
+  axis). Touches over moved panes follow them (registry keeps ax/ay; touch.c gets dx/dy back): test play's Make at
+  21:9 and Start Over in the pause menu tested. RECOMP_NATIVE_VIEW_ANCHOR=0 turns it off (tests). The Course Maker
+  stays boxed (its touch rules). Known: the host touch controls overlay can cover corner HUD items (a real device).
+  A crash after a clear in Coursebot play from RECOMP_BOOT_COURSE happens with the setting off too (harness).
+- **Next:** final pass (5 styles x 16:9/Duo/4:3/21:9 matrix `fin_*`, setting off vs v0.8.0, perf, check.sh).
+  TEMP debug removed (NV_DUMP, NV_SCANPROJ, trace dumps, NV_ANCHORLOG).
 
 # Stage 1 implementation (2026-12-16)
 

@@ -380,7 +380,7 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 
 // A layout draw's place in the box. SMM2's 2D UI programs read the layout's projection (a 4 x 4, rows, at the start
 // of vertex uniform buffer 0), the pane's model-view (3 x 4 rows at +0x40) and the pane's size and top-left corner
-// (+0x210: w, h, x, y) [obs: NV_DUMP, 2026-12-16]. Their layout screen is 1280 x 720 around the origin.
+// (+0x210: w, h, x, y) [obs: a dump of the boxed draws, 2026-12-16]. Their layout screen is 1280 x 720 around the origin.
 //   - A pane exactly the screen's size (the pause menu's and the death's dimming, full-screen tints) fills the whole
 //     image: not boxed (1).
 //   - Every other pane is boxed by its projection (2): rows 0 and 1 scaled by the box's share of the image, drawn with
@@ -389,7 +389,7 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 //     of being cut at the box's edge.
 //   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
 static void ui_rect_note(const float r[4], int ax, int ay);
-static int ui_neighbour_anchor(const float r[4]);
+static int ui_neighbour_anchor(const float r[4], float gap, float wider);
 static _Atomic uint64_t g_menu_frame;  // (the last frame a menu's frosted panel was drawn)
 static float g_box_fx = 1, g_box_fy = 1;  // (the box's share of the image, last seen: for touches on moved panes)
 #define MENU_MID 64.0f  // (layout px: a menu pane centred within this of the middle stays in the middle)
@@ -434,18 +434,17 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
         const float EDGE = 200;
         if (!menu_up()) {
             ax = fx >= 1 ? 0 : r[0] < -640 + EDGE && r[2] < 0 ? -1 : r[2] > 640 - EDGE && r[0] > 0 ? 1 : 0;
+            if (!ax && fx < 1 && (r[2] < 0 || r[0] > 0)) ax = ui_neighbour_anchor(r, 24, 0);  // (the next in a row: the P meter's P)
             ay = fy >= 1 ? 0 : r[1] < -360 + EDGE && r[3] < 0 ? -1 : r[3] > 360 - EDGE && r[1] > 0 ? 1 : 0;
         } else if (fx < 1 && r[2] - r[0] < 0.6f * 1280) {  // (a menu: each side of it goes to its side of the image)
             float cx = (r[0] + r[2]) * 0.5f;
             ax = cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0;
-            int nb = r[2] - r[0] <= 16 ? ui_neighbour_anchor(r) : 0;  // (a line's end cap goes with its line)
+            int nb = r[2] - r[0] <= 16 ? ui_neighbour_anchor(r, 1, 4) : 0;  // (a line's end cap goes with its line)
             if (nb) ax = nb;
         }
         if (menu_up()) full_w = fx < 1 && r[0] <= -638 && r[2] >= 638, full_h = fy < 1 && r[1] <= -358 && r[3] >= 358;
     }
     if (note) ui_rect_note(r, ax, ay);
-    if (env_int("NV_ANCHORLOG", 0) && renderer_present_count() % 100 == 0)  // TEMP
-        LOG("[anchor] rect %.0f,%.0f..%.0f,%.0f -> %d,%d%s\n", r[0], r[1], r[2], r[3], ax, ay, menu_up() ? " menu" : "");
     if (!ax && !ay && !full_w && !full_h) return false;
     float sx = ax * (1 - fx), sy = ay * (1 - fy), kx = full_w ? 1 : fx, ky = full_h ? 1 : fy;
     for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * kx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * ky + sy * ub0[12 + i];
@@ -494,9 +493,6 @@ bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
     // (in course play the menu's sides go to the image's sides (hud_anchor): the panel then reads the scene there)
     float cx = ub0[24] * ub0[22] * 1280;
     int ax = atomic_load(&g_play) && anchor_on() && fx < 1 && ub0[26] == 0 ? (cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0) : 0;
-    if (env_int("NV_ANCHORLOG", 0) && renderer_present_count() % 100 == 0)  // TEMP
-        LOG("[anchor] sample S %g %g ang %g off %g %g  u16.. %g %g %g %g %g %g %g %g\n", ub0[24], ub0[25], ub0[26], ub0[22], ub0[23],
-            ub0[16], ub0[17], ub0[18], ub0[19], ub0[20], ub0[21], ub0[22], ub0[23]);
     // (a menu panel as tall / wide as the screen is drawn as tall / wide as the image: it reads all of it)
     bool menu = atomic_load(&g_play) && anchor_on() && ub0[26] == 0;
     if (!(menu && ub0[24] == 1 && ub0[22] == 0)) ub0[24] *= fx;
@@ -530,16 +526,16 @@ static void ui_rect_note(const float r[4], int ax, int ay) {
     }
     pthread_mutex_unlock(&g_ui_lock);
 }
-// The horizontal anchor of a much wider pane in the last frame that this narrow one continues (touching its left or
-// right end, overlapping it vertically): 0 if none
-static int ui_neighbour_anchor(const float r[4]) {
+// The horizontal anchor of a pane in the last frame (at least `wider` times as wide) that this one continues: within
+// `gap` of its left or right end, overlapping it vertically. 0 if none.
+static int ui_neighbour_anchor(const float r[4], float gap, float wider) {
     int a = 0;
     pthread_mutex_lock(&g_ui_lock);
     int k = renderer_present_count() == g_ui_frame ? 1 : 0;
     for (int i = 0; i < g_ui_n[k] && !a; i++) {
         const float *q = g_ui_rects[k][i];
-        if (q[4] != 0 && q[2] - q[0] > 4 * (r[2] - r[0]) && q[1] < r[3] && q[3] > r[1] &&
-            (fabsf(q[2] - r[0]) <= 1 || fabsf(q[0] - r[2]) <= 1))
+        if (q[4] != 0 && q[2] - q[0] >= wider * (r[2] - r[0]) && q[1] < r[3] && q[3] > r[1] &&
+            ((r[0] >= q[2] - 1 && r[0] - q[2] <= gap) || (q[0] >= r[2] - 1 && q[0] - r[2] <= gap)))
             a = (int)q[4];
     }
     pthread_mutex_unlock(&g_ui_lock);
