@@ -50,6 +50,11 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   not ours): goal/results beyond the celebration only in 100 Mario. Clear pipe: generated one isn't enterable (skip).
 - 1a: fix: area_size read low camera from +0x28 first; after a low-camera title course, +0x28 said low for a normal
   course -> band faded the top of an SMW course black. Now +0x40/+0x48 (matching rt/top) first. Committed (below).
+- (2) sweep DONE: nv1 at 43s / duo / 219 all styles + 3w warp, nv0 43s for m3 wu 3w (m1 mw nv0 skipped). Only
+  finding left OPEN: 1c below. Door test near left edge: c_tdoorL_m1 (DA=12 DB=8 transit_course.py door): circle
+  centred ~28 world px right of Mario (DL_m1_988.png) = game's camera centre clamped with 384 half-widths (camera
+  target 224.5 vs real view centre 252); no field with it found in V / camera / view-size dumps -> needs RE of the
+  wipe's centre (hook it to use the real view). Mid-area wipes are centred.
 - 1c (open): circle iris at 21:9 opens right of Mario when he's near the area's left edge (all 5 styles, pipe sheets
   T_pipe_*_219_1): the wipe's layout position looks measured from the view's left edge at 384 scale; boxed, it lands
   (1-fx)*640 layout px right. Wipe panes (fs 66f9cabbd22f0557, vs 67ef2df8...): hole rect e.g. -742,-264..-294,184
