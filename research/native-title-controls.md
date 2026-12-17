@@ -88,10 +88,11 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   N_Pos_00 (pane vtbl +0x98 SetTranslate). Not found yet: who writes +0x294 / +0x2a0 (no 8-byte store with that
   offset; float stores at 0x294 are actor code). Idea: hook FUN_710192f1a0 / f5a0 entry (like bridge.c's exec hooks)
   and move the x by the view's offset (needs Mario's real screen x, or the game's camera-centre error).
-- (4) SMB1 title 21:9 cause: romfs title_course_data_02 (M1 underground) is built on columns 0-23 only, 24-71 empty,
-  black background: not a draw bug. Fix (uncommitted): title_built_w() caps the title's view at 384 when columns
-  24..view right have no ground / parts (only course 02 of the ten matches). Untested yet: SMM2_SEED for it unknown
-  (A_after_smb1 runs used it; look in their run script / try seeds).
+- (4) SMB1 title 21:9 DONE (commit below): romfs title_course_data_02 (M1 underground, SMM2_SEED=1) is built on
+  columns 0-23 only, 24-71 empty, black background: not a draw bug (main shows the same). title_built_w() caps the
+  title's view at 384 (16:9, bars at the sides) when the columns past 384 from the view's left up to its right have no
+  ground and no part; of the ten title courses only 02 matches (checked by decoding them). Verified: SMB1 title 21:9
+  now 16:9 centred (log "on title 384x216"), SMB3 title 21:9 still wide; shots native-title-shots/smb1title/.
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is

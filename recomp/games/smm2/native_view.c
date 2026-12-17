@@ -134,8 +134,9 @@ static int scene_allows(const char **why) {
     return 1;
 }
 
-// The current area's size (world px), its bottom and whether it's a low-camera one; false: not known
-static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) {
+// The current area's size (world px), its bottom and whether it's a low-camera one, and its header in the course
+// (*head, 0 if not found); false: not known
+static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low, uint64_t *head) {
     uint64_t cam = ptr_at(H + 0xc0);
     if (!cam || !readable(cam + 0xa8, 4)) return false;
     uint32_t i = g32(cam + 0xa8);
@@ -144,7 +145,7 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) 
     if (!r || !readable(r + 4, 16)) return false;
     float l = f32_at(r + 4), b = f32_at(r + 8), rt = f32_at(r + 0xc), t = f32_at(r + 0x10);
     if (!(rt - l > 0 && t - b > 0)) return false;
-    *w = rt - l, *h = t - b, *bottom = b, *low = false;
+    *w = rt - l, *h = t - b, *bottom = b, *low = false, *head = 0;
     // (horizontal, boundary type != 0: from the course's copies at +0x40 / +0x48 whose header has this area's right and
     // top, else from +0x28's. +0x28's type isn't the course's in play: the game sets it to 0 some 12 frames into a
     // low-camera course [obs: a low-camera course booted into play, 2026-12-17], and after a low-camera title course
@@ -153,13 +154,37 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) 
     uint64_t course = ptr_at(COURSE);
     static const int copies[] = {0x40, 0x48, 0x28};
     for (int k = 0; k < 3 && course; k++) {
-        uint64_t file = ptr_at(course + copies[k]), head = file ? file + i * 0x2dee0ull + 0x210 : 0;
-        if (!head || !readable(head, 0x18)) continue;
-        if (k < 2 && ((float)g32(head + 8) != rt || (float)g32(head + 0xc) != t)) continue;
-        *low = g8(head + 3) == 0 && g8(head + 2) != 0;
+        uint64_t file = ptr_at(course + copies[k]), hd = file ? file + i * 0x2dee0ull + 0x210 : 0;
+        if (!hd || !readable(hd, 0x2dee0)) continue;
+        if (k < 2 && ((float)g32(hd + 8) != rt || (float)g32(hd + 0xc) != t)) continue;
+        *low = g8(hd + 3) == 0 && g8(hd + 2) != 0, *head = hd;
         break;
     }
     return true;
+}
+
+// The title's course shown no wider than it is built: the SMB1 underground title (romfs title_course_data_02) has
+// blocks on its first screen only - 24 columns round the logo, then 48 empty ones on a black background - and at
+// 21:9 the right quarter of the image was black. When the columns past the Switch's 384 (from the view's left) up to
+// the view's right have no ground and no part, the view is 384 wide (16:9, with bars at the sides). The other titles
+// are built on past there [obs: the ten title courses' columns 24-31, 2026-12-17].
+static float title_built_w(uint64_t H, uint64_t head, float w) {
+    uint64_t V = ptr_at(H + 0x88);
+    if (w <= BASE_W || !head || !V || !readable(V + 0xc, 4)) return w;
+    float left = f32_at(V + 0xc);
+    int c0 = (int)floorf(left / 16) + (int)(BASE_W / 16), c1 = (int)ceilf((left + w) / 16) - 1;
+    uint32_t ng = g32(head + 0x3c), no = g32(head + 0x1c);
+    if (c1 < c0 || ng > 4000 || no > 2600) return w;
+    for (uint32_t j = 0; j < ng; j++) {  // (ground: 4 bytes each at +0x247a4, x in columns)
+        int x = g8(head + 0x247a4 + 4 * j);
+        if (x >= c0 && x <= c1) return w;
+    }
+    for (uint32_t j = 0; j < no; j++) {  // (parts: 0x20 bytes each at +0x48, x its centre in tenths of a px, +0xa width)
+        uint64_t o = head + 0x48 + 0x20ull * j;
+        float x = (float)(int32_t)g32(o) / 10, hw = g8(o + 0xa) * 8.0f;
+        if (x + hw > c0 * 16.0f && x - hw < (c1 + 1) * 16.0f) return w;
+    }
+    return BASE_W;
 }
 
 void game_view_tick(void) {
@@ -180,8 +205,10 @@ void game_view_tick(void) {
     else if (!H || !readable(H + 0x70, 8)) why = "no camera";
     else if ((allow = scene_allows(&why))) {
         w = fmaxf(BASE_W, (float)(BASE_H * A)), h = fmaxf(BASE_H, (float)(BASE_W / A));
-        if (area_size(H, &aw, &ah, &ab, &low)) {
+        uint64_t head;
+        if (area_size(H, &aw, &ah, &ab, &low, &head)) {
             w = fminf(w, fmaxf(BASE_W, aw)), h = fminf(h, fmaxf(BASE_H, ah));
+            if (s_title) w = title_built_w(H, head, w);
         }
         on = true;  // (16:9 after all - a 16:9 screen, a 24-tile area on a wide one - is still the native view: no Zoom)
         if (fabsf(w / h - BASE_W / BASE_H) < 0.005f * (BASE_W / BASE_H)) w = BASE_W, h = BASE_H;
