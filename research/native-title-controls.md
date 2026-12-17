@@ -1,0 +1,40 @@
+# RESUME NOTE: branch fix/native-title-controls (Native view fixes, 2026-12-17) - keep updated
+
+Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push / tag / iPad from this job.
+
+## Done (committed, check.sh passed before each)
+1. 5d9cda8b title play-menu labels on their buttons (text vs 0xd761bddf3c7cd949 added to `k_ui_vs`).
+2. fa5fea88 title HUD to the image's top edge (`title_hud_anchor`; top-corner panes + row neighbours, e.g. SMB3 P).
+3. b5dbe0a1 touch controls always over the picture while `g_settings.native_view` is on (touchpad.mm layout()).
+4. 1a3eab6d low-camera areas not capped at 232 tall (native_view.c game_view_tick).
+
+## Verified (Mac, hidden muted runs; shots in ~/smm-work/native-title-shots/)
+- Title, every style (SMM2_SEED 1 SMB1, 5 SMB3, 9 SMW, 3 NSMBU, 4 3D World) x 4:3 2752x2064 / Duo 1335x939 /
+  21:9 1680x720 / 16:9 1280x720, Wait screen and play menu: `before_*` (main) vs `after_*` (fixes 1-3),
+  `A_after_*` (fix 4, 4:3 / Duo / 21:9). Labels on buttons everywhere; HUD at the image top (and sides at 21:9).
+- Setting off (RECOMP_NATIVE_VIEW=0) at 4:3 and 16:9, SMB1 + NSMBU titles: `off_before_*` vs `off_after_*` differ
+  only by animation (cheep cheeps, NSMBU background).
+- Courses at 4:3 (SMB1, NSMBU, 3D World): start, walk, pause menu: `before_course_*` vs `after_course_*`, identical
+  layout (pause menu text unchanged).
+- Low-camera courses in all five styles at 4:3 / Duo / 21:9 (`A_nocap_course_*`): sky and 3D backgrounds fill.
+- Return to the title recomputes the view: Course Maker -> door -> title, test play -> Maker -> title, Course World
+  -> menu -> Back to Title (`A_return_*`, logs ret3 / ret4 / ret5).
+- NOT tested: touch controls (no touch input on the Mac runs; code path reasoned only); 100 Mario course at 4:3.
+- Pre-existing, not fixed: SMB1 title at 21:9 draws the course only over the left ~3/4 (black on the right), same
+  on main.
+
+## Next (coordinator's queue)
+- B: 3D World circle wipe (warp boxes; also pipes, doors, clear pipes) at 4:3 vs setting off, NSMBU as reference.
+  Test courses: research/native-aspect/data/c_p_<style>.dat (mkcourse_nv.py, NORULER=1, 70 cols: side pipe at
+  column 59 into the sub-area). Burst script ~/smm-work/native-title/burst.sh <tag> <course> <shape> <nv> <first>
+  <step> <n>. Then sweep pipes / doors / clear pipes / death / goal / results, 5 styles x 4:3 / Duo / 21:9.
+- C: 1-Up "cards" (HUD N_1UP_00, L_1UPL/C/R pieces, Move1UP at the goal) split while animating: hud_anchor decides
+  per pane. Idea: decide per cluster of touching panes (last frame's rect registry), so an item moves as one.
+  Reproduce in 100 Mario (~/smm-work/native-title/hundred.sh; server: core/target/release/mmk server --dir
+  research/native-aspect/data/server --addr 127.0.0.1:8661) with 0 / 1 / several 1-Ups; check the hint dialog.
+
+## Test tooling
+- Exe-only build: `cd recomp && make -s GAME=smm2 GAMELIB_ID=5e1a7d805630ac7b -j6 build/smm2/smm2recomp` (game
+  library copied into build/smm2; main's exe kept as build/smm2/smm2recomp-base for "before" shots).
+- Scratch data root research/native-aspect/data (gitignored, never commit). Runners in ~/smm-work/native-title/
+  (run.sh, matrix.sh, course.sh, burst.sh, hundred.sh). zsh: write `${f}:shot`, not `$f:shot`.

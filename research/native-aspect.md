@@ -85,6 +85,20 @@
   shots identical for SMB1, the rest differ only by timing (timer tick, enemies, NSMBU background animation). Perf
   (GPU ms/frame): NSMBU 16:9 2.19, Duo 2.41, 21:9 2.41 (off 2.13-2.17, v0.8.0 2.20-2.23); 3D World Duo 4.60, 21:9
   4.57. check.sh passes. Co-op (RECOMP_COOP_TEST=2) didn't show player 2 in this run (stage 2 tested it).
+- **Title fixes (2026-12-17, branch fix/native-title-controls; owner's iPad 2752x2064):** (1) the play menu's
+  labels (Story Mode / Course World / Coursebot) drifted below their buttons: their text program, vs
+  0xd761bddf3c7cd949 (fs abb3d2117aa82cfc, as the logo's glyphs), wasn't in `k_ui_vs`, so it drew over the whole
+  image while the plates were boxed (offset grows with the distance from the centre line). Added. (2) The title
+  course's HUD stayed in the box: `hud_anchor` only ran in course / test play. `title_hud_anchor`: on the title
+  (mode 1 sub 6) only panes in a top corner (within 200 of a side and of the top) move to the image's top edge
+  (and sides when wider than the box); logo, buttons, copyright, "Ver." stay. RECOMP_NATIVE_VIEW_ANCHOR=0 still
+  turns it off. (3) Touch controls: never in the bars while the setting is on
+  (`touchpad.mm` layout: `!g_settings.native_view`), so they don't jump between 16:9 screens and native ones.
+  (4) Low-camera areas (boundary type 1) are no longer capped at 216 + 16 tall: the rows above are the area's own
+  sky / background, so the SMW title and 100 Mario courses fill a 4:3 screen (384x288). Note: in direct-boot runs
+  (RECOMP_BOOT_COURSE) the low flag is read from the title course's header, so it flips after the course loads.
+  Title styles by seed: SMM2_SEED 1 SMB1, 5/7/11 SMB3, 9/10 SMW, 3/6/8 NSMBU, 4 3D World. Resume note and status:
+  research/native-title-controls.md.
 - **Left / needs a real device:** Vulkan path only syntax-checked; touch on real hardware (editor, pause, test
   play's Make); Duo display; the host touch controls overlay can cover corner HUD items (Make at 21:9).
 
