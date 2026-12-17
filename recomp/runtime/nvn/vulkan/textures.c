@@ -173,7 +173,10 @@ uint64_t renderer_present_count(void);
 
 static bool tex_scalable(const NvnTexture *t) {
     if (ENV("LARECOMP_NO_SCALE")) return false;
-    if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
+    // render targets (flag 8) and, in a game with its own native view, the window images (display, flag 1): as metal.m
+    static int win = -1;
+    if (win < 0) { extern bool game_native_view_supported(void); win = game_native_view_supported() && !ENV("LARECOMP_NO_SCALE_WINDOW"); }
+    if (t->target != 1 || t->samples > 1 || !(t->flags & (win ? 9 : 8)) || t->width < 32 || t->height < 16) return false;
     float a = (float)t->width / (float)t->height;
     return a > 1.74f && a < 1.81f;
 }

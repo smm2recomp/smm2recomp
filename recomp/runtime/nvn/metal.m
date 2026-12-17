@@ -294,7 +294,13 @@ void renderer_set_scale(float sx, float sy) { g_rs_x = sx; g_rs_y = sy; }
 
 static bool tex_scalable(const NvnTexture *t) {
     if (getenv("LARECOMP_NO_SCALE")) return false;
-    if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
+    // Render targets (compressible, flag 8) and, in a game with its own native view, the window images (display, flag
+    // 1): SMM2's are 1920x1080 display-only images, so unscaled its final composite went down to 1080 lines and the
+    // window got a 1080p image upscaled again (MetalFX 1920x1080 -> 2752x2064 on an iPad at 4:3, after the scene was
+    // drawn at 2688x1944). Scaled, the composite keeps the render size. LARECOMP_NO_SCALE_WINDOW=1: as before.
+    static int win = -1;
+    if (win < 0) { extern bool game_native_view_supported(void); win = game_native_view_supported() && !getenv("LARECOMP_NO_SCALE_WINDOW"); }
+    if (t->target != 1 || t->samples > 1 || !(t->flags & (win ? 9 : 8)) || t->width < 32 || t->height < 16) return false;
     float a = (float)t->width / (float)t->height;
     return a > 1.74f && a < 1.81f;  // 16:9 (1920x1080 and its fractions, 704x396, 60x33...)
 }
@@ -954,6 +960,13 @@ static id<MTLTexture> metalfx_upscale(id<MTLCommandBuffer> cb, id<MTLTexture> in
     if (!supported) return nil;
     NSUInteger ow = (NSUInteger)lround(ow_d), oh = (NSUInteger)lround(oh_d);
     if (ow <= in.width + 1 && oh <= in.height + 1) return nil;  // not an upscale: plain sampling is right
+    // nor a slight one: the render size is the window's rounded down to a 0.2 step of 1080 lines (output_scale.c), so
+    // Match display leaves up to ~10% per axis (an iPad at 4:3: 2688x1944 in a 2752x2064 box). The scaler's pass
+    // costs its whole output size for that; the present pass samples it bilinearly instead
+    // (LARECOMP_METALFX_MIN=<ratio>: the smallest upscale it runs for, default 1.1).
+    static double min_ratio = -1;
+    if (min_ratio < 0) min_ratio = getenv("LARECOMP_METALFX_MIN") ? atof(getenv("LARECOMP_METALFX_MIN")) : 1.1;
+    if (ow <= in.width * min_ratio && oh <= in.height * min_ratio) return nil;
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
     if (!g_fx || g_fx_iw != in.width || g_fx_ih != in.height || g_fx_ow != ow || g_fx_oh != oh || g_fx_fmt != in.pixelFormat) {
@@ -1338,6 +1351,16 @@ static void wait_while_in_background(void) {
 }
 #endif
 
+// GPU time of the present's own command buffers (MetalFX / SMAA, the present pass, the menu): not in the renderer's
+// "gpu" figure (game work only); shown as "present" in the fps line
+static _Atomic uint64_t g_present_gpu_ns;
+static id<MTLCommandBuffer> present_timed(id<MTLCommandBuffer> c) {
+    [c addCompletedHandler:^(id<MTLCommandBuffer> done) {
+        atomic_fetch_add(&g_present_gpu_ns, (uint64_t)((done.GPUEndTime - done.GPUStartTime) * 1e9));
+    }];
+    return c;
+}
+
 void backend_present(NvnTexture *t) {
 #if TARGET_OS_IPHONE
     wait_while_in_background();
@@ -1364,7 +1387,7 @@ void backend_present(NvnTexture *t) {
             if (warned++ < 20) LOG("[metal] nextDrawable blocked %llums\n", (unsigned long long)(nd / 1000000));
         }
         if (!drawable) return;
-        __block id<MTLCommandBuffer> cb = [queue commandBuffer];  // (__block: frame generation commits it and starts another)
+        __block id<MTLCommandBuffer> cb = present_timed([queue commandBuffer]);  // (__block: frame generation commits it and starts another)
         // Frame generation (Video tab; runtime/nvn/framegen.h): the game image goes to fg_cur, and from there to an
         // in-between drawable (with fg_prev) and this frame's own
         static id<MTLTexture> fg_prev, fg_cur;
@@ -1515,7 +1538,7 @@ void backend_present(NvnTexture *t) {
                 // the frame replay (renderer.m): this frame's own image is out (committed: the replay draws over the
                 // game's images), then the frame again with everything half a frame back, through the same steps
                 [cb commit];
-                cb = [queue commandBuffer];
+                cb = present_timed([queue commandBuffer]);
                 if (renderer_replay_frame()) draw_game(cb, gen_tex);
                 else fg_gen = false;
             } else {
@@ -1569,7 +1592,7 @@ void backend_present(NvnTexture *t) {
                 // (committed before the next drawable is asked for: that may wait for a display refresh, and the
                 // GPU works on this meanwhile)
                 [cb commit];
-                cb = [queue commandBuffer];
+                cb = present_timed([queue commandBuffer]);
                 drawable = [layer nextDrawable];  // (this frame's own image: shown 1/120 s after the in-between one)
             }
             if (drawable) {
@@ -1741,9 +1764,10 @@ void backend_present(NvnTexture *t) {
         char mems[64];
         if (mem_left) snprintf(mems, sizeof mems, " mem %llu MB (%llu left)", (unsigned long long)(mem >> 20), (unsigned long long)(mem_left >> 20));
         else snprintf(mems, sizeof mems, " mem %llu MB", (unsigned long long)(mem >> 20));
-        if (last_fps_time > 0) LOG("[metal] t=%.1f frame %llu %.1f fps%s max %.0fms%s level %s (%s)\n", now,
+        double present_ms = atomic_exchange(&g_present_gpu_ns, 0) / 1e6;
+        if (last_fps_time > 0) LOG("[metal] t=%.1f frame %llu %.1f fps%s max %.0fms%s present %.0fms level %s (%s)\n", now,
                                    (unsigned long long)total_frames, frames / (now - last_fps_time), fgs, max_gap * 1000.0,
-                                   mems, game_level_name(), renderer_stats());
+                                   mems, present_ms, game_level_name(), renderer_stats());
         {   // (diagnostics) frame rate low for two periods in a row: what's allocated (at most once a minute)
             static int slow;
             static double last_dump = -100;

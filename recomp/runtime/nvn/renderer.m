@@ -3472,7 +3472,9 @@ static void draw(CmdRec *r, bool indexed) {
                 (unsigned long long)renderer_present_count());
         }
     }
-    if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
+    extern bool game_native_view_supported(void);  // (runtime/game_hooks.c: SMM2 boxes its own layouts, below)
+    if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0]) &&
+        !game_native_view_supported()) {
         // Draws into the swapchain image: draws that sample the full-size reshaped scene (the final
         // composite, blurred menu backgrounds) and untextured full-screen fades fill the window; everything
         // else (HUD, text, menus, movie frames) goes into a centred 16:9 box.
