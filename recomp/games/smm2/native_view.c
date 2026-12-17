@@ -343,22 +343,23 @@ double widescreen_shape(double window_shape) {
 }
 
 // A low-camera area's band - the rows above the Switch's view (its line: the area's bottom + LOW_CAMERA_H), where a
-// 2D background repeats its top - fades to black, from clear at the line to black at the image's top edge. It goes
-// over what the frame's first pass into the image drew: the background, drawn first into a target of its own (the 2D
-// styles: layers of fs 0xe7338ee0d02b6cb8; NSMBU: its 3D background's programs) before the course, Mario and effects
-// go into the next ones [obs: per-draw targets on the SMB1, SMB3, SMW and NSMBU titles, 2026-12-17], so they and the
-// layouts stay as they are. 3D World draws its background and the course in one pass: there the fade covers both
-// (under the layouts). The renderers ask at each draw into a reshaped target (true: fade the current pass when it
-// ends); band[0] / band[1]: where it is black / clear (share of the target's height from its top).
+// 2D background repeats its top - fades to black, from clear at the line to black halfway to the image's top edge. It goes
+// over the finished scene, under the layouts: drawn into the image just before the frame's first layout draw (the HUD,
+// the title's logo). (It went over the frame's first pass, the background's, so the course and Mario stayed unfaded,
+// but NSMBU draws its middle background layers later - a second pass, and in the underwater title coral drawn with
+// the course - which then showed the band's repeat [obs: per-pass draws on the NSMBU underwater title, 2026-12-17].
+// No course tiles are built in the band; Mario and enemies passing through it darken, as 3D World's always did.) The
+// renderers ask at each draw into a reshaped target (true: fade it now, before this draw); band[0] / band[1]: where it
+// is black / clear (share of the target's height from its top).
+bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash);
 bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]) {
-    (void)vs_hash, (void)fs_hash;
     static uint64_t done = ~0ull;
     float b = atomic_load(&g_band);
     if (!(b > 0) || !atomic_load(&g_on)) return false;
     uint64_t f = renderer_present_count();
-    if (f == done) return false;
+    if (f == done || !widescreen_box_draw(vs_hash, fs_hash)) return false;
     done = f;
-    band[0] = 0, band[1] = b;
+    band[0] = 0.5f * b, band[1] = b;  // (black over its top half: the background's repeat seam sits about mid-band)
     return true;
 }
 

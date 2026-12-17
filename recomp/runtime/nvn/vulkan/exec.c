@@ -1504,8 +1504,8 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
     vkCmdDraw(cb, 3, 1, 0, 0);
 }
 
-// A low-camera area's band (games/smm2/native_view.c, widescreen_band_fade): a draw into a reshaped target marks its
-// pass; when the pass ends, the band fades to black over all it drew (blended into colour target 0)
+// A low-camera area's band (games/smm2/native_view.c, widescreen_band_fade): when a draw into a reshaped target asks,
+// the band fades to black over all the target holds, at once, before that draw (blended into colour target 0)
 static uint64_t band_pass;  // (the pass to fade: pass_serial; 0 none)
 static float band_b[2];
 static VkPipeline band_pipeline(void) {
@@ -3579,7 +3579,7 @@ static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tex += SDL_GetTicksNS() - prof_tx_;
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] && in_pass) {  // (native_view.c)
         extern bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]);
-        if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band_b)) band_pass = pass_serial;
+        if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band_b)) band_pass = pass_serial, band_fade_end();  // (now)
     }
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
         // Draws into the swapchain image (see renderer.m): composites fill the window, UI goes in a centred 16:9 box.

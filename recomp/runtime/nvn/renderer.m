@@ -821,8 +821,8 @@ static const char *band_src =
     "  float t = clamp((b.y - in.pos.y / b.z) / max(b.y - b.x, 1e-4), 0.0, 1.0);\n"
     "  float s = t * t * (3.0 - 2.0 * t);\n"
     "  return float4(0, 0, 0, 1.0 - pow(1.0 - s, 2.2)); }\n";  // (blended in linear light: even to the eye)
-// The pass is marked (its pipeline made for its targets, its size kept) when the game draws into it; the band goes in
-// when the pass ends (end_pass), over all the pass drew.
+// The pass is marked (its pipeline made for its targets, its size kept) and the band drawn into it at once, over all
+// the target holds, before the game's draw (whose state is set after); end_pass draws one still marked.
 static __unsafe_unretained id<MTLRenderCommandEncoder> band_enc;  // (the pass to fade at its end: nil none)
 static id<MTLRenderPipelineState> band_pipe;
 static float band_b[4];
@@ -3354,7 +3354,10 @@ static void draw(CmdRec *r, bool indexed) {
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {  // (games/smm2/native_view.c)
         extern bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]);
         float band[2];
-        if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band)) band_mark(band);
+        if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band)) {  // (now, before this draw: its state is set after)
+            band_mark(band);
+            band_fade_end();
+        }
     }
     [enc setRenderPipelineState:pipe];
 

@@ -50,6 +50,16 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   not ours): goal/results beyond the celebration only in 100 Mario. Clear pipe: generated one isn't enterable (skip).
 - 1a: fix: area_size read low camera from +0x28 first; after a low-camera title course, +0x28 said low for a normal
   course -> band faded the top of an SMW course black. Now +0x40/+0x48 (matching rt/top) first. Committed (below).
+- 1c (open): circle iris at 21:9 opens right of Mario when he's near the area's left edge (all 5 styles, pipe sheets
+  T_pipe_*_219_1): the wipe's layout position looks measured from the view's left edge at 384 scale; boxed, it lands
+  (1-fx)*640 layout px right. Wipe panes (fs 66f9cabbd22f0557, vs 67ef2df8...): hole rect e.g. -742,-264..-294,184
+  with 4 big black panes round it (RECOMP_NATIVE_VIEW_RECTS log data/R_pipe_m1.log f1478). 4:3: looked right.
+- (1) DONE (commit below): band fade now drawn once, over the finished scene, right before the frame's first layout
+  draw (Metal + Vulkan draw it at once; Vulkan untested), black over the band's top half. Shots native-title-shots/band/.
+  Water title = SMM2_SEED=18 (2912x432 low camera).
+- Coordinator order now: (1) iPad NSMBU underwater low-camera title shows no band fade (shot
+  ~/smm-work/native-title-shots/IPAD_602_nsmbu_water_lowcam_title.png), (2) finish sweep (nv0 43s runs left: re-run
+  sweepall.sh), (3) 1-Up cards, (4) SMB1 title 21:9.
 - 1b: sweep 4:3 nv1 done for m1 m3 mw wu (+3w pipe/door); all fine apart from 1a. Next: rest of sweepall.sh.
 
 ## Next (coordinator's queue, older notes)
