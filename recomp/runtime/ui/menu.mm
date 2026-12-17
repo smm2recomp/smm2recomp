@@ -1338,6 +1338,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), float
     bool shrt = width(false, fp.x) > avail;
     if (shrt && width(true, fp.x) > avail) fp.x = fmaxf(4, (avail - width(true, 0)) / (2 * ntabs));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, fp);
+    int was_focused = focused_tab;
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons | ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (int k = 0; k < ntabs; k++) {
             const Tab &t = tabs[k];
@@ -1355,7 +1356,9 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), float
                 ImGui::PushStyleColor(ImGuiCol_TabHovered, theme_palette().tab_alt);
             }
             if (g_focus_tab == -1 && !prelaunch) g_focus_tab = tabs[0].id;  // (no Prelaunch in game: the first tab)
-            bool focus_here = g_focus_tab == t.id || (g_focus_tab == -100 && t.id == g_tab);
+            // (-100: the open tab - the one asked for when a switch is on its way: g_tab is still the old one this frame)
+            bool focus_here = g_focus_tab == t.id ||
+                              (g_focus_tab == -100 && t.id == (g_tab_request != -2 && t.on ? g_tab_request : g_tab));
             bool open = ImGui::BeginTabItem(lbl, NULL, f);
             ImGui::PopStyleColor(lit ? 3 : 1);
             if (focus_here) {  // the controller's cursor starts on this tab (SetKeyboardFocusHere skips tabs: no tab stop)
@@ -1415,6 +1418,10 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), float
                 ImGui::EndTabItem();
             }
         }
+        // Up from the page onto the tab bar: the cursor on the open tab (ImGui picks the nearest, the first one)
+        if (was_focused == -99 && focused_tab != -99 && focused_tab != g_tab && g_tab_request == -2 &&
+            ImGui::GetCurrentContext()->NavCursorVisible)
+            g_focus_tab = g_tab, g_focus_frames = 0;
         g_tab_request = -2;
         opt_focus_first(false);  // (a page without option rows: nothing took it)
         ImGui::EndTabBar();
