@@ -21,7 +21,9 @@
 extern "C" {
 #include "../gamebanana.h"
 #include "../usermods.h"
+#include "../net/netcfg.h"
 }
+extern "C" bool launcher_has_settings(void);  // (launcher.mm: the desktop's app rows)
 
 typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;
 extern "C" int game_mod_toggles(const GameModToggle **out);
@@ -47,7 +49,8 @@ void menu_close(void);  // (menu.mm)
 // (no menu_keyboard_run here: it blocks re-presenting frames from the game thread, and these rows are drawn during
 // a present - opt_text has its own field, with the on-screen keyboard for a controller)
 #define MAX_SHOWN_ROWS 16
-#define ROW_SETS 2  // (0: the Online tab's rows; 1: the Online service page's, runtime/ui/online_setup.mm)
+#define ROW_SETS 3  // (0: the Online tab's rows; 1: the Online service page's, runtime/ui/online_setup.mm; 2: the
+                    //  Advanced tab's OpenCourse World address)
 static bool g_row_shown[ROW_SETS][MAX_SHOWN_ROWS];  // a secret row was activated: its field is drawn until the menu closes
 // What each text row held when the game last stored it. opt_text reports a change only when Enter confirmed one
 // (ImGuiInputTextFlags_EnterReturnsTrue), while ImGui edits the buffer as it is typed: so a field left by clicking
@@ -71,10 +74,12 @@ bool game_rows_draw(const GameModRow *r, int n, int set) {
     bool changed = false;
     for (int i = 0; i < n; i++) {
         if (!r[i].value && !r[i].text) { opt_section(r[i].label); continue; }
+        if (r[i].line) opt_hint(r[i].line);
         if (r[i].value) { changed |= opt_toggle(r[i].label, r[i].value, r[i].def, r[i].desc); continue; }
         // a secret: "set" / "not set" until the row is activated, then the field itself (never masked in place -
         // that would mean swapping the buffer under a live ImGui field)
         if (r[i].secret && i < MAX_SHOWN_ROWS && !shown[i]) {
+            if (r[i].line) opt_hint(r[i].line);
             if (opt_action(r[i].label, r[i].text[0] ? "set" : "not set", r[i].desc)) shown[i] = true;
             continue;
         }
@@ -138,16 +143,37 @@ static bool contains(const char *hay, const char *needle) {
 }
 
 // ---------------------------------------------------------------- built-in
-static void page_builtin(void) {
-    const GameModToggle *t;
-    int n = game_mod_toggles(&t);
-    if (n > 0 && t[0].value) opt_section("Built-in mods");
+// The game's switches laid out (game_mod_items: grouped, plain names, a hint each), the ones of one tab: GMI_MODS
+// here, GMI_ADVANCED on the Advanced tab. false: the game has no layout (its switches are listed as they come).
+static bool mod_items(int place) {
+    const GameModItem *it;
+    int n = game_mod_items(&it);
+    if (n <= 0) return false;
     bool changed = false;
+    const char *group = NULL;
     for (int i = 0; i < n; i++) {
-        if (!t[i].value) { opt_section(t[i].label); continue; }
-        changed |= opt_toggle(t[i].label, t[i].value, t[i].def, t[i].desc);
+        if (it[i].place != place || !it[i].value) continue;
+        if (!group || strcmp(group, it[i].group)) opt_section(group = it[i].group);
+        if (it[i].hint) opt_hint(it[i].hint);
+        if (it[i].tag) opt_tag(it[i].tag);
+        changed |= opt_toggle(it[i].label, it[i].value, it[i].def, it[i].desc);
     }
     if (changed) game_mod_toggles_changed();
+    return true;
+}
+
+static void page_builtin(void) {
+    if (!mod_items(GMI_MODS)) {
+        const GameModToggle *t;
+        int n = game_mod_toggles(&t);
+        if (n > 0 && t[0].value) opt_section("Built-in mods");
+        bool changed = false;
+        for (int i = 0; i < n; i++) {
+            if (!t[i].value) { opt_section(t[i].label); continue; }
+            changed |= opt_toggle(t[i].label, t[i].value, t[i].def, t[i].desc);
+        }
+        if (changed) game_mod_toggles_changed();
+    }
     const GameModTrigger *tr;
     int nt = game_mod_triggers(&tr);
     static int choice[16];
@@ -156,6 +182,7 @@ static void page_builtin(void) {
         bool on = !tr[i].available || tr[i].available();
         if (tr[i].nchoices > 0) {
             if (!on) opt_disable_next();
+            opt_hint("Which one the row below puts on.");
             opt_choice(tr[i].choice_label ? tr[i].choice_label : tr[i].label, &choice[i], tr[i].choices,
                        tr[i].nchoices, 0, tr[i].desc);
         }
@@ -413,14 +440,14 @@ void mods_page_test(void) {
 void mods_page(void) {
     mods_page_test();
     char installed[40];
-    snprintf(installed, sizeof installed, "Installed (%d)", usermods_count());
-    const char *pages[] = {"Built-in", installed, "GameBanana"};
+    snprintf(installed, sizeof installed, "My mods (%d)", usermods_count());
+    const char *pages[] = {"Built-in", installed, "Get mods"};
     int np = gb_available() ? 3 : 2;
     if (g_page >= np) g_page = 0;
-    opt_section("Mods");
     int page = g_page;
-    opt_choice("Show", &page, pages, np, 0, "Built-in: this program's own mods. Installed: mods you added (they "
-               "load at the next start). GameBanana: get more.");
+    opt_hint(np == 3 ? "Built-in mods, the mods you added, or more from GameBanana." : "Built-in mods, or the mods you added.");
+    opt_choice("Show", &page, pages, np, 0, "Built-in: this program's own mods (SMM1's features and more). My mods: "
+               "mods you added (they load at the next start). Get mods: download more from GameBanana.");
     if (page != g_page) g_mod = -1, g_gb = 0;  // (another page: no mod's page open)
     g_page = page;
     switch (g_page) {
@@ -470,11 +497,14 @@ void course_pack_rows(bool page) {
         return;
     }
     opt_section("Offline courses");
+    opt_hint("Where 100 Mario's next courses come from right now.");
     opt_action("Challenge courses", p.supply ? p.supply : "", p.supply_desc ? p.supply_desc : "");
+    opt_hint("Archived courses kept on this device, for 100 Mario.");
     opt_action("Course pack", p.status, p.desc);
     snprintf(d, sizeof d, "How many archived courses to keep on this device (the MB are what they take on it). More "
              "downloads only the difference; fewer deletes some. %s suggested.\n\nFree on this device: %s.",
              p.suggested > 0 && p.suggested < p.nsizes ? p.sizes[p.suggested] : "", fr);
+    opt_hint("How many archived courses to keep on this device.");
     pack_size_ring(p, "Size", d);
     if (p.state == GCP_DOWNLOADING) {
         char pct[16];
@@ -488,6 +518,7 @@ void course_pack_rows(bool page) {
     }
     static const char *const uses[] = {"When needed", "Never"};
     int use = p.use;
+    opt_hint("When needed: when your service has none ready or isn't answering.");
     if (opt_choice("Use it", &use, uses, 2, 0, "When needed: your service's courses first; the pack when it has none "
                    "ready or isn't answering, and for Expert and Super Expert, where services have few. Never: the "
                    "pack stays on this device and 100 Mario doesn't deal from it. SMM2's Endless Challenge stays your "
@@ -506,25 +537,90 @@ void course_pack_rows(bool page) {
     opt_action("About these courses", "CC BY-NC-SA 4.0", p.credit ? p.credit : "");
 }
 
-// The Online tab (owner, 2026-10-30: the Mods tab's Online page was hard to find): the backend and its accounts, the
-// game's own rows for it (OpenCourse World's domain, address and token), then the app's (updates, game files).
-// The game's first-start Online service page (runtime/ui/online_setup.mm) opens from its first row.
+// The Online tab (owner, 2026-10-30: the Mods tab's Online page was hard to find; 2026-12-17: one place for everything
+// online). One "Online service" row - it was two, "Choose a service" and "Online backend", for the same thing (the
+// game's rules: games/smm2/mods/online_rules.h OsService) - with the chosen service's own fields under it, then the
+// offline course pack, then the app's update check (desktop). OpenCourse World's optional address is on the Advanced
+// tab (mods_advanced_rows).
 extern "C" void menu_online_setup_open(bool at_start);  // (menu.mm)
+extern "C" bool launcher_update_rows(void);             // (launcher.mm)
+extern "C" bool launcher_files_rows(void);
+static char g_service_note[400];
+
+// The chosen service's text rows, without (advanced: only) OpenCourse World's optional address
+static int service_rows(int service, bool advanced, GameModRow *out, int room) {
+    const GameModRow *r;
+    int n = game_online_service_rows(service, &r), m = 0;
+    for (int i = 0; i < n && m < room; i++) {
+        bool addr = r[i].text && !strcmp(r[i].label, "Address") && r[i].hint && !strcmp(r[i].hint, "ask the resolver");
+        if (addr == advanced) out[m++] = r[i];
+    }
+    return m;
+}
+
 void online_page(void) {
     GameOnlineSetup s;
-    if (game_online_setup(&s)) {
+    if (game_online_setup(&s) && s.nservices > 0) {
         opt_section("Online service");
-        const char *now = s.current >= 0 && s.current < s.n ? s.c[s.current].label : s.now ? s.now : "not chosen";
-        char shown[96];
-        snprintf(shown, sizeof shown, "%s", now);
-        if (char *p = strstr(shown, " (")) *p = 0;  // ("OpenCourse World (recommended)": the name alone)
-        if (opt_action("Choose a service", shown, "Where Course World and the Endless Challenge come from: "
-                       "OpenCourse World or your own course server, each with what it needs. The same page as at the "
-                       "first start."))
-            menu_online_setup_open(false);
+        const char *names[8];
+        int k = 0;
+        for (int i = 0; i < s.nservices && k < 8; i++) names[k++] = s.services[i];
+        int cur = s.service, was = cur;  // (-1: none chosen yet - no segment lit)
+        char desc[1600];
+        int dn = snprintf(desc, sizeof desc, "Where Course World, the Endless Challenge and 100 Mario get their courses.");
+        for (int i = 0; i < s.n && dn < (int)sizeof desc; i++) {
+            char name[96];
+            snprintf(name, sizeof name, "%s", s.c[i].label);
+            if (char *q = strstr(name, " (")) *q = 0;
+            dn += snprintf(desc + dn, sizeof desc - dn, "\n\n%s: %s", name, s.c[i].line);
+        }
+        if (dn < (int)sizeof desc)
+            snprintf(desc + dn, sizeof desc - dn, "\n\nUntil you choose, Course World has only this device's own courses. "
+                     "A change takes effect when the game restarts.");
+        opt_tag("Restart");
+        opt_hint(s.service < 0 ? "Not chosen yet: Course World has only this device's courses."
+                               : "Where Course World, Endless and 100 Mario courses come from.");
+        if (opt_choice("Service", &cur, names, k, cur, desc, false) && cur != was && cur >= 0) {
+            game_online_service_choose(cur, g_service_note, sizeof g_service_note);
+            game_rows_forget(0), game_rows_forget(2);
+        }
+        if (s.service >= 0) {
+            static GameModRow rows[8];
+            int n = service_rows(s.service, false, rows, 8);
+            opt_indent(1);
+            if (n > 0 && game_rows_draw(rows, n, 0)) game_online_service_rows_changed(s.service);
+            opt_indent(-1);
+        }
+        if (g_service_note[0]) opt_action(g_service_note, "", "", false);
+        if (net_backend_restart_needed()) {
+            opt_hint("Progress since your last save is lost.");
+            if (opt_action("Restart the game now", "Restart",
+                           "The online service you chose takes effect when the game starts again. Progress since your "
+                           "last save is lost."))
+                rt_request_reboot(1 /* RT_REBOOT_GAME */), menu_close();
+        }
+    } else if (online_rows_available()) {
+        online_rows();  // (a game without the service page: the backend row alone)
     }
     course_pack_rows(false);
-    if (online_rows_available()) online_rows();
-    game_rows();
-    launcher_settings_rows();
+    launcher_update_rows();
+}
+
+// The Advanced tab's rows of the game's (menu.mm tab_advanced): its technical switches (preload, the word filter,
+// broken courses), OpenCourse World's optional address, and the app's game files (desktop)
+void mods_advanced_rows(void) {
+    mod_items(GMI_ADVANCED);
+    GameOnlineSetup s;
+    if (game_online_setup(&s) && s.service >= 0) {
+        static GameModRow rows[4];
+        int n = service_rows(s.service, true, rows, 4);
+        if (n > 0) {
+            opt_section("OpenCourse World");
+            if (game_rows_draw(rows, n, 2)) game_online_service_rows_changed(s.service);
+        }
+    }
+    if (launcher_has_settings()) {
+        opt_section("App");
+        launcher_files_rows();
+    }
 }

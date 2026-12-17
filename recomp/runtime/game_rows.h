@@ -27,12 +27,30 @@ typedef struct {
     const char *hint;   // shown when the field is empty ("not set")
     bool secret;        // not shown until the row is activated (and hidden again when the menu closes)
     int max_len;        // longest value accepted (0: the buffer's size decides)
+    const char *line;   // a one-line hint under the row (NULL: the description's first sentence, when short)
 } GameModRow;
+
+// ---- The built-in mods as the menu lays them out (runtime/ui/mods_page.mm; a game's own code fills it in:
+// games/smm2/mods/settings.c; runtime/game_hooks.c: none, and the Mods tab lists game_mod_toggles as they come). The
+// same switches as game_mod_toggles (the same bools; game_mod_toggles_changed applies a change), with plain names, a
+// one-line hint, a tag for what the change needs, grouped, and each on the tab it belongs on.
+enum { GMI_MODS = 0, GMI_ADVANCED = 1 };
+typedef struct {
+    const char *group;  // the section it is under (rows of a group are consecutive)
+    const char *label;  // its plain name
+    const char *hint;   // one line under it
+    const char *desc;   // the full description
+    bool *value;
+    bool def;
+    const char *tag;    // "Restart", "Next course" (NULL: at once)
+    int place;          // GMI_*
+} GameModItem;
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 int game_mod_rows(const GameModRow **out);  // how many, and where (runtime/game_hooks.c: none)
+int game_mod_items(const GameModItem **out); // the built-in mods' switches, laid out (runtime/game_hooks.c: none)
 void game_mod_rows_changed(void);           // one of them was changed in the menu
 // The secret rows go back to "set" / "not set" (runtime/ui/menu.mm calls this when the menu closes; drawn and
 // defined by runtime/ui/mods_page.mm, the Mods tab's Online page)
@@ -62,6 +80,10 @@ typedef struct {
                                 // one in use, else the recommended one (SMM2: OpenCourse World, 0.7.20)
     const char *notice;         // a sentence at the top of the page, drawn as a warning (NULL: none). SMM2: the
                                 // service the settings named is gone (Nextendo Network, #152)
+    // The Online tab's one "Online service" row (games/smm2/mods/online_rules.h OsService: the page's choices and the
+    // old "Online backend" row in one): its values' names, how many, and the one in use (-1: none chosen yet)
+    const char *const *services;
+    int nservices, service;
 } GameOnlineSetup;
 bool game_online_setup_due(void);              // show the page at this start
 bool game_online_setup(GameOnlineSetup *out);  // the page's contents now (false: the game has none)
@@ -70,6 +92,11 @@ void game_online_setup_choose(int choice, char *note, unsigned long cap);
 void game_online_setup_later(bool never);      // closed without a choice ("Later"; never: "Don't ask again")
 int game_online_setup_rows(int choice, const GameModRow **out);  // a choice's own fields while it is picked
 void game_online_setup_rows_changed(int choice);
+// The Online tab's service row: pick one (0..nservices-1; saved at once, note gets what happens next), and its own
+// fields while it is the one in use (OpenCourse World's domain and token, a server's address and token)
+void game_online_service_choose(int service, char *note, unsigned long cap);
+int game_online_service_rows(int service, const GameModRow **out);
+void game_online_service_rows_changed(int service);
 
 // ---- The optional offline course pack (0.7.20; recomp/docs/course-supply.md "I4"): its rows on the first-start page
 // (runtime/ui/online_setup.mm, section "OFFLINE COURSES (OPTIONAL)") and on the Online tab (runtime/ui/mods_page.mm,

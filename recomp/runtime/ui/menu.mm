@@ -67,6 +67,10 @@ struct QEvent {
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::vector<QEvent> q_events;
 static float g_pixel_density = 1;
+// pixels per point (the screen's density: 2 on a Retina Mac / iPad, about 2.5 on a Surface Duo) and the part of the
+// window clear of a notch / the home indicator (pixels), from the main thread for the render thread
+static std::atomic<float> g_display_scale{1};
+static std::atomic<int> g_safe_x{0}, g_safe_y{0}, g_safe_w{0}, g_safe_h{0};
 
 static void push(const QEvent &e) {
     pthread_mutex_lock(&q_lock);
@@ -330,6 +334,15 @@ bool menu_handle_event(const SDL_Event *e) {
 void menu_apply_window_requests(void *win) {
     SDL_Window *w = (SDL_Window *)win;
     g_pixel_density = SDL_GetWindowPixelDensity(w);
+    {
+        float ds = SDL_GetWindowDisplayScale(w);
+        g_display_scale = ds > 0 ? ds : g_pixel_density;
+        SDL_Rect r;
+        if (SDL_GetWindowSafeArea(w, &r)) {  // (points: in pixels for the render thread)
+            g_safe_x = (int)(r.x * g_pixel_density), g_safe_y = (int)(r.y * g_pixel_density);
+            g_safe_w = (int)(r.w * g_pixel_density), g_safe_h = (int)(r.h * g_pixel_density);
+        }
+    }
     // (Controls > Controller order: the controllers change players on this thread)
     input_pad_order_tick(g_open.load());
     static bool text_input;
@@ -438,6 +451,7 @@ static const ThemePalette &theme_palette(void) {
 
 // The current theme's accent as packed colour (a = 0..255), for the option rows and the other files' hand-drawn bits
 extern "C" uint32_t menu_accent(int a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(theme_palette().accent.x, theme_palette().accent.y, theme_palette().accent.z, a / 255.0f)); }
+extern "C" uint32_t menu_on_colour(void) { return ImGui::ColorConvertFloat4ToU32(theme_palette().tab_selected); }
 extern "C" uint32_t menu_muted(void) { return ImGui::ColorConvertFloat4ToU32(theme_palette().muted); }
 extern "C" float menu_row_round(void) { return theme_palette().row_round; }
 extern "C" float menu_row_border(void) { return theme_palette().row_border; }
@@ -662,6 +676,7 @@ static bool g_touch_ui =
 #else
     false;
 #endif
+static float g_min_touch_px;  // a fingertip's row: 44 pt in pixels (menu_render, from the screen's density)
 // What a pointer event says: on the iPhone / iPad always touch - iPadOS hands a pointer event over when the app comes
 // back from another one, which turned the rows compact (the text fields lost their margins: owner, 2026-10-30)
 static bool touch_layout(bool touch) {
@@ -770,50 +785,166 @@ extern "C" bool game_native_view_supported(void);  // runtime/game_hooks.c: the 
 extern "C" int input_pad_family(void);  // runtime/hle/input.c
 extern "C" double output_scale_dynamic_factor(void);
 
-static void tab_display(void) {
-    float scale = ImGui::GetFontSize() / 34;
-    opt_begin("##video", scale);
-    opt_section("Display");
-    opt_choice("Theme", &g_settings.theme, g_theme_names, N_THEMES, THEME_DEFAULT,
-               "The colours of this menu. Default: forest green and gold. NES: the 8-bit look of NES.css - dark panels, thick white borders, square edges and stepped corners.\n\n"
-               "Styled after https://nostalgic-css.github.io/NES.css/");
+// ---- the tabs' pages (owner, 2026-12-17, ~/.switchboard/share/menu-review/proposal.md): Game, Screen & Sound,
+// Controls, Online, Mods, Advanced, and the bar under them (Resume, Restart game, Quit on the desktop). Every row has
+// a plain name and a one-line hint; a tag says what a change needs ("Restart": the game restarted).
+#if (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE) || defined(__ANDROID__)
+#define MENU_MOBILE 1  // (iOS, Android: always the whole screen, no window, no keyboard shortcuts to tell)
+#endif
+static bool desktop(void) {
+#ifdef MENU_MOBILE
+    return false;
+#else
+    return true;
+#endif
+}
+
+static void tab_game(void) {
+    opt_begin("##game", ImGui::GetFontSize() / 34);
+    opt_section("Game");
+    {   // what the game is told the console's language is: its text follows this (runtime/settings.c)
+        char autol[64];
+        snprintf(autol, sizeof autol, "Auto (%s)", settings_language_name());
+        const char *names[N_LANGUAGES];
+        names[0] = autol;
+        for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_names[i];
+        opt_tag("Restart");
+        opt_hint("The game's text language.");
+        if (opt_choice("Language", &g_settings.language, names, N_LANGUAGES, LANG_AUTO,
+                       "The game's text language, as its own system setting. Auto: this device's language where the "
+                       "game has it, else English. Applies when the game restarts (Restart game, below)."))
+            settings_save();
+    }
+    opt_hint("Straight to the title screen when the game starts.");
+    if (opt_toggle("Skip logos at start", &g_settings.skip_intro, false,
+                   "Skips the opening logos and goes straight to the title screen when the game starts."))
+        settings_save();
+    opt_section("Where are the other settings?");
+    opt_hint("100 Mario, quick retry, SMM1 features and co-op: the Mods tab.");
+    opt_action("Mods", "", "100 Mario Challenge, quick retry, SMM1's features, co-op and the mods you add are on the "
+               "Mods tab. The online service and the course pack are on the Online tab; graphics and other technical "
+               "settings on the Advanced tab.", false);
+    opt_end();
+}
+
+static void tab_screen(void) {
+    opt_begin("##screen", ImGui::GetFontSize() / 34);
+    opt_section("Picture");
 #ifdef GAME_LA_SETTINGS  // (Link's Awakening's widened camera; nothing reads it in SMM2, which stays 16:9 with bars: #123)
     const char *aspects[] = {"Unlocked", "Original 16:9"};
     opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
                "Unlocked: the view fills the window, so wider (or taller) windows show more of the island - up to "
                "ultrawide; houses and dungeons keep their framing. Original 16:9: the game's own framing, with bars.");
 #endif
-    bool fs = g_settings.fullscreen;
-    if (opt_toggle("Fullscreen", &fs, false, "Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.")) {
-        g_settings.fullscreen = fs;
-        g_want_fullscreen_apply.store(true);
-    }
-    {   // (#151: the iPhone Duo's inner display, an iPad, a 16:10 Mac: runtime/nvn/output_scale.c)
-        const char *fits[] = {"Fit (bars)", "Zoom", "Fill (crop)"};
-        opt_choice("Screen fit", &g_settings.screen_fit, fits, N_FITS, FIT_FIT,
-                   "For screens that aren't 16:9 (iPad, the iPhone Duo's inner display, 16:10 Macs). Fit: the whole "
+    {   // (#151: the iPhone Duo's inner display, an iPad, a 16:10 Mac: runtime/nvn/output_scale.c; ini screen_fit)
+        const char *fits[] = {"Whole", "Zoom", "Fill"};
+        opt_hint("For screens that aren't 16:9: bars, halfway, or cropped.");
+        opt_choice("Picture fit", &g_settings.screen_fit, fits, N_FITS, FIT_FIT,
+                   "For screens that aren't 16:9 (iPad, the Surface Duo's inner display, 16:10 Macs). Whole: the whole "
                    "picture, with black bars. Fill: no bars - the picture is enlarged to cover the screen (never "
                    "stretched) and its edges are cut off, so the HUD's corners and the Course Maker's side menus can "
                    "be cut. Zoom: halfway between the two.");
     }
-    if (game_native_view_supported())  // (SMM2: games/smm2/native_view.c)
-        opt_toggle("Native view (experimental)", &g_settings.native_view, false,
+    if (game_native_view_supported()) {  // (SMM2: games/smm2/native_view.c; ini native_view, as before)
+        opt_hint("Courses in your screen's own shape instead of 16:9 with bars.");
+        opt_toggle("Wide view (experimental)", &g_settings.native_view, false,
                    "For screens that aren't 16:9: the course is shown in your screen's own shape instead of a 16:9 "
                    "picture with bars - more of the course, nothing stretched (the Switch's view is always inside it). "
                    "All course play (any course, Endless and 100 Mario, local co-op) and the title screen; menus "
-                   "and the Course Maker stay 16:9. Areas smaller than the view get bars on that side only. Screen "
+                   "and the Course Maker stay 16:9. Areas smaller than the view get bars on that side only. Picture "
                    "fit (Zoom / Fill) doesn't apply while it's showing. Always 16:9 in online multiplayer (every "
                    "player must see the same course) and in recordings, replays and the benchmark.");
-    opt_toggle("On-screen controls in the bars", &g_settings.touch_in_bars, true,
-               "When the picture has black bars beside it (Screen fit Fit or Zoom on an iPad, the iPhone Duo's inner "
-               "display, an ultrawide screen) and they're big enough, the on-screen controller goes into them instead "
-               "of over the game. Off: always over the game.");
-    opt_toggle("Show FPS", &g_settings.show_fps, false, "Shows the frame rate in the top right corner.");
-    opt_toggle("Show memory use", &g_settings.show_memory, false,
-               "Shows how much memory the app uses in the top right corner, once a second (on iPad and iPhone also how "
-               "much iOS still allows before it closes the app).");
+    }
+    opt_hint("The on-screen controller goes into the bars when they're big enough.");
+    opt_toggle("Touch controls in the bars", &g_settings.touch_in_bars, true,
+               "When the picture has black bars beside it (Picture fit Whole or Zoom on an iPad, the Surface Duo's "
+               "inner display, an ultrawide screen) and they're big enough, the on-screen controller goes into them "
+               "instead of over the game. Off: always over the game.");
+    if (desktop()) {
+        bool fs = g_settings.fullscreen;
+        opt_hint("Also F11, Alt+Enter or Cmd+Ctrl+F.");
+        if (opt_toggle("Full screen", &fs, false, "Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.")) {
+            g_settings.fullscreen = fs;
+            g_want_fullscreen_apply.store(true);
+        }
+    }
+    opt_section("Sound");
+    float pct = roundf(g_settings.volume * 100);
+    opt_hint("100% is the game's own level.");
+    if (opt_slider("Volume", &pct, 0, 200, 5, 100, "%g%%",
+                   "The game's volume. 100% is the game's own level; above it, louder."))
+        g_settings.volume = pct / 100.0f;
+    if (desktop()) {
+        opt_hint("Silent while another window is in front.");
+        opt_toggle("Mute in background", &g_settings.mute_in_background, false,
+                   "Silences the game while its window is not in front (another app has focus, or it is minimized) or "
+                   "the app is in the background. The game keeps running; the sound fades back when you return.");
+    }
+    opt_section("Menu");
+    opt_hint("The look of this menu.");
+    opt_choice("Menu style", &g_settings.theme, g_theme_names, N_THEMES, THEME_DEFAULT,
+               "The colours of this menu. Default: forest green and gold. NES: the 8-bit look of NES.css - dark panels, thick white borders, square edges and stepped corners.\n\n"
+               "Styled after https://nostalgic-css.github.io/NES.css/");
+    opt_end();
+}
 
-    opt_section("Rendering");
+
+// Mods: the game's own mods (runtime/game_rows.h game_mod_items: grouped, plain names, a hint each; or the switches as
+// they come, game_mod_toggles), the mods the player added and GameBanana (runtime/ui/mods_page.mm). The tab shows only
+// when a game has some.
+typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;
+extern "C" int game_mod_toggles(const GameModToggle **out);
+extern "C" void game_mod_toggles_changed(void);
+typedef struct {
+    const char *label, *desc;
+    bool (*available)(void);
+    void (*trigger)(int choice);
+    const char *choice_label;
+    const char *const *choices;
+    int nchoices;
+    const char *(*why)(void);  // greyed out: a few words on why (shown on the row; NULL or "": none)
+} GameModTrigger;  // (runtime/game_hooks.c)
+extern "C" int game_mod_triggers(const GameModTrigger **out);
+extern "C" bool launcher_has_settings(void);   // runtime/ui/launcher.mm: the app's rows (desktop)
+extern "C" bool online_rows_available(void);   // runtime/ui/online_rows.mm: the Online section (backend)
+extern "C" void online_rows(void);
+void mods_page(void);          // runtime/ui/mods_page.mm: the tab's pages (built-in, my mods, get mods)
+bool mods_page_used_back(void);  // (B left a mod's page there: the menu stays open)
+void mods_advanced_rows(void);   // ... the game's rows on the Advanced tab
+void menu_close(void) { set_open(false); }
+static void tab_mods(void) {
+    opt_begin("##mods", ImGui::GetFontSize() / 34);
+    mods_page();
+    opt_end();
+}
+
+void online_page(void);  // runtime/ui/mods_page.mm: the online service, its fields, the course pack, app updates
+static void tab_online(void) {
+    opt_begin("##online", ImGui::GetFontSize() / 34);
+    online_page();
+    opt_end();
+}
+
+extern "C" void rt_request_reboot(int kind);  // runtime/main.c (RT_REBOOT_TITLE = 2: the start screen)
+// "v0.5.3" and, in an app bundle (iOS, the macOS app), its build number: "v0.5.3 (330)"
+#ifndef RECOMP_VERSION
+#define RECOMP_VERSION "dev"  // (the Makefile passes the tag or git's description)
+#endif
+static const char *app_version(void) {
+    static char v[64];
+    if (!v[0]) {
+        snprintf(v, sizeof v, "%s", RECOMP_VERSION);
+#ifdef __APPLE__
+        NSString *b = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
+        if (b.length && ![b isEqualToString:@"1"]) snprintf(v + strlen(v), sizeof v - strlen(v), " (%s)", b.UTF8String);
+#endif
+    }
+    return v;
+}
+
+static void tab_advanced(void) {
+    opt_begin("##advanced", ImGui::GetFontSize() / 34);
+    opt_section("Graphics");
     // display order -> RES_* (the ini / enum order predates the menu order)
     // (up to 4x: 7680 x 4320, 8K - more only ran out of GPU memory, and sat next to 75% in the list)
     // (Match display in the middle: left from it 75% / 50% / 25%, right Dynamic then 1x-4x; user 2026-10-11)
@@ -833,6 +964,7 @@ static void tab_display(void) {
                                       "%.0f x %.0f.", 1920.0 * sx, 1080.0 * sy);
         if (g_settings.res_mode == RES_DYNAMIC)
             snprintf(d + n, sizeof d - n, " Dynamic: %.0f%% of the display right now.", output_scale_dynamic_factor() * 100);
+        opt_hint("How sharp the game renders.");
         if (opt_choice("Internal resolution", &ri, res, NRES, RES_MATCH_AT, d, false)) g_settings.res_mode = res_mode[ri];
     }
     {   // each OS's own upscaler next to bilinear (UPSCALE_SHARP: MetalFX on macOS, AMD FSR 1 on Windows)
@@ -851,10 +983,14 @@ static void tab_display(void) {
             snprintf(udm, sizeof udm, "%s\n\nNot used at Match display: the game already renders at your display's resolution.", ud);
             ud = udm;
             opt_disable_next();
+            opt_hint("Not used at Match display.");
+        } else {
+            opt_hint("How a lower resolution is scaled up.");
         }
         if (opt_choice("Upscaler", &ui, ups, 2, 1, ud)) g_settings.upscaler = ui ? UPSCALE_SHARP : UPSCALE_BILINEAR;
     }
     static const char *aa[] = {"Off", "SMAA"};
+    opt_hint("Smooths jagged edges.");
     opt_choice("Anti-aliasing", &g_settings.antialias, aa, 2, AA_OFF,
                "Smooths jagged edges of the game image before it is scaled to the window. SMAA: finds the edges and "
                "blends only along them, so textures stay sharp. Most useful at a lower internal resolution.");
@@ -865,6 +1001,7 @@ static void tab_display(void) {
     static const char *fg[] = {"Off", "120 fps"};
     int nfg = 2;
 #endif
+    opt_hint("A made-up frame between real ones, for 120 Hz screens.");
     opt_choice("Frame generation", &g_settings.frame_gen, fg, nfg, FRAMEGEN_OFF,
                "Adds a generated frame between each pair of real frames for 120 fps on 120 Hz displays (ProMotion, "
                "high-refresh monitors). The game itself still runs at 60. Adds a little input lag; fast motion may show "
@@ -873,23 +1010,12 @@ static void tab_display(void) {
                "nothing on a 60 Hz display.");
 #ifndef __APPLE__  // (Vulkan's present mode, runtime/nvn/vulkan/device.c: Metal has no such choice)
     static const char *pacing[] = {"Low latency", "V-Sync"};
+    opt_hint("Try Low latency if a busy desktop slows the game.");
     opt_choice("Frame pacing", &g_settings.present, pacing, 2, PRESENT_DEFAULT,
                "How finished frames reach the display. V-Sync: each frame waits for the display's next refresh, in "
                "order - the smoothest motion, and the default on Windows, where scrolling stuttered without it. Low "
                "latency: the newest frame is shown at each refresh, also without tearing, about a frame sooner; on "
                "some systems V-Sync lets a busy desktop slow the whole game down, so try this if it does.");
-#endif
-
-    opt_section("Game");
-    if (opt_toggle("Skip intro", &g_settings.skip_intro, false,
-                   "Skips the opening logos and goes straight to the title screen when the game starts.")) {
-        settings_save();
-    }
-#ifdef GAME_LA_SETTINGS  // (Link's Awakening's, from the runtime this one shares: nothing in other games)
-    opt_toggle("Remove blur", &g_settings.blur_removal, false,
-               "Turns off the tilt-shift blur at the top and bottom of the screen.");
-    opt_toggle("Hide Hero Mode icon", &g_settings.hide_hero_icon, false,
-               "Hides the Hero Mode emblem in the corner of the screen while playing a Hero Mode file.");
 #endif
     {   // the shader compile-ahead (GitHub #37): how far it is, and the switch to let it run at full speed
         opt_section("Shaders");
@@ -898,125 +1024,41 @@ static void tab_display(void) {
         if (a.state == 2) snprintf(v, sizeof v, "Prepared");
         else if (a.state == 1) snprintf(v, sizeof v, "Preparing: %d so far", a.items);
         else snprintf(v, sizeof v, "Starts with the game");
+        opt_hint("Prepared in the background, so effects don't hitch.");
         opt_action("Shader preparation", v,
                    "The game's shaders are prepared in the background while you play, so effects don't hitch the first "
                    "time they appear. It takes a few minutes the first time, and again after an update; until it's "
                    "done, the first time something appears it may hitch briefly. Once prepared, they're kept.");
+        opt_tag("Next start");
+        opt_hint("Every CPU core: sooner, but the game may stutter meanwhile.");
         opt_toggle("Prepare at full speed", &g_settings.ahead_fast, false,
                    "Prepares the shaders with every CPU core and without pausing for the game. It finishes much sooner "
                    "but can make the game stutter meanwhile: turn it on, wait at the title screen until Shader "
                    "preparation says Prepared, then turn it off if you like. From the next start.");
     }
-    opt_end();
-}
-
-static void tab_audio(void) {
-    opt_begin("##audio", ImGui::GetFontSize() / 34);
+    opt_section("On screen");
+    opt_hint("The frame rate in the top right corner.");
+    opt_toggle("Show FPS", &g_settings.show_fps, false, "Shows the frame rate in the top right corner.");
+    opt_hint("The app's memory use in the top right corner.");
+    opt_toggle("Show memory use", &g_settings.show_memory, false,
+               "Shows how much memory the app uses in the top right corner, once a second (on iPad and iPhone also how "
+               "much iOS still allows before it closes the app).");
     opt_section("Sound");
-    float pct = roundf(g_settings.volume * 100);
-    if (opt_slider("Volume", &pct, 0, 200, 5, 100, "%g%%",
-                   "The game's volume. 100% is the game's own level; above it, louder."))
-        g_settings.volume = pct / 100.0f;
+    opt_hint("The game's reverb effect.");
     opt_toggle("Reverb", &g_settings.reverb, true, "The game's reverb effect.");
-    opt_toggle("Movie audio", &g_settings.movie_audio, true,
+    opt_tag("Next movie");
+    opt_hint("Sound in the game's movies.");
+    opt_toggle("Movie sound", &g_settings.movie_audio, true,
                "Sound in the game's movies. Applies the next time a movie starts.");
-    opt_toggle("Mute in background", &g_settings.mute_in_background, false,
-               "Silences the game while its window is not in front (another app has focus, or it is minimized) or "
-               "the app is in the background. The game keeps running; the sound fades back when you return.");
-    opt_end();
-}
-
-// Mods: the game's settings page - online backend, course source, each SMM1 feature (runtime/game_hooks.c
-// game_mod_toggles; the tab shows only when a game has some). An entry without a value starts a section, titled by its
-// label (desc unused): {"Online", NULL, NULL, false}. Entries before the first section go under "Mods".
-typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;
-extern "C" int game_mod_toggles(const GameModToggle **out);
-extern "C" void game_mod_toggles_changed(void);
-typedef struct {
-    const char *label, *desc;
-    bool (*available)(void);
-    void (*trigger)(int choice);
-    const char *choice_label;
-    const char *const *choices;
-    int nchoices;
-    const char *(*why)(void);  // greyed out: a few words on why (shown on the row; NULL or "": none)
-} GameModTrigger;  // (runtime/game_hooks.c)
-extern "C" int game_mod_triggers(const GameModTrigger **out);
-extern "C" bool launcher_has_settings(void);   // runtime/ui/launcher.mm: the Mods tab's app section (desktop)
-extern "C" bool launcher_settings_rows(void);
-extern "C" bool online_rows_available(void);   // runtime/ui/online_rows.mm: the Online section (backend)
-extern "C" void online_rows(void);
-void mods_page(void);          // runtime/ui/mods_page.mm: the tab's pages (built-in, installed, GameBanana, online)
-bool mods_page_used_back(void);  // (B left a mod's page there: the menu stays open)
-void menu_close(void) { set_open(false); }
-static void tab_mods(void) {
-    opt_begin("##mods", ImGui::GetFontSize() / 34);
-    mods_page();
-    opt_end();
-}
-
-void online_page(void);  // runtime/ui/mods_page.mm: the backend, its accounts, the game's rows for it, the app's
-static void tab_online(void) {
-    opt_begin("##online", ImGui::GetFontSize() / 34);
-    online_page();
-    opt_end();
-}
-
-// Quit: back to the start screen (in game: the game reboots to it) or out to the desktop. Each asks first (progress
-// since the last save is lost); B / Esc or Cancel backs out.
-extern "C" void rt_request_reboot(int kind);  // runtime/main.c (RT_REBOOT_TITLE = 2: the start screen)
-// "v0.5.3" and, in an app bundle (iOS, the macOS app), its build number: "v0.5.3 (330)"
-#ifndef RECOMP_VERSION
-#define RECOMP_VERSION "dev"  // (the Makefile passes the tag or git's description)
+#ifdef GAME_LA_SETTINGS  // (Link's Awakening's, from the runtime this one shares: nothing in other games)
+    opt_toggle("Remove blur", &g_settings.blur_removal, false,
+               "Turns off the tilt-shift blur at the top and bottom of the screen.");
+    opt_toggle("Hide Hero Mode icon", &g_settings.hide_hero_icon, false,
+               "Hides the Hero Mode emblem in the corner of the screen while playing a Hero Mode file.");
 #endif
-static const char *app_version(void) {
-    static char v[64];
-    if (!v[0]) {
-        snprintf(v, sizeof v, "%s", RECOMP_VERSION);
-#ifdef __APPLE__
-        NSString *b = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
-        if (b.length && ![b isEqualToString:@"1"]) snprintf(v + strlen(v), sizeof v - strlen(v), " (%s)", b.UTF8String);
-#endif
-    }
-    return v;
-}
-static void tab_quit(float scale, bool in_game) {
-    static int ask;  // 0: the choices; 1: start screen?; 2: desktop?; 3: restart?
-    if (ask && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
-        ask = 0;
-    const char *lost = in_game ? "\n\nProgress since your last save is lost." : "";
-    char d0[200], d1[200], d2[200];
-    snprintf(d0, sizeof d0, "Starts the game again right away, without going through the start screen or closing the app.%s", lost);
-    snprintf(d1, sizeof d1, "Leaves the game and goes back to the start screen.%s", lost);
-    snprintf(d2, sizeof d2, "Closes " GAME_TITLE ".%s", lost);
-    opt_begin("##quit", scale);
-    opt_section("Quit");
-    if (!ask) {
-        if (!in_game) opt_disable_next();  // (nothing running to restart)
-        if (opt_action("Restart the Game", "", in_game ? d0 : "No game is running.")) ask = 3;
-        if (!in_game) opt_disable_next();  // (already on it)
-        if (opt_action("Quit to Start Screen", "", in_game ? d1 : "You're on the start screen.")) ask = 1;
-        if (opt_action("Quit to Desktop", "", d2)) ask = 2;
-    } else {
-        if (opt_action(ask == 3 ? "Yes, restart the game" : ask == 1 ? "Yes, quit to Start Screen" : "Yes, quit to Desktop",
-                       "", ask == 3 ? d0 : ask == 1 ? d1 : d2)) {
-            settings_save();
-            if (ask == 3) {
-                rt_request_reboot(1 /* RT_REBOOT_GAME */);
-                set_open(false);
-            } else if (ask == 1) {
-                rt_request_reboot(2);
-                set_open(false);
-            } else {
-                SDL_Event q = {};
-                q.type = SDL_EVENT_QUIT;
-                SDL_PushEvent(&q);
-            }
-            ask = 0;
-        }
-        if (opt_action("Cancel", "", "Stays where you are.")) ask = 0;
-    }
+    mods_advanced_rows();  // (the game's technical switches, OpenCourse World's address, the game files)
     opt_section("About");
+    opt_hint("Please include it in bug reports.");
     opt_action("Version", app_version(), "This program's version (and build number, in an app). Please include it "
                "in bug reports.", false);
     opt_end();
@@ -1074,29 +1116,18 @@ static void tab_about(void) {
         controls_order_draw(g_font_big);
         return;
     }
-    header("Button prompts");
+    opt_section("Buttons");
     {
         static const char *const fam[] = {"Nintendo", "Xbox", "PlayStation"};
         char autol[64];
         snprintf(autol, sizeof autol, "Auto (%s)", fam[input_pad_family() % 3]);
         const char *names[] = {autol, "Nintendo", "Xbox", "PlayStation"};
-        choice("Button icons", &g_settings.prompts, names, 4);
+        opt_hint("Which button pictures the game shows.");
+        if (opt_choice("Button icons", &g_settings.prompts, names, 4, PROMPTS_AUTO,
+                       "The button pictures in the game's own prompts. Auto: the kind of the controller you use."))
+            settings_save();
     }
-    ImGui::Spacing();
-    header("System language");
-    {
-        // what the game is told the console's language is: its text follows this (runtime/settings.c)
-        char autol[64];
-        snprintf(autol, sizeof autol, "Auto (%s)", settings_language_name());
-        const char *names[N_LANGUAGES];
-        names[0] = autol;
-        for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_names[i];
-        if (choice("Language", &g_settings.language, names, N_LANGUAGES)) settings_save();
-    }
-    hint("The game's text language, as its own system setting. Applies when the game restarts: Quit -> Title "
-         "screen, then Play.");
-    ImGui::Spacing();
-    header("Controls");
+    opt_hint("Keyboard and touch are player 1; controllers player 2 on.");
     if (opt_toggle("Controllers start at player 2", &g_settings.pads_from_p2, false,
                    "The keyboard and the on-screen controls are player 1, and every controller is the next player "
                    "(player 2, 3, 4), for local multiplayer with a keyboard and one controller. Off: the first "
@@ -1104,6 +1135,7 @@ static void tab_about(void) {
         settings_save();
         input_pads_reassign();
     }
+    opt_hint("In menus, the bottom button confirms (the Xbox habit).");
     if (opt_toggle("A and B swapped in menus", &g_settings.menu_ab_swap, false,
                    "In the game's menus and this one, a controller's A and B trade places from where they are bound: "
                    "with the default bindings the bottom button confirms and the right one goes back (the Xbox "
@@ -1113,10 +1145,12 @@ static void tab_about(void) {
     }
     controls_bindings_draw(ImGui::GetFontSize() / 34);
     opt_section("Sticks");
+    opt_hint("Raise it if the stick drifts.");
     if (opt_int("Left stick dead zone", &g_settings.stick_deadzone_l, 0, 30, 1, 0, "%d%%",
                 "Ignores small left stick movement, on every controller. Raise it if the stick drifts.", "Off")) {
         settings_save();
     }
+    opt_hint("Raise it if the stick drifts.");
     if (opt_int("Right stick dead zone", &g_settings.stick_deadzone_r, 0, 30, 1, 0, "%d%%",
                 "Ignores small right stick movement, on every controller. Raise it if the stick drifts.", "Off")) {
         settings_save();
@@ -1125,11 +1159,14 @@ static void tab_about(void) {
     ImGui::SameLine(0, 48 * (ImGui::GetFontSize() / 34));
     stick_preview("Right stick", 1, g_settings.stick_deadzone_r);
     hint("Cross: the stick. Dot: what the game gets. Circle: the dead zone.");
-    ImGui::Spacing();
-    header("Menu");
-    ImGui::TextUnformatted("Open / close this menu:  F1, Esc, the controller's Home / Xbox / PlayStation button, or Back + Start");
-    ImGui::TextUnformatted("Switch tabs:  L / R  (Q / E)        Back:  B  (Esc)");
-    ImGui::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
+    opt_section("This menu");
+#ifdef MENU_MOBILE
+    hint("Open or close it: the menu button at the top right, a controller's Home button, or Minus + Plus together. "
+         "Switch tabs: L / R.");
+#else
+    hint("Open or close it: F1 or Esc, a controller's Home / Xbox / PlayStation button, or Back + Start. Switch tabs: "
+         "L / R (Q / E). Back: B (Esc). Full screen: F11 or Alt+Enter.");
+#endif
 }
 
 
@@ -1236,30 +1273,33 @@ extern "C" int menu_keyboard_run(const char *initial, int max_len, char *out, in
 // The tab bar and its pages, into the current window: the in-game menu, and the start screen's Settings (in_game
 // false: nothing of the game is loaded yet - the tabs that need it are greyed out; prelaunch: the start screen's own
 // first tab, game files and fonts, drawn by launcher.mm).
-static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
-    // (id: the page; -1 = Prelaunch)
-    struct Tab { const char *name; int id; bool on; };
-    Tab tabs[11];
+static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), float bar_h = 0) {
+    // (id: the page; -1 = Prelaunch. Ids are the old ones where a tab stayed: LARECOMP_MENU_TAB and the code below.
+    // 1, the old Audio tab, opens Screen & Sound; 9, the old Quit tab, Advanced: its rows are the bar now.)
+    struct Tab { const char *name, *shrt; int id; bool on; };
+    Tab tabs[12];
     int ntabs = 0;
-    if (prelaunch) tabs[ntabs++] = {"Prelaunch", -1, true};
-    // (LAS Recomp's game tabs - Save Editor, Randomizer, Warp, Cheats, Gameplay, Cosmetics - are not part of the
-    // shared runtime; their ids stay unused so the test hooks keep their numbers)
-    static const char *names[] = {"Video", "Audio", "Mods", "Online", "", "", "", "", "Controls", "Quit"};
-    static const int order[] = {8, 0, 1, 2, 3, 9};  // Controls, Video, Audio, Mods, Online, Quit
+    if (prelaunch) tabs[ntabs++] = {"Prelaunch", "Prelaunch", -1, true};
     const GameModToggle *mods;
     const GameModTrigger *triggers;
     const GameModRow *mrows;
-    bool have_mods = game_mod_toggles(&mods) > 0 || game_mod_rows(&mrows) > 0 ||
-                     game_mod_triggers(&triggers) > 0 || launcher_has_settings() || online_rows_available();
-    for (int i : order)  // (Quit: in game only; Mods: when the game has some)
-        if ((i != 9 || !prelaunch) && (i != 2 || have_mods) && (i != 3 || online_rows_available() || launcher_has_settings()))
-            tabs[ntabs++] = {names[i], i, true};
+    bool have_mods = game_mod_toggles(&mods) > 0 || game_mod_rows(&mrows) > 0 || game_mod_triggers(&triggers) > 0;
+    bool have_online = online_rows_available() || launcher_has_settings();
+    tabs[ntabs++] = {"Game", "Game", 5, true};
+    tabs[ntabs++] = {"Screen & Sound", "Screen", 0, true};
+    tabs[ntabs++] = {"Controls", "Controls", 8, true};
+    if (have_online) tabs[ntabs++] = {"Online", "Online", 3, true};
+    if (have_mods) tabs[ntabs++] = {"Mods", "Mods", 2, true};
+    tabs[ntabs++] = {"Advanced", "More", 6, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;
     // L/R (or Q/E) switch tabs, skipping greyed-out ones (not while typing: Q / E are letters then, and the on-screen
     // keyboard has the controller)
-    if (g_tab_request_ext >= 0) { g_tab_request = g_tab_request_ext; g_tab_request_ext = -1; }
+    if (g_tab_request_ext >= 0) {
+        g_tab_request = g_tab_request_ext == 1 ? 0 : g_tab_request_ext == 9 ? 6 : g_tab_request_ext;
+        g_tab_request_ext = -1;
+    }
     bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();
     static int focused_tab = -99;  // the tab the controller's cursor is on (from the frame before; -99: none)
     if (!any_popup && !typing) {
@@ -1280,15 +1320,25 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     opt_focus_first(down_from_tab);
     // touch: taller, wider tabs, and the pages' buttons / combos too (a fingertip's size)
     bool touch = g_touch_ui;
-    if (touch) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 1.6f,
-                                                                      ImGui::GetStyle().FramePadding.y * 2.2f));
-    if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
+    ImVec2 fp = ImGui::GetStyle().FramePadding;
+    if (touch) fp = ImVec2(fp.x * 1.6f, fmaxf(fp.y * 2.2f, (g_min_touch_px - ImGui::GetFontSize()) * 0.5f));
+    // the names whole when they all fit, else the short ones, then tighter: a tab's name is never cut short
+    float avail = ImGui::GetContentRegionAvail().x, sp = ImGui::GetStyle().ItemInnerSpacing.x;
+    auto width = [&](bool shrt, float padx) {
+        float t = 0;
+        for (int k = 0; k < ntabs; k++) t += ImGui::CalcTextSize(shrt ? tabs[k].shrt : tabs[k].name).x + 2 * padx + sp;
+        return t;
+    };
+    bool shrt = width(false, fp.x) > avail;
+    if (shrt && width(true, fp.x) > avail) fp.x = fmaxf(4, (avail - width(true, 0)) / (2 * ntabs));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, fp);
+    if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons | ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (int k = 0; k < ntabs; k++) {
             const Tab &t = tabs[k];
             ImGuiTabItemFlags f = g_tab_request == t.id && t.on ? ImGuiTabItemFlags_SetSelected : 0;
             char lbl[64];
-            snprintf(lbl, sizeof lbl, prelaunch ? " %s " : "  %s  ", t.name);  // (ten tabs: tighter, so none is cut short)
-            ImGui::BeginDisabled(!t.on);  // (out of the game: Save Editor, Warp, Cheats)
+            snprintf(lbl, sizeof lbl, "%s###tab%d", shrt ? t.shrt : t.name, t.id);
+            ImGui::BeginDisabled(!t.on);
             // focus (controller / keyboard): the tab lights up a little with a gold bar along its bottom, instead of
             // ImGui's outline (it sits 4 px outside the tab and the tab bar's clipping could cut its top off on macOS)
             // (focused_tab: from the frame before - colours go in before the tab is drawn)
@@ -1298,7 +1348,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 ImGui::PushStyleColor(ImGuiCol_Tab, theme_palette().tab_alt);
                 ImGui::PushStyleColor(ImGuiCol_TabHovered, theme_palette().tab_alt);
             }
-            if (g_focus_tab == -1 && !prelaunch) g_focus_tab = 8;  // (no Prelaunch in game: Controls, the first tab)
+            if (g_focus_tab == -1 && !prelaunch) g_focus_tab = tabs[0].id;  // (no Prelaunch in game: the first tab)
             bool focus_here = g_focus_tab == t.id || (g_focus_tab == -100 && t.id == g_tab);
             bool open = ImGui::BeginTabItem(lbl, NULL, f);
             ImGui::PopStyleColor(lit ? 3 : 1);
@@ -1319,38 +1369,40 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
             else if (focused_tab == t.id) focused_tab = -99;
             ImGui::EndDisabled();
             if (open) {
+                ImGui::PopStyleVar();  // (the pages keep the menu's own frame padding)
+                if (touch) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 1.6f,
+                                                                                  ImGui::GetStyle().FramePadding.y * 2.2f));
                 g_tab = t.id;
                 // (Controls > Controller order: left with its tab)
                 if (t.id != 8 && input_pad_order_active()) input_pad_order_request(PAD_ORDER_CANCEL);
                 ImGui::Spacing();
-                ImGui::BeginChild("##page", ImVec2(0, 0), ImGuiChildFlags_None,  // (the rest of the window: no hint line)
-                                  ImGuiWindowFlags_NavFlattened);
-                // Down from the tab bar, pages that aren't option rows (Prelaunch, Controls, Warp): their first control
+                ImGui::BeginChild("##page", ImVec2(0, -bar_h), ImGuiChildFlags_None, ImGuiWindowFlags_NavFlattened);
+                // Down from the tab bar, pages that aren't option rows (Prelaunch, Controls): their first control
                 // (option-row pages: opt_focus_first)
-                if (down_from_tab && (t.id == -1 || t.id == 8 || t.id == 4)) {
-                    opt_focus_first(false);
-                    ImGui::SetKeyboardFocusHere();
-                    ImGui::SetNavCursorVisible(true);
-                }
-                // Down from the tab bar, pages that aren't option rows (Prelaunch, Controls, Warp): their first control
-                // (option-row pages: opt_focus_first)
-                if (down_from_tab && (t.id == -1 || t.id == 8 || t.id == 4)) {
+                if (down_from_tab && (t.id == -1 || t.id == 8)) {
                     opt_focus_first(false);
                     ImGui::SetKeyboardFocusHere();
                     ImGui::SetNavCursorVisible(true);
                 }
                 switch (t.id) {
                 case -1: prelaunch(scale); break;
-                case 0: tab_display(); break;
-                case 1: tab_audio(); break;
+                case 0: tab_screen(); break;
                 case 2: tab_mods(); break;
                 case 3: tab_online(); break;
+                case 5: tab_game(); break;
+                case 6: tab_advanced(); break;
                 case 8: tab_about(); break;
-                case 9: tab_quit(scale, in_game); break;
                 }
                 static const char *scroll_test = getenv("LARECOMP_MENU_SCROLL");  // test hook: page scroll, 0..1
-                if (scroll_test) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(scroll_test));
+                if (scroll_test) {
+                    ImGuiWindow *pw = ImGui::GetCurrentWindow();  // (the page's own rows scroll in their child)
+                    ImGuiWindow *rows = pw->DC.ChildWindows.Size ? pw->DC.ChildWindows.back() : NULL;
+                    if (rows && rows->ScrollMax.y > 0) ImGui::SetScrollY(rows, rows->ScrollMax.y * (float)atof(scroll_test));
+                    else ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(scroll_test));
+                }
                 ImGui::EndChild();
+                if (touch) ImGui::PopStyleVar();
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, fp);
                 ImGui::EndTabItem();
             }
         }
@@ -1358,7 +1410,81 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
         opt_focus_first(false);  // (a page without option rows: nothing took it)
         ImGui::EndTabBar();
     }
-    if (touch) ImGui::PopStyleVar();
+    ImGui::PopStyleVar();
+}
+
+// The bar under the tabs, in the game: Resume, Restart game, and on the desktop Quit (to the start screen or the
+// desktop; there is no start screen on iOS). Restart and Quit ask first: progress since the last save is lost.
+static float bar_height(void) {
+    return fmaxf(ImGui::GetFontSize() * 1.9f, g_touch_ui ? g_min_touch_px : 0) + ImGui::GetStyle().ItemSpacing.y * 2;
+}
+static bool bar_button(const char *label, ImVec4 fill, float h) {
+    ImGui::PushStyleColor(ImGuiCol_Button, fill);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetFontSize() * 0.8f, (h - ImGui::GetFontSize()) * 0.5f));
+    bool b = ImGui::Button(label);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    return b;
+}
+static bool bottom_bar(float h) {  // (true: B / Esc went to it - cancelled a question - and doesn't close the menu)
+    static int ask;  // 0: the buttons; 1: restart?; 2: quit where?
+    bool used = false;
+    if (ask && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+        ask = 0, used = true;
+    float bh = h - ImGui::GetStyle().ItemSpacing.y * 2;
+    ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y * 0.5f));
+    const ImVec4 green = theme_palette().tab_selected, plain = theme_palette().button, red = ImVec4(0.55f, 0.18f, 0.14f, 1);
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+    auto note = [&](const char *t) {  // (a line of text after the buttons, when it fits on the bar)
+        float top = ImGui::GetItemRectMin().y, right = ImGui::GetItemRectMax().x;
+        float room = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - right - sp;
+        if (ImGui::CalcTextSize(t).x > room) return;
+        (void)top;
+        ImGui::SameLine();  // (the line's text baseline is the buttons': centred on them)
+        ImGui::TextDisabled("%s", t);
+    };
+    bool start_screen = launcher_has_settings();  // (desktop: the start screen exists)
+    if (ask == 0) {
+        if (bar_button("Resume", green, bh)) set_open(false), ask = 0;
+        ImGui::SameLine();
+        if (bar_button("Restart game", plain, bh)) ask = 1;
+        if (desktop()) {
+            ImGui::SameLine();
+            if (bar_button("Quit...", plain, bh)) ask = 2;
+        }
+        note(g_touch_ui ? "Tap a name to read more" : "Click a name to read more");
+    } else if (ask == 1) {
+        if (bar_button("Yes, restart", red, bh)) {
+            settings_save();
+            rt_request_reboot(1 /* RT_REBOOT_GAME */);
+            set_open(false);
+            ask = 0;
+        }
+        ImGui::SameLine();
+        if (bar_button("Cancel", plain, bh)) ask = 0;
+        note("Progress since your last save is lost.");
+    } else {
+        if (start_screen) {
+            if (bar_button("To the start screen", red, bh)) {
+                settings_save();
+                rt_request_reboot(2);
+                set_open(false);
+                ask = 0;
+            }
+            ImGui::SameLine();
+        }
+        if (bar_button("Quit the game", red, bh)) {
+            settings_save();
+            SDL_Event q = {};
+            q.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&q);
+            ask = 0;
+        }
+        ImGui::SameLine();
+        if (bar_button("Cancel", plain, bh)) ask = 0;
+        note("Progress since your last save is lost.");
+    }
+    return used;
 }
 
 void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, void (*prelaunch)(float)) {
@@ -1495,9 +1621,18 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     io.DeltaTime = last > 0 && now > last ? (float)(now - last) : 1.0f / 60;
     last = now;
     drain_events(io);
-    // fonts are built at 34/56 px for a ~1080 px tall output; scale to the window
-    float scale = (float)(th / 1080.0);
-    if (scale < 0.45f) scale = 0.45f;
+    // fonts are built at 34/56 px (the menu's at 39) for a ~1080 px tall, 1600 px wide output: scaled to the window, and
+    // then kept readable in points - at least 15 pt (a phone), at most 24 pt on a touch screen (an iPad: the menu was
+    // 37 pt there). ds: pixels per point (LARECOMP_UI_DENSITY: a test's, e.g. 2 for an iPhone on this Mac)
+    static const char *ds_test = getenv("LARECOMP_UI_DENSITY");
+    float ds = ds_test ? (float)atof(ds_test) : g_display_scale.load();
+    if (ds <= 0) ds = 1;
+    if (getenv("LARECOMP_MENU_TOUCH")) g_touch_ui = true;  // (test: the touch layout on this Mac)
+    float scale = fminf((float)(th / 1080.0), (float)(tw / 1600.0));
+    if (39 * scale / ds < 15) scale = 15 * ds / 39;
+    if (g_touch_ui && 39 * scale / ds > 24) scale = 24 * ds / 39;
+    if (scale < 0.3f) scale = 0.3f;
+    g_min_touch_px = 44 * ds;
     io.FontGlobalScale = scale / g_atlas_scale;
 
 #ifdef __APPLE__
@@ -1571,12 +1706,19 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     }
 
     if (open) touch_drag_scroll(io, scale);
-    opt_touch(g_touch_ui);
+    opt_touch(g_touch_ui, g_min_touch_px);
     if (open) {
         // dim the game behind the menu
         ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 110));
-        float w = fminf(io.DisplaySize.x * 0.9f, 1500 * scale), h = io.DisplaySize.y - 2 * 18 * scale;  // (all the height: a slim margin)
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        // the window: clear of a notch and the home indicator (the safe area), a slim margin, all the height; on a
+        // short screen (a phone in landscape) no title line - the tabs come first and Resume closes it
+        float sx = 0, sy = 0, sw = io.DisplaySize.x, sh = io.DisplaySize.y;
+        if (g_safe_w.load() > 0 && g_safe_h.load() > 0 && g_safe_w.load() <= sw && g_safe_h.load() <= sh)
+            sx = (float)g_safe_x.load(), sy = (float)g_safe_y.load(), sw = (float)g_safe_w.load(), sh = (float)g_safe_h.load();
+        bool compact = sh / ds < 520;
+        float m = (compact ? 8 : 18) * scale;
+        float w = fminf(sw - 2 * m, 1500 * scale), h = sh - 2 * m;
+        ImGui::SetNextWindowPos(ImVec2(sx + sw * 0.5f, sy + sh * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
         if (g_touch_ui) ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 34 * scale);  // (a thumb's width)
         bool nes = nes_theme();
@@ -1597,6 +1739,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::PushFont(menu_font());
         // header as on the start screen's Settings: the title, and a close X in the corner (B / Esc too). ("Title
         // screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user 2026-10-11.)
+        if (!compact || g_setup) {
         ImGui::PushFont(g_font_big);
         ImGui::TextColored(accent_vec(), g_setup ? "Online service" : "Settings");
         ImGui::PopFont();
@@ -1624,15 +1767,18 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             }
             if (close) set_open(false);
         }
+        }  // (the title line)
 
         bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before the
-        bool setup_close = false;                                                                              //  pages run)
+        bool setup_close = false, bar_back = false;                                                            //  pages run)
         if (g_setup) {  // (the Online service page instead of the tabs; its first row takes the controller's cursor)
             opt_focus_first(g_setup_frames++ < 3);
             setup_close = online_setup_page(scale);
             opt_focus_first(false);
         } else {
-            tabs_body(scale, true, NULL);
+            float bar_h = bar_height();
+            tabs_body(scale, true, NULL, bar_h);
+            bar_back = bottom_bar(bar_h);
         }
         // B with nothing focused-deeper closes the menu (not the Esc / B that ends typing: typing is from the frame
         // before, so it's still true the frame a field lets go). The Online service page opened from the Online tab
@@ -1640,7 +1786,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         bool back = !any_popup && !typing && !ui_text_busy() &&
                     ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                     (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) &&
-                    !mods_page_used_back();
+                    !mods_page_used_back() && !bar_back;
         if ((setup_close || back) && g_setup && !g_setup_at_start) {
             online_setup_closed();
             g_setup = false;

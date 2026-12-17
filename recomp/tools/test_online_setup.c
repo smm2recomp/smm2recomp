@@ -395,12 +395,76 @@ static void card_writes(void) {
     }
 }
 
+
+// The Online tab's one "Online service" row (owner, 2026-12-17): it stands for the old "Choose a service" and "Online
+// backend" rows both, and maps both ways - every old setting reads as one service, and picking a service writes keys
+// that read back as that service and as the old backend value.
+static void service_row(void) {
+    static const struct { int backend; const char *courses; bool set, test; const char *want_list; int want; } rows[] = {
+        // backend courses     set    test  list                                  selected
+        {2, NULL, false, false, "OpenCourse World|My own server", OSV_OCW},
+        {2, "server", true, false, "OpenCourse World|My own server", OSV_OCW},          // (ocw wins over courses=)
+        {0, "server", true, false, "OpenCourse World|My own server", OSV_SERVER},
+        {0, "bogus", true, false, "OpenCourse World|My own server", OSV_SERVER},        // (anything else: a server)
+        {0, NULL, false, false, "OpenCourse World|My own server", -1},                  // nothing chosen yet
+        {0, "local", true, false, "OpenCourse World|My own server", -1},
+        {0, "tgrcode", false, false, "OpenCourse World|My own server", -1},             // (unset: not TGRCode, #131)
+        {0, "tgrcode", true, false, "OpenCourse World|My own server|TGRCode's archive", OSV_TGRCODE},
+        {1, NULL, false, false, "OpenCourse World|My own server|Local test server", OSV_TEST_SERVER},
+        {0, "server", true, true, "OpenCourse World|My own server|Local test server", OSV_SERVER},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        int list[OSV_COUNT], sel;
+        int n = os_service_list(rows[i].backend, rows[i].courses, rows[i].set, rows[i].test, list, &sel);
+        char names[200] = "";
+        for (int k = 0; k < n; k++) snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s", k ? "|" : "", os_service_names[list[k]]);
+        CHECK(!strcmp(names, rows[i].want_list), "row %zu: lists \"%s\", want \"%s\"", i, names, rows[i].want_list);
+        int got = sel >= 0 ? list[sel] : -1;
+        CHECK(got == rows[i].want, "row %zu: selects %d, want %d", i, got, rows[i].want);
+        // the old "Online backend" row's value is the service's backend: unchanged by the merge
+        if (got >= 0) CHECK(os_service_backend(got) == rows[i].backend, "row %zu: backend %d, was %d", i, os_service_backend(got), rows[i].backend);
+        // and the old "Choose a service" page's current choice is the same service
+        int page = os_page_current(os_current(rows[i].backend, rows[i].courses, rows[i].set, ""));
+        int want_page = got == OSV_OCW ? OS_OCW : got == OSV_SERVER ? OS_SERVER : -1;
+        CHECK(page == want_page, "row %zu: page current %d, want %d", i, page, want_page);
+    }
+    // picking each service writes keys that read back as it (from any starting point)
+    static const struct { int backend; const char *courses; bool set; } from[] = {
+        {0, NULL, false}, {2, NULL, false}, {0, "tgrcode", true}, {1, "server", true}};
+    for (int svc = 0; svc < OSV_COUNT; svc++)
+        for (size_t f = 0; f < sizeof from / sizeof *from; f++) {
+            OsWrite w[OS_MAX_WRITES];
+            int n = os_service_writes(svc, w), backend = from[f].backend;
+            const char *courses = from[f].courses;
+            bool set = from[f].set;
+            for (int k = 0; k < n; k++) {
+                if (!strcmp(w[k].key, "backend"))
+                    backend = !strcmp(w[k].val, "ocw") ? 2 : !strcmp(w[k].val, "local-nex") ? 1 : 0;
+                if (!strcmp(w[k].key, "courses")) courses = w[k].val, set = true;
+            }
+            CHECK(n > 0, "service %d writes nothing", svc);
+            int back = os_service_current(backend, courses, set);
+            CHECK(back == svc, "service %d from start %zu reads back as %d (%s)", svc, f, back, joined(w, n));
+            CHECK(os_service_backend(svc) == backend, "service %d: backend %d written, %d meant", svc, backend, os_service_backend(svc));
+        }
+    // the page's choices write what the row's do (one choice, two places)
+    OsWrite a[OS_MAX_WRITES], b[OS_MAX_WRITES];
+    int na = os_service_writes(OSV_OCW, a), nb = os_choice_writes(OS_OCW, b);
+    char ja[256];
+    snprintf(ja, sizeof ja, "%s", joined(a, na));
+    CHECK(!strcmp(ja, joined(b, nb)), "OpenCourse World: row writes \"%s\", page \"%s\"", ja, joined(b, nb));
+    na = os_service_writes(OSV_SERVER, a), nb = os_choice_writes(OS_SERVER, b);
+    snprintf(ja, sizeof ja, "%s", joined(a, na));
+    CHECK(!strcmp(ja, joined(b, nb)), "own server: row writes \"%s\", page \"%s\"", ja, joined(b, nb));
+}
+
 static const struct { const char *name; void (*fn)(void); } cases[] = {
     {"courses_default", courses_default}, {"page_due", page_due},         {"existing_player", existing_player},
     {"nextendo_gone", nextendo_gone},
     {"choice_writes", choice_writes},     {"keep_writes", keep_writes},   {"later_writes", later_writes},
     {"current", current},                 {"fallback_notice", fallback_notice}, {"tgrcode_hidden", tgrcode_hidden},
     {"ocw_first", ocw_first},          {"card_pick", card_pick},       {"card_writes", card_writes},
+    {"service_row", service_row},
 };
 
 int main(int argc, char **argv) {

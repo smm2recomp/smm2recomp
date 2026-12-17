@@ -147,3 +147,50 @@ int os_card_writes(int pick, int initial, bool ini_found, const char *setup, boo
     if (answered(setup) || (!ini_found && other_writes)) return put(out, 0, "online_setup", "later");
     return 0;
 }
+
+// ---- the Online tab's one "Online service" choice (online_rules.h)
+const char *const os_service_names[OSV_COUNT] = {
+    [OSV_OCW] = "OpenCourse World",
+    [OSV_SERVER] = "My own server",
+    [OSV_TGRCODE] = "TGRCode's archive",
+    [OSV_TEST_SERVER] = "Local test server",
+};
+
+int os_service_current(int backend_setting, const char *courses, bool courses_set) {
+    switch (backend_setting) {
+    case 0: {
+        const char *c = os_courses(courses, courses_set);
+        return !strcmp(c, "tgrcode") ? OSV_TGRCODE : !strcmp(c, "server") ? OSV_SERVER : -1;
+    }
+    case 1: return OSV_TEST_SERVER;
+    case 2: return OSV_OCW;
+    default: return -1;
+    }
+}
+
+int os_service_list(int backend_setting, const char *courses, bool courses_set, bool test_server, int out[OSV_COUNT],
+                    int *sel) {
+    int cur = os_service_current(backend_setting, courses, courses_set), n = 0;
+    out[n++] = OSV_OCW;
+    out[n++] = OSV_SERVER;
+    if (cur == OSV_TGRCODE) out[n++] = OSV_TGRCODE;  // (hidden: only while it is what the player has)
+    if (test_server || cur == OSV_TEST_SERVER) out[n++] = OSV_TEST_SERVER;
+    *sel = -1;
+    for (int i = 0; i < n; i++)
+        if (out[i] == cur) *sel = i;
+    return n;
+}
+
+int os_service_writes(int svc, OsWrite out[OS_MAX_WRITES]) {
+    switch (svc) {
+    case OSV_OCW: return os_choice_writes(OS_OCW, out);
+    case OSV_SERVER: return os_choice_writes(OS_SERVER, out);
+    case OSV_TGRCODE: return os_choice_writes(OS_TGRCODE, out);
+    case OSV_TEST_SERVER: return put(out, 0, "backend", "local-nex");  // (a developer's: the page's answer stays)
+    default: return 0;
+    }
+}
+
+int os_service_backend(int svc) {
+    return svc == OSV_OCW ? 2 : svc == OSV_TEST_SERVER ? 1 : svc >= 0 && svc < OSV_COUNT ? 0 : -1;
+}
