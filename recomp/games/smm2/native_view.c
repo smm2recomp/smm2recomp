@@ -324,6 +324,7 @@ static const uint64_t k_ui_vs[] = {
     0x7fa5a6247c63472dull,  // (the title's logo and Press L + R)
     0x339c0a26cf48a81cull,  // untextured panes (the title's "Ver." box)
     0xf1fcbd6b38454340ull,  // masked panes (the pause menu's buttons and their shadows)
+    0xd761bddf3c7cd949ull,  // text (the title's Story Mode / Course World / Coursebot labels; fs as the logo's glyphs)
 };
 // (The renderers never box a draw that samples a reshaped texture: a pane that draws the scene itself, as the
 // course-in and multiplayer play do with 0x7fa5a6247c63472d, keeps the whole image.)
