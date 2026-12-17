@@ -25,6 +25,16 @@ server on 127.0.0.1:8671 with the iPad's state, freeze.sh <after> <secs> SIGSTOP
   Continue, leave during a stall then Challenge Modes again, Save & Quit then Continue, restart then Continue, SMM2 run
   saved alongside (kept 5 lives / 2 clears), 100 s freeze on the select.
 
+## Four-course native-view run (Mac, 1376x1032 = 4:3, autoplay)
+- [view] lines: title "on title 384x288 (screen 1.333, area 3760x432)"; menus / cards "16:9 no camera 384x216";
+  100 Mario course TKN-4FH-FGG "on Endless / 100 Mario 384x232 (screen 1.333, area 1360x232 low camera)" every
+  attempt (the low-camera cap, native_view.c:165, not touched). iPad logs: Course World course 384x288 full,
+  100 Mario course 384x232 low camera.
+- Reached: Continue, 3 deaths + retries (lives 12 -> 9, posted). Not reached: 4 courses, game over, title.
+  The 4th attempt: autoplay's skip (Minus held 200 of every 240 present frames) showed SMM2's shrinking "Skip!"
+  count (3) but never completed in 11 min, Mario left standing. The game ran at ~37 fps (GPU shared with another
+  agent's game): likely the hold is shorter than SMM2's count at that speed - a test-harness issue, unconfirmed.
+  A rerun (v5) under the same load took 124 s to reach the select and got no further in 330 s.
+
 ## Left
-- check.sh + proper commits (replace WIP 2a1697c5).
-- Four-course native-view run (death+retry, skip, game over, title, Continue): report [view] lines.
+- Rerun the four-course run on an idle machine (or with a longer autoplay hold) for game over / title / Continue.
