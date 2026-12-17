@@ -113,6 +113,23 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   L+192) does it miss, by that difference (60 world px = 200 layout px at 21:9). writer of +0x294 still not found
   (no add/str #0x294 outside f1a0/f470/adb0; tried OpOff.java in /tmp/tc/gs). Next: find the game's own camera
   centre at runtime (RECOMP_NATIVE_VIEW_LOG=3 dumps at the wipe) and shift the wipe item by the difference.
+- (5) iris TIME BOX ENDED 2026-12-18 ~01:15, not fixed, no code change. Findings:
+  - Run I_pipe_m1_219 (burst.sh, EXTRA="RECOMP_NATIVE_VIEW_LOG=3 RECOMP_NATIVE_VIEW_RECTS=1"): in the sub-area the
+    view is 0..504 (V +0x1c centre 252); no 192 anywhere in V, the camera, its view-size object or H. Hole centre
+    layout -518 (box) = world ~97 in the image, Mario ~32-37: the game placed it as if the view's centre were 192
+    (a 16:9 camera clamped at the area's left edge), i.e. 60 world px (200 layout) right. Mid-course (door, 21:9)
+    the iris is centred on Mario, so the game's position is centre-relative, not left-edge-relative; one point can't
+    tell its scale (1280/384 vs 1280/w) apart - a pipe exit off-centre mid-course would.
+  - Writer of the fade controller's +0x294 (out) / +0x2a0 (in) still unknown. Ruled out: immediate stores of
+    s/w regs at #0x294/#0x298/#0x29c together (14 functions, none the fade's: 7101937bd0, 71018de610/870 are other
+    objects), q/stp stores at 0x290/0x2a0 (other modules), add #0x294/#0x28c (only f1a0/f470/f5a0/f930/adb0
+    themselves). So it is written through another base (the controller embedded at an offset in a bigger object,
+    or a memcpy). Next options: (a) a hook at FUN_710192f1a0 / f5a0 entry (needs the game library regenerated: a
+    HOOK_POINTS entry like mods/native_view.py) that logs +0x294 with V and the player's x, to fix the formula, then
+    shift x there by (game centre - view centre); (b) find the player->fade request through the pipe/door exit
+    code (string refs of the scene change) instead of the controller.
+  - Scripts: /tmp/tc/gs OpOff.java (add with an immediate), StoreOff.java; outputs /tmp/tc/add294.tsv, st290.tsv,
+    st28c.tsv, st298.tsv; decompiles /tmp/tc/dc5..dc7, dr/. (/tmp: copy anything needed before a reboot.)
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
