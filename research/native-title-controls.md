@@ -14,6 +14,15 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
    `TP_sheet_after.png`), and without it the HUD is back at the top (`TP_sheet_controls_off.png`). 16:9 unchanged
    (box = image; HUD under the controls as on main).
 
+6. (owner decision, iPad) low-camera band fades to black: native_view.c widescreen_band_fade + g_band (game thread:
+   band = (view top - (area bottom + 232)) / view height, only when low && h > 232); renderers mark the frame's first
+   pass into a reshaped target and blend a black ramp over it when that pass ends (renderer.m band_mark /
+   band_fade_end; vulkan/exec.c band_pass / band_fade_end, shaders.c band.frag). That pass is the background's own in
+   SMB1 / SMB3 / SMW / NSMBU (per-draw targets logged), so Mario, the course and layouts stay unfaded; 3D World draws
+   everything in one pass, so there the fade covers the scene in the band (still under the HUD). area_size's low now
+   also reads the course copies at +0x40 / +0x48 (the game zeroes +0x28's main-area boundary type ~12 frames into
+   play). Vulkan: syntax-checked + band.frag compiled with glslangValidator, not run (no Vulkan on the Mac).
+
 ## Verified (Mac, hidden muted runs; shots in ~/smm-work/native-title-shots/)
 - Title, every style (SMM2_SEED 1 SMB1, 5 SMB3, 9 SMW, 3 NSMBU, 4 3D World) x 4:3 2752x2064 / Duo 1335x939 /
   21:9 1680x720 / 16:9 1280x720, Wait screen and play menu: `before_*` (main) vs `after_*` (fixes 1-3),
@@ -30,6 +39,10 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   on main.
 
 ## Next (coordinator's queue)
+- B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
+  ready as ~/smm-work/native-title/states/B-wip4.patch (verified: 3D World pipe wipe 4:3 / Duo / 21:9 matches setting
+  off, NSMBU + SMB1/SMB3/SMW at 4:3; shots ~/smm-work/native-title-shots/B/). Re-apply after the fade commit,
+  re-run check, commit. Older:
 - B work in progress saved as ~/smm-work/native-title/states/B-wip.patch (item clustering ui_item/ui_touch/ui_big,
   RECOMP_NATIVE_VIEW_RECTS logger); made before fix 5: re-apply by hand (ui_rect_note / hud_anchor changed).
 - B: 3D World circle wipe (warp boxes; also pipes, doors, clear pipes) at 4:3 vs setting off, NSMBU as reference.

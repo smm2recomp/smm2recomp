@@ -521,6 +521,19 @@ static const char *builtin_src(const char *name, int *stage) {
                  "void main() { o = %s; }\n", idx, ty, cv);
         return buf;
     }
+    // band.frag: a band of the target faded to black over what is drawn (exec.c, widescreen_band_fade): black at c.x,
+    // clear at c.y (shares of the target's height from its top), c.z the target's height in pixels
+    if (!strcmp(name, "band.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(push_constant) uniform P { vec4 c; vec4 d; } pc;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() {\n"
+               "  float t = clamp((pc.c.y - gl_FragCoord.y / pc.c.z) / max(pc.c.y - pc.c.x, 1e-4), 0.0, 1.0);\n"
+               "  float s = t * t * (3.0 - 2.0 * t);\n"
+               "  o = vec4(0.0, 0.0, 0.0, 1.0 - pow(1.0 - s, 2.2));\n"  // (blended in linear light: even to the eye)
+               "}\n";
+    }
     if (!strcmp(name, "clear.frag.none")) {
         *stage = STAGE_FRAGMENT;
         return "#version 450\nvoid main() {}\n";

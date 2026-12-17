@@ -17,7 +17,9 @@
 //     (horizontal, boundary type != 0 in the area's header: *(main+0x2a67b70)+0x28 -> course, + i*0x2dee0 + 0x210,
 //     +2 boundary type, +3 orientation) count as tall as their rect, like any other: the Switch's camera stops at
 //     216 + 16 there (camera.md 5.2) and nothing is built above 13.5 tiles, but the rows above it are the area's own
-//     sky and background, so a taller view shows them instead of bars (an iPad's SMW title, 100 Mario courses).
+//     sky and background, so a taller view shows them instead of bars (an iPad's SMW title, 100 Mario courses). That
+//     band, above the line the Switch's view stops at, fades to black toward the image's top (widescreen_band_fade):
+//     a 2D background repeats its top there.
 //   - Layouts (the HUD, the title's logo, pause menus, course cards, fades) are drawn into the scene image by the
 //     game's 2D UI shaders: those draws go into the image's centred 16:9 box (widescreen_box_draw), so they keep
 //     their proportions.
@@ -57,6 +59,7 @@
 #define COURSE MAIN_ADDR(0x2a67b70)      // *: +0x28 -> the course file; + area * 0x2dee0 + 0x210: the area's header
 #define BASE_W 384.0f
 #define BASE_H 216.0f
+#define LOW_CAMERA_H 232.0f  // (a low-camera area's line: the Switch's camera stops at 216 + 16 above its bottom)
 
 extern uint64_t renderer_present_count(void);
 void output_scale_last(double *w, double *h, double *dw, double *dh);  // runtime/nvn/output_scale.c
@@ -74,6 +77,7 @@ static _Atomic float g_w = BASE_W, g_h = BASE_H;
 static _Atomic bool g_maker;  // (the scene is the Course Maker)
 static _Atomic bool g_play;   // (course play or test play: its HUD goes to the image's corners)
 static _Atomic bool g_title;  // (the title screen: its course's HUD goes to the image's top corners)
+static _Atomic float g_band;  // (a low-camera area's band above the Switch's view: its lower edge, share of the image from its top; 0 none)
 static bool s_play, s_title;  // (scene_allows: the scene is course play or test play / the title)
 
 static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
@@ -130,8 +134,8 @@ static int scene_allows(const char **why) {
     return 1;
 }
 
-// The current area's size (world px) and whether it's a low-camera one; false: not known
-static bool area_size(uint64_t H, float *w, float *h, bool *low) {
+// The current area's size (world px), its bottom and whether it's a low-camera one; false: not known
+static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) {
     uint64_t cam = ptr_at(H + 0xc0);
     if (!cam || !readable(cam + 0xa8, 4)) return false;
     uint32_t i = g32(cam + 0xa8);
@@ -140,10 +144,18 @@ static bool area_size(uint64_t H, float *w, float *h, bool *low) {
     if (!r || !readable(r + 4, 16)) return false;
     float l = f32_at(r + 4), b = f32_at(r + 8), rt = f32_at(r + 0xc), t = f32_at(r + 0x10);
     if (!(rt - l > 0 && t - b > 0)) return false;
-    *w = rt - l, *h = t - b, *low = false;
-    uint64_t course = ptr_at(COURSE), file = course ? ptr_at(course + 0x28) : 0;
-    uint64_t head = file ? file + i * 0x2dee0ull + 0x210 : 0;
-    if (head && readable(head, 4)) *low = g8(head + 3) == 0 && g8(head + 2) != 0;  // horizontal, boundary type != 0
+    *w = rt - l, *h = t - b, *bottom = b, *low = false;
+    // (horizontal, boundary type != 0, in any of the course's copies - +0x28 and the two at +0x40 / +0x48 - whose
+    // header has this area's right and top: in course play the game sets the type in +0x28's main area to 0 some 12
+    // frames in [obs: a low-camera course booted into play, 2026-12-17], the other copies keep the course's)
+    uint64_t course = ptr_at(COURSE);
+    static const int copies[] = {0x28, 0x40, 0x48};
+    for (int k = 0; k < 3 && course && !*low; k++) {
+        uint64_t file = ptr_at(course + copies[k]), head = file ? file + i * 0x2dee0ull + 0x210 : 0;
+        if (!head || !readable(head, 0x18)) continue;
+        if (k && ((float)g32(head + 8) != rt || (float)g32(head + 0xc) != t)) continue;
+        *low = g8(head + 3) == 0 && g8(head + 2) != 0;
+    }
     return true;
 }
 
@@ -154,7 +166,7 @@ void game_view_tick(void) {
     uint64_t H = ptr_at(CAMERAS);
     const char *why = "off";
     bool on = false;
-    float w = BASE_W, h = BASE_H, aw = 0, ah = 0;
+    float w = BASE_W, h = BASE_H, aw = 0, ah = 0, ab = 0, band = 0;
     bool low = false;
     int allow = 0;
     double rw, rh, dw = 0, dh = 0;
@@ -165,7 +177,7 @@ void game_view_tick(void) {
     else if (!H || !readable(H + 0x70, 8)) why = "no camera";
     else if ((allow = scene_allows(&why))) {
         w = fmaxf(BASE_W, (float)(BASE_H * A)), h = fmaxf(BASE_H, (float)(BASE_W / A));
-        if (area_size(H, &aw, &ah, &low)) {
+        if (area_size(H, &aw, &ah, &ab, &low)) {
             w = fminf(w, fmaxf(BASE_W, aw)), h = fminf(h, fmaxf(BASE_H, ah));
         }
         on = true;  // (16:9 after all - a 16:9 screen, a 24-tile area on a wide one - is still the native view: no Zoom)
@@ -192,6 +204,14 @@ void game_view_tick(void) {
     atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on), atomic_store(&g_maker, on && allow == 2);
     atomic_store(&g_play, on && allow == 1 && s_play);
     atomic_store(&g_title, on && allow == 1 && s_title);
+    if (on && low && h > LOW_CAMERA_H) {  // (the band above a low-camera area's line, from the view: bottom +0x10, top +0x18)
+        uint64_t V = ptr_at(H + 0x88);
+        if (V && readable(V + 0xc, 16)) {
+            float vb = f32_at(V + 0x10), vt = f32_at(V + 0x18);
+            if (vt - vb > LOW_CAMERA_H) band = fminf(1, fmaxf(0, (vt - (ab + LOW_CAMERA_H)) / (vt - vb)));
+        }
+    }
+    atomic_store(&g_band, band);
     if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
         uint64_t V = ptr_at(H + 0x88);
         if (V && readable(V + 0x0c, 16))
@@ -317,6 +337,26 @@ double widescreen_shape(double window_shape) {
     (void)window_shape;
     float w = atomic_load(&g_w), h = atomic_load(&g_h);
     return h > 0 ? (w / h) / (16.0 / 9.0) : 1.0;
+}
+
+// A low-camera area's band - the rows above the Switch's view (its line: the area's bottom + LOW_CAMERA_H), where a
+// 2D background repeats its top - fades to black, from clear at the line to black at the image's top edge. It goes
+// over what the frame's first pass into the image drew: the background, drawn first into a target of its own (the 2D
+// styles: layers of fs 0xe7338ee0d02b6cb8; NSMBU: its 3D background's programs) before the course, Mario and effects
+// go into the next ones [obs: per-draw targets on the SMB1, SMB3, SMW and NSMBU titles, 2026-12-17], so they and the
+// layouts stay as they are. 3D World draws its background and the course in one pass: there the fade covers both
+// (under the layouts). The renderers ask at each draw into a reshaped target (true: fade the current pass when it
+// ends); band[0] / band[1]: where it is black / clear (share of the target's height from its top).
+bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]) {
+    (void)vs_hash, (void)fs_hash;
+    static uint64_t done = ~0ull;
+    float b = atomic_load(&g_band);
+    if (!(b > 0) || !atomic_load(&g_on)) return false;
+    uint64_t f = renderer_present_count();
+    if (f == done) return false;
+    done = f;
+    band[0] = 0, band[1] = b;
+    return true;
 }
 
 // The game's 2D UI (nn::ui2d layouts: the HUD, the title's logo, course cards, pause menus) by its vertex programs'

@@ -803,6 +803,7 @@ static VkFormat pass_color[8], pass_depth, pass_stencil;
 // The attachments' formats a pipeline is built for: the begun pass's (pass_*), or predicted for any state
 typedef struct { VkFormat color[8], depth, stencil; uint32_t ncolor, samples; } PassLayout;
 static uint32_t pass_ncolor, pass_samples = 1, pass_w, pass_h;
+static uint64_t pass_serial;  // (each pass begun)
 static int debug_pass_no;
 
 // Redundant-state filter: what draw() last set in the current command buffer, so unchanged pipeline binds, dynamic
@@ -865,9 +866,11 @@ void vk_probe_drain(void) {
     nlazy = 0;
 }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
+static void band_fade_end(void);
 static void vk_end_pass_at(int line) {
     if (!in_pass) return;
     if (prof && line < 4096) prof_end_line[line]++;
+    band_fade_end();  // (a low-camera area's band: games/smm2/native_view.c)
     vkCmdEndRendering(vk_cmd());
     in_pass = false;
     {   // LARECOMP_DEBUG_PROBE=<x>,<y>: the debug frame's passes log each colour target's texel there (raw bytes)
@@ -1259,6 +1262,7 @@ static void begin_pass(void) {
     if (new_shape) LOG("[vk] pass shape %d began\n", new_shape);
     ss_forget();  // (whatever ran between the passes may have set its own state)
     in_pass = true;
+    pass_serial++;
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
     stat_passes++;
 }
@@ -1496,6 +1500,75 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
     float pc[8] = {0};
     if (color) memcpy(pc, color, 16);
     pc[4] = dval;
+    vkCmdPushConstants(cb, pc_layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, pc);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+}
+
+// A low-camera area's band (games/smm2/native_view.c, widescreen_band_fade): a draw into a reshaped target marks its
+// pass; when the pass ends, the band fades to black over all it drew (blended into colour target 0)
+static uint64_t band_pass;  // (the pass to fade: pass_serial; 0 none)
+static float band_b[2];
+static VkPipeline band_pipeline(void) {
+    uint64_t key = 0x9e3779b97f4a7c15ull;
+    MIX(pass_ncolor); MIX(pass_depth); MIX(pass_stencil); MIX(pass_samples);
+    for (uint32_t i = 0; i < pass_ncolor; i++) MIX(pass_color[i]);
+#undef MIX
+    static PipeEnt tab[16];
+    for (int i = 0; i < 16; i++) if (tab[i].key == key) return tab[i].pipe;
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = vk_builtin_shader("clear.vert"), .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = vk_builtin_shader("band.frag"), .pName = "main"}};
+    VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                                                 .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkPipelineViewportStateCreateInfo vs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                 .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};
+    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                               .rasterizationSamples = (VkSampleCountFlagBits)pass_samples};
+    VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba[8] = {0};
+    cba[0] = (VkPipelineColorBlendAttachmentState){.blendEnable = VK_TRUE, .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, .colorBlendOp = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE, .alphaBlendOp = VK_BLEND_OP_ADD,
+        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT};
+    VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+                                              .attachmentCount = pass_ncolor, .pAttachments = cba};
+    VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+                                           .dynamicStateCount = NDYN, .pDynamicStates = DYN};
+    VkPipelineRenderingCreateInfo rinfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = pass_ncolor,
+                                           .pColorAttachmentFormats = pass_color, .depthAttachmentFormat = pass_depth,
+                                           .stencilAttachmentFormat = pass_stencil};
+    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rinfo, .stageCount = 2,
+                                       .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vs,
+                                       .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
+                                       .pColorBlendState = &cb, .pDynamicState = &dy, .layout = pc_layout()};
+    VkPipeline p = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p) != VK_SUCCESS) LOG("[vk] band pipeline failed\n");
+    static int next;
+    tab[next].key = key, tab[next].pipe = p, next = (next + 1) & 15;
+    return p;
+}
+static void band_fade_end(void) {  // (vk_end_pass: the pass still open)
+    bool mine = band_pass && band_pass == pass_serial;
+    band_pass = 0;
+    if (!mine || !pass_ncolor || pass_color[0] == VK_FORMAT_UNDEFINED) return;
+    VkPipeline p = band_pipeline();
+    if (!p) return;
+    VkCommandBuffer cb = vk_cmd();
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    ss_forget();  // (its own pipeline and state)
+    dyn_defaults(cb);
+    int w, h;
+    pass_size(&w, &h);
+    if (w <= 0 || h <= 0) w = (int)pass_w, h = (int)pass_h;
+    VkViewport vp = {0, 0, (float)w, (float)h, 0, 1};
+    vkCmdSetViewport(cb, 0, 1, &vp);
+    VkRect2D rect = {{0, 0}, {(uint32_t)w, (uint32_t)h}};
+    vkCmdSetScissor(cb, 0, 1, &rect);
+    float pc[8] = {band_b[0], band_b[1], (float)h, 0, 0, 0, 0, 0};
     vkCmdPushConstants(cb, pc_layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, pc);
     vkCmdDraw(cb, 3, 1, 0, 0);
 }
@@ -3504,6 +3577,10 @@ static void draw_(CmdRec *r, bool indexed) {
         tex_sc[1][i][0] = sc[0]; tex_sc[1][i][1] = sc[1]; tex_wh[1][i][0] = wh[0]; tex_wh[1][i][1] = wh[1];
     }
     if (prof) prof_tex += SDL_GetTicksNS() - prof_tx_;
+    if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] && in_pass) {  // (native_view.c)
+        extern bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]);
+        if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band_b)) band_pass = pass_serial;
+    }
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
         // Draws into the swapchain image (see renderer.m): composites fill the window, UI goes in a centred 16:9 box.
         bool reads_scene = false;

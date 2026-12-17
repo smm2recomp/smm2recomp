@@ -174,6 +174,9 @@ WEAK bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, 
     (void)vs_hash, (void)fs_hash, (void)ub0, (void)ub0_size, (void)fx, (void)fy;
     return false;
 }
+// (a draw into a reshaped target: true if a band of the target fades to black, over what was drawn so far, before
+// it - band[0] black .. band[1] clear, shares of the target's height from its top)
+WEAK bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]) { (void)vs_hash, (void)fs_hash, (void)band; return false; }
 WEAK void widescreen_set_factor(float f) { (void)f; }
 WEAK void widescreen_frame_end(uint64_t frame) { (void)frame; }
 WEAK void widescreen_present_crop(uint64_t frame, double shape, float *crop, double *vx, double *vy, double *vw,

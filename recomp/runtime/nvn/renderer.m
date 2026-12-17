@@ -190,8 +190,10 @@ static id<MTLTexture> dbg_pass_tex;  // (debug frame: the current pass's first c
 static uint64_t dbg_pass_addr;
 static id<MTLTexture> view_texture(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render,
                                    id<MTLBlitCommandEncoder> blit);
+static void band_fade_end(void);
 static void end_pass(void) {
     if (enc) {
+        band_fade_end();  // (a low-camera area's band: games/smm2/native_view.c)
         [enc endEncoding];
         enc = nil;
         static int no_pass_png = -1;  // LARECOMP_DEBUG_NO_PASSES=1: the debug frame's log without its pass images
@@ -805,6 +807,78 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
     float d4[4] = {dval, 0, 0, 0};
     [enc setVertexBytes:d4 length:16 atIndex:0];
     if (index >= 0) [enc setFragmentBytes:color length:16 atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+}
+
+// A band of the target faded to black over what is drawn (widescreen_band_fade): black at b.x, clear at b.y (shares
+// of the target's height from its top), b.z the target's height in pixels
+static const char *band_src =
+    "#include <metal_stdlib>\nusing namespace metal;\n"
+    "struct V { float4 pos [[position]]; };\n"
+    "vertex V vs(uint vid [[vertex_id]]) {\n"
+    "  float2 p = float2((vid << 1) & 2, vid & 2); V o; o.pos = float4(p * 2.0 - 1.0, 0, 1); return o; }\n"
+    "fragment float4 fs(V in [[stage_in]], constant float4 &b [[buffer(0)]]) {\n"
+    "  float t = clamp((b.y - in.pos.y / b.z) / max(b.y - b.x, 1e-4), 0.0, 1.0);\n"
+    "  float s = t * t * (3.0 - 2.0 * t);\n"
+    "  return float4(0, 0, 0, 1.0 - pow(1.0 - s, 2.2)); }\n";  // (blended in linear light: even to the eye)
+// The pass is marked (its pipeline made for its targets, its size kept) when the game draws into it; the band goes in
+// when the pass ends (end_pass), over all the pass drew.
+static __unsafe_unretained id<MTLRenderCommandEncoder> band_enc;  // (the pass to fade at its end: nil none)
+static id<MTLRenderPipelineState> band_pipe;
+static float band_b[4];
+static void band_mark(const float band[2]) {
+    if (!st.rt.ncolor || !st.rt.color[0] || rt_dropped(0) || !enc) return;
+    static id<MTLFunction> vf, ff;
+    if (!vf) {
+        NSError *err;
+        id<MTLLibrary> lib = TIMED_COMPILE([dev newLibraryWithSource:@(band_src) options:nil error:&err]);
+        if (!lib) { LOG("[metal] band shader: %s\n", err.localizedDescription.UTF8String); return; }
+        vf = [lib newFunctionWithName:@"vs"], ff = [lib newFunctionWithName:@"fs"];
+    }
+    MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+    pd.vertexFunction = vf;
+    pd.fragmentFunction = ff;
+    attachment_formats(pd);
+    for (int i = 0; i < 8; i++) pd.colorAttachments[i].writeMask = MTLColorWriteMaskNone;
+    MTLRenderPipelineColorAttachmentDescriptor *ca = pd.colorAttachments[0];
+    ca.writeMask = MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
+    ca.blendingEnabled = YES;
+    ca.rgbBlendOperation = MTLBlendOperationAdd;
+    ca.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+    ca.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    NSString *key = [NSString stringWithFormat:@"band %lu %lu %lu %lu", (unsigned long)ca.pixelFormat,
+                     (unsigned long)pd.depthAttachmentPixelFormat, (unsigned long)pd.stencilAttachmentPixelFormat,
+                     (unsigned long)pd.rasterSampleCount];
+    id<MTLRenderPipelineState> pipe = cache[key];
+    if (!pipe) {
+        NSError *err;
+        pipe = TIMED_COMPILE([dev newRenderPipelineStateWithDescriptor:pd error:&err]);
+        if (!pipe) { LOG("[metal] band pipeline: %s\n", err.localizedDescription.UTF8String); return; }
+        cache[key] = pipe;
+    }
+    int w, h;
+    pass_size(&w, &h);
+    if (w <= 0 || h <= 0) return;
+    band_pipe = pipe;
+    band_b[0] = band[0], band_b[1] = band[1], band_b[2] = (float)h, band_b[3] = (float)w;
+    band_enc = enc;
+}
+static void band_fade_end(void) {  // (end_pass: enc still open)
+    if (!band_enc || band_enc != enc) { band_enc = nil; return; }
+    band_enc = nil;
+    static id<MTLDepthStencilState> dss;
+    if (!dss) {
+        MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
+        dd.depthCompareFunction = MTLCompareFunctionAlways;
+        dd.depthWriteEnabled = NO;
+        dss = [dev newDepthStencilStateWithDescriptor:dd];
+    }
+    [enc setRenderPipelineState:band_pipe];
+    [enc setDepthStencilState:dss];
+    [enc setCullMode:MTLCullModeNone];
+    [enc setViewport:(MTLViewport){0, 0, band_b[3], band_b[2], 0, 1}];
+    [enc setScissorRect:(MTLScissorRect){0, 0, (NSUInteger)band_b[3], (NSUInteger)band_b[2]}];
+    [enc setFragmentBytes:band_b length:16 atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 }
 
@@ -3276,6 +3350,11 @@ static void draw(CmdRec *r, bool indexed) {
     pipe = pobj;
     pipe_tab[pslot].key = phash;
     pipe_tab[pslot].pipe = (__bridge void *)pipe;  // retained by the cache dictionary
+    }
+    if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {  // (games/smm2/native_view.c)
+        extern bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]);
+        float band[2];
+        if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band)) band_mark(band);
     }
     [enc setRenderPipelineState:pipe];
 
