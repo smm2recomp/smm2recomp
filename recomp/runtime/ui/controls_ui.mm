@@ -61,7 +61,11 @@ extern "C" void controls_bindings_draw(float scale) {
     // one with the most.
     ImVec2 fp = ImGui::GetStyle().FramePadding;
     float radio = ImGui::GetFontSize() * 0.4f, text_x = 2 * radio + ImGui::GetStyle().ItemInnerSpacing.x;
-    float bw = (ImGui::GetContentRegionAvail().x - (BIND_PLAYERS - 1) * ImGui::GetStyle().ItemSpacing.x) / BIND_PLAYERS;
+    // (narrow - a phone: "No controller" not fitting on one line - two to a row)
+    float avail = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
+    int cols = BIND_PLAYERS;
+    float bw = (avail - (cols - 1) * gap) / cols;
+    if (bw - 2 * fp.x - text_x < ImGui::CalcTextSize("No controller").x) cols = 2, bw = (avail - gap) / 2;
     float tw = bw - 2 * fp.x - text_x;
     char pads[BIND_PLAYERS][256];
     int lines = 1;
@@ -89,7 +93,7 @@ extern "C" void controls_bindings_draw(float scale) {
         char id[16], lbl[300];
         snprintf(id, sizeof id, "###player%d", p);
         snprintf(lbl, sizeof lbl, "Player %d\n%s", p, pads[p - 1]);
-        if (p > 1) ImGui::SameLine();
+        if ((p - 1) % cols) ImGui::SameLine();
         if (ImGui::Button(id, ImVec2(bw, bh)) && p != player) { bind_capture_cancel(); player = p; }
         // (the whole button is the item; the mark and the two lines are drawn on it)
         ImVec2 a = ImGui::GetItemRectMin(), c(a.x + fp.x + radio, a.y + fp.y + ImGui::GetFontSize() * 0.5f);
