@@ -3581,7 +3581,9 @@ static void draw_(CmdRec *r, bool indexed) {
         extern bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]);
         if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band_b)) band_pass = pass_serial, band_fade_end();  // (now)
     }
-    if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
+    extern bool game_native_view_supported(void);  // (runtime/game_hooks.c: SMM2 boxes its own layouts, below)
+    if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0]) &&
+        !game_native_view_supported()) {
         // Draws into the swapchain image (see renderer.m): composites fill the window, UI goes in a centred 16:9 box.
         bool reads_scene = false;
         for (int i = 0; i < pr->fi->ntex && i < 64; i++)

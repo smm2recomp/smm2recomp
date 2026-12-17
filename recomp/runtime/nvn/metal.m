@@ -294,7 +294,13 @@ void renderer_set_scale(float sx, float sy) { g_rs_x = sx; g_rs_y = sy; }
 
 static bool tex_scalable(const NvnTexture *t) {
     if (getenv("LARECOMP_NO_SCALE")) return false;
-    if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
+    // Render targets (compressible, flag 8) and, in a game with its own native view, the window images (display, flag
+    // 1): SMM2's are 1920x1080 display-only images, so unscaled its final composite went down to 1080 lines and the
+    // window got a 1080p image upscaled again (MetalFX 1920x1080 -> 2752x2064 on an iPad at 4:3, after the scene was
+    // drawn at 2688x1944). Scaled, the composite keeps the render size. LARECOMP_NO_SCALE_WINDOW=1: as before.
+    static int win = -1;
+    if (win < 0) { extern bool game_native_view_supported(void); win = game_native_view_supported() && !getenv("LARECOMP_NO_SCALE_WINDOW"); }
+    if (t->target != 1 || t->samples > 1 || !(t->flags & (win ? 9 : 8)) || t->width < 32 || t->height < 16) return false;
     float a = (float)t->width / (float)t->height;
     return a > 1.74f && a < 1.81f;  // 16:9 (1920x1080 and its fractions, 704x396, 60x33...)
 }
