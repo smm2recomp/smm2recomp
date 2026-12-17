@@ -36,5 +36,22 @@ server on 127.0.0.1:8671 with the iPad's state, freeze.sh <after> <secs> SIGSTOP
   agent's game): likely the hold is shorter than SMM2's count at that speed - a test-harness issue, unconfirmed.
   A rerun (v5) under the same load took 124 s to reach the select and got no further in 330 s.
 
+## Rerun 2026-12-17 afternoon (scratch branch scratch/hc-native-title = this branch + fix/native-title-controls)
+- Autoplay hold fix (bridge.c driver): g_test_buttons lease 4 -> 30 frames (b = 0 still releases at the next
+  wake). The driver thread woke late on a busy Mac, so held buttons flickered (Right + Y too) and the Minus hold never
+  finished SMM2's "Skip!" count. With it: 13 skips in v6. Also mod_shot "finished" after a run ends.
+- v6 (LIVES=5, jump, skip 10): Continue after a touch, 14 courses, 4 deaths with retry, 13 skips, game over.
+  Every course "384x288 (screen 1.333, area NNNNx432)", low-camera ones too ("1360x432 low camera": the
+  native-title branch fills them). Between screens "16:9 no camera 384x216" (cards, SMM2's black, the flow's map /
+  select: 16:9 boxed, touch controls in the bars).
+- v7: the pause Quit at frame 6050 didn't take: the jump autoplay's A closes SMM2's pause. After the game over the
+  screen stayed (no [view] change) with B every 4 s for 8 min.
+- v8 (autoplay "run", LIVES=3): the Plus at 6050 landed in the miss demo and A opened Mario's Moves (harness timing,
+  B later closed it); then 4+ courses with skips, all 384x288; no game over before the 900 s limit.
+- v9 (LIVES=1): game over -> SMM2's black, then Course World ("16:9 no camera 384x216", boxed like every SMM2 menu).
+  B every 5 s on Course World did not go to the title.
+- v10 (no autoplay, native on): Continue, pause Quit (Save & Quit), select, Continue: course 384x288 low camera both
+  times; menus / select 16:9.
+
 ## Left
-- Rerun the four-course run on an idle machine (or with a longer autoplay hold) for game over / title / Continue.
+- Nothing for this job (no merge / push). Scratch branch scratch/hc-native-title is local only.

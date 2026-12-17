@@ -491,7 +491,11 @@ static void *driver(void *arg) {
             result(HUNDRED_GIVEUP_SAVE);
         }
         g_test_buttons = b;
-        g_test_buttons_until = b ? now + 4 : 0;
+        // (the lease outlasts a late wake: this thread sleeps 20 ms but on a busy Mac it came late by more than 4
+        // frames, so held buttons dropped between wakes - the autoplay's Right + Y flickered and its Minus hold never
+        // finished SMM2's "Skip!" count (~112 frames, a release restarts it): 11 minutes of "Skip!" at 37 fps.
+        // b = 0 still releases at the next wake)
+        g_test_buttons_until = b ? now + 30 : 0;
     }
     return NULL;
 }
@@ -1219,6 +1223,7 @@ void hundred_run_save_quit(void) {
 
 void hundred_run_finish(void) {
     LOG("[mod] bridge: run finished (difficulty %d)%s\n", run_d, run_won ? ": back to SMM2's menu" : "");
+    mod_shot("finished", 300), mod_shot("finished", 900);  // (tests: what follows a game over / the ending)
     post_later("finish");
     endless_forget_run(run_d);
     run_d = -1;
