@@ -145,16 +145,19 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) 
     float l = f32_at(r + 4), b = f32_at(r + 8), rt = f32_at(r + 0xc), t = f32_at(r + 0x10);
     if (!(rt - l > 0 && t - b > 0)) return false;
     *w = rt - l, *h = t - b, *bottom = b, *low = false;
-    // (horizontal, boundary type != 0, in any of the course's copies - +0x28 and the two at +0x40 / +0x48 - whose
-    // header has this area's right and top: in course play the game sets the type in +0x28's main area to 0 some 12
-    // frames in [obs: a low-camera course booted into play, 2026-12-17], the other copies keep the course's)
+    // (horizontal, boundary type != 0: from the course's copies at +0x40 / +0x48 whose header has this area's right and
+    // top, else from +0x28's. +0x28's type isn't the course's in play: the game sets it to 0 some 12 frames into a
+    // low-camera course [obs: a low-camera course booted into play, 2026-12-17], and after a low-camera title course
+    // a course that isn't one had 1 there (its band faded the top of an SMW course to black at 4:3) [obs: copies
+    // logged, 2026-12-17]; the other copies keep the course's)
     uint64_t course = ptr_at(COURSE);
-    static const int copies[] = {0x28, 0x40, 0x48};
-    for (int k = 0; k < 3 && course && !*low; k++) {
+    static const int copies[] = {0x40, 0x48, 0x28};
+    for (int k = 0; k < 3 && course; k++) {
         uint64_t file = ptr_at(course + copies[k]), head = file ? file + i * 0x2dee0ull + 0x210 : 0;
         if (!head || !readable(head, 0x18)) continue;
-        if (k && ((float)g32(head + 8) != rt || (float)g32(head + 0xc) != t)) continue;
+        if (k < 2 && ((float)g32(head + 8) != rt || (float)g32(head + 0xc) != t)) continue;
         *low = g8(head + 3) == 0 && g8(head + 2) != 0;
+        break;
     }
     return true;
 }

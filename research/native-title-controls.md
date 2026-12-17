@@ -38,8 +38,22 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
 - Pre-existing, not fixed: SMB1 title at 21:9 draws the course only over the left ~3/4 (black on the right), same
   on main.
 
-## Next (coordinator's queue)
-- B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
+7. 33ec03fa wipes as one item (B-wip4: ui_item clustering, glyph origins never join a wipe, static panes keep last
+   frame's anchor). 3D World pipe wipe 4:3 / Duo / 21:9 matches setting off.
+
+## Current job (2026-12-17, second helper): 1 transition sweep -> 2 split 1-Up cards -> 3 SMB1 title at 21:9
+(status lines below are updated after each step)
+- Tooling added in ~/smm-work/native-title/: transit_course.py (c_t<door|pit|goal|warp|cpipe>_<style>.dat in data/),
+  sweep.sh <kind> <style> <shape> <nv> (burst + contact sheet to ~/smm-work/native-title-shots/T/), sweepall.sh
+  (skips sheets already made: just re-run it), sheet.sh, set_queue.py <code> (100 Mario queue head). burst.sh now
+  stops the run once the last shot is saved. Boot-course goal crashes ~1550 after the clear with nv 0 too (harness,
+  not ours): goal/results beyond the celebration only in 100 Mario. Clear pipe: generated one isn't enterable (skip).
+- 1a: fix: area_size read low camera from +0x28 first; after a low-camera title course, +0x28 said low for a normal
+  course -> band faded the top of an SMW course black. Now +0x40/+0x48 (matching rt/top) first. Committed (below).
+- 1b: sweep 4:3 nv1 done for m1 m3 mw wu (+3w pipe/door); all fine apart from 1a. Next: rest of sweepall.sh.
+
+## Next (coordinator's queue, older notes)
+- (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
   ready as ~/smm-work/native-title/states/B-wip4.patch (verified: 3D World pipe wipe 4:3 / Duo / 21:9 matches setting
   off, NSMBU + SMB1/SMB3/SMW at 4:3; shots ~/smm-work/native-title-shots/B/). Re-apply after the fade commit,
   re-run check, commit. Older:
