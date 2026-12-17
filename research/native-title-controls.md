@@ -66,6 +66,32 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   ~/smm-work/native-title-shots/IPAD_602_nsmbu_water_lowcam_title.png), (2) finish sweep (nv0 43s runs left: re-run
   sweepall.sh), (3) 1-Up cards, (4) SMB1 title 21:9.
 - 1b: sweep 4:3 nv1 done for m1 m3 mw wu (+3w pipe/door); all fine apart from 1a. Next: rest of sweepall.sh.
+- (3) 1-Up cards DONE (commit below): cause at 21:9 (4:3 is fine, fx = 1): the cards come out of the HUD's 1-Up box
+  touching it, so ui_item joined them to the box (moved left the margin); once they no longer touched it (or one card
+  still did) they jumped the margin at once, one by one. Fix: rect records 9 floats (+ still: frames the rect has been
+  the same, + decided); moving panes (still < UI_STILL=4) also join moving panes within 32 (ui_link), and slide from
+  the item's moving panes' mean side of the last frame (ANCHOR_SLIDE 0.15 of the margin a frame); a new pane's item
+  also uses panes drawn earlier in this frame (UI_THIS_FRAME: the HUD's first frame); values forced by a dimming / a
+  wipe don't seed a slide. Verified 21:9: 3W (3, 1, 0 cards), SMB1, SMW, NSMBU 3 cards fly out together; SMB3 not
+  reached (autoplay can't hit its roulette box; same panes). 4:3 3W unchanged. Wipe sweeps pipe m1/3w, door 3w, goal
+  wu at 21:9 match the earlier sheets (T/R_*). The end-of-award spread of the cards is the game's own (symmetric).
+  Shots ~/smm-work/native-title-shots/cards/ (K_*), H8 crops. Repro: ~/smm-work/native-title/cards.sh <tag> <code>
+  [WxH first step n] (100 Mario continued run via RECOMP_MOD_FLOW_TEST=0 + _CONTINUE=1; set_queue.py restores a run
+  from endless.json.bak, sets clears 1 + a history entry so SMM2's menu offers Continue - else A makes a New Game and
+  the queue head is lost). Cards ~frame 6300-6750 depending on style. The mod's skip hint ("3 Skip!", the picture
+  shrinks) stays whole.
+- (5) iris RE so far (v3.0.3 Ghidra /Volumes/SSD/smm-work/ghidra SMM2v303; JAVA_HOME=/opt/homebrew/opt/openjdk@21 needed
+  for analyzeHeadless; extra scripts /tmp/tc/gs Xrefs.java, StoreOff.java): the circle is layout Cmn_Fade_00 (anims
+  OutCircleB/InCircleB, pane N_Pos_00 = the hole's position). FUN_710192e480 (fade layout init) keeps N_Pos_00's pane
+  at layout+0xa08. Fade controller (param_1, layout at +0x280): +0x294 out-position, +0x2a0 in-position, +0x2ac the
+  pane's default (vec3, layout px); FUN_710192f1a0 (out) / FUN_710192f5a0 (in) / FUN_710192f470 apply them to
+  N_Pos_00 (pane vtbl +0x98 SetTranslate). Not found yet: who writes +0x294 / +0x2a0 (no 8-byte store with that
+  offset; float stores at 0x294 are actor code). Idea: hook FUN_710192f1a0 / f5a0 entry (like bridge.c's exec hooks)
+  and move the x by the view's offset (needs Mario's real screen x, or the game's camera-centre error).
+- (4) SMB1 title 21:9 cause: romfs title_course_data_02 (M1 underground) is built on columns 0-23 only, 24-71 empty,
+  black background: not a draw bug. Fix (uncommitted): title_built_w() caps the title's view at 384 when columns
+  24..view right have no ground / parts (only course 02 of the ten matches). Untested yet: SMM2_SEED for it unknown
+  (A_after_smb1 runs used it; look in their run script / try seeds).
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
