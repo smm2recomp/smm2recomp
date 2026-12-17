@@ -1236,6 +1236,7 @@ static void search_courses(Cpu *c) {
     // (the Endless search is a run request; Course World's lists are the service's in split mode: no native search for
     // 100 Mario in 0.7.20, and none of the hub's in Course World)
     bool native = !(g32(no + NO_SEARCH_TYPE) == 0xE ? answers_run() : mod_hundred());
+    if (g32(no + NO_SEARCH_TYPE) == 0xE) bridge_event("search", req_diff(no, NO_SEARCH_DIFF));  // (Continue was taken)
     wrapper_before(c, 0x14d8550, no, native);
     if (g32(no + NO_SEARCH_TYPE) == 0xE && reserve_wanted(native)) search_with_reserve(c, no, native);
     else if (native) guest_call_orig(c, MAIN_ADDR(0x14d8550));
@@ -1798,6 +1799,18 @@ void endless_forget_run(int d) {
     memset(&runs[d], 0, sizeof runs[d]);
     pthread_mutex_unlock(&state_lock);
     cp_clear("run over");
+}
+
+// A New Game / Continue that SMM2 didn't take (bridge.c): the run's record as the server last gave it, in place of the
+// fresh run endless_prepare_run made for a New Game (nothing was sent: the saved run is still there)
+void endless_restore_run(int d) {
+    if (d < 0 || d > 3) return;
+    pthread_mutex_lock(&state_lock);
+    struct slot s = slots[hundred_rules()][d];
+    runs[d].coins = s.coins, runs[d].score = s.score, runs[d].complete = s.complete, runs[d].goal = s.goal;
+    runs[d].lives = s.lives, runs[d].clears = s.clears, runs[d].active = s.held;
+    runs[d].current = runs[d].started = 0;
+    pthread_mutex_unlock(&state_lock);
 }
 
 // world.c: is this play result an Endless run's (counted by the run's reports, not again)? For a clear, only a course

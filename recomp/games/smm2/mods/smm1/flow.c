@@ -99,7 +99,7 @@ WEAK void hundred_mode_switch(void) { fake.used = true; }
 WEAK bool hundred_smm1_card(void) { return getenv("RECOMP_HUNDRED_SMM1_CARD") && atoi(getenv("RECOMP_HUNDRED_SMM1_CARD")); }
 
 // ================================================================ queue (mod -> flow)
-enum { Q_OPEN = 1, Q_PAUSE, Q_STARTED, Q_RESULT, Q_ENDING, Q_COURSE_IN, Q_COVER, Q_READY };
+enum { Q_OPEN = 1, Q_PAUSE, Q_STARTED, Q_RESULT, Q_ENDING, Q_COURSE_IN, Q_COVER, Q_READY, Q_CLOSE };
 static pthread_mutex_t g_q = PTHREAD_MUTEX_INITIALIZER;
 static int g_queue[32][2], g_nq;
 static struct hundred_credit g_end_credits[16];
@@ -435,6 +435,18 @@ static void handle_queue(void) {
         case Q_COVER:
             if (!F.full) X.veil = X.veil_to = 1, F.covered = true, F.cover_at = F.ov.tick;
             break;
+        case Q_CLOSE:  // (Challenge Modes left with a run that never reached its course: nothing of it stays up)
+            if (F.state != S_CLOSED) {
+                LOGF("closed: Challenge Modes left (flow state %d)\n", F.state);
+                close_scenes();
+                ov_hide(&F.ov);
+                F.state = S_CLOSED;
+                smm1_bgm(NULL, false);
+            }
+            X.veil = X.veil_to = 0, X.op = X.op_to = 1, X.then = T_NONE;
+            if (WP.anim) lay_stop(WP.l, WP.anim == WIPE_OUT ? "OutBlock" : "InBlock"), WP.anim = WIPE_NONE;
+            F.covered = false, F.back_due = false, F.exit_wait = 0;
+            break;
         case Q_COURSE_IN:
             if (F.state == S_INTRO && F.intro) intro_course_in(F.intro);  // (SMM2's card: the black may go)
             break;
@@ -698,6 +710,7 @@ void hundred_flow_course_ready(void) { post(Q_READY, 0); }
 bool hundred_flow_card_shown(void) { return F.card_up; }
 void hundred_flow_course_in(void) { post(Q_COURSE_IN, 0); }
 void hundred_flow_cover(void) { post(Q_COVER, 0); }
+void hundred_flow_close(void) { post(Q_CLOSE, 0); }
 void hundred_course_result(int outcome) { post(Q_RESULT, outcome); }
 void hundred_ending_show(int d, int n, const struct hundred_credit *c) {
     pthread_mutex_lock(&g_q);
