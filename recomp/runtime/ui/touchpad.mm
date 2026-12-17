@@ -147,6 +147,16 @@ static bool shown(void) {
 extern "C" bool touchpad_visible(void) {
     return (g_touch_device.load() || force_shown()) && (force_shown() || !input_gamepad_connected());
 }
+// How far down the window the top row of controls (show / hide, -, +, the menu) reaches, as a fraction of the window's
+// height, while it is drawn over the picture and not hidden; 0 otherwise (hidden, a gamepad, the bar layout). SMM2's
+// native view keeps the HUD it moves to the image's top edge below it (games/smm2/native_view.c).
+extern "C" float touchpad_top_inset(void) {
+    if (!touchpad_visible() || g_hidden.load()) return 0;
+    float top = 0;
+    for (int i = 0; i < NCONTROLS; i++)
+        if (CONTROLS[i].y < 0.2f) top = fmaxf(top, CONTROLS[i].y + CONTROLS[i].r);
+    return top + 0.01f;  // (a small margin)
+}
 
 // The fingers on the controller (UI thread only)
 struct Finger { SDL_FingerID id; int control; };  // id 0: free

@@ -393,11 +393,11 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 //     past the screen (circle and star wipes, the course clear's banners) goes on into the rest of the image instead
 //     of being cut at the box's edge.
 //   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
-static void ui_rect_note(const float r[4], int ax, int ay);
+static void ui_rect_note(const float r[4], int ax, float oy);
 static int ui_neighbour_anchor(const float r[4], float gap, float wider);
 static _Atomic uint64_t g_menu_frame;  // (the last frame a menu's frosted panel was drawn)
 static _Atomic uint64_t g_fill_frame = ~0ull;  // (the frame a screen-sized pane - a dimming - was last drawn in)
-static float g_box_fx = 1, g_box_fy = 1;  // (the box's share of the image, last seen: for touches on moved panes)
+static float g_box_fx = 1;  // (the box's share of the image's width, last seen: for touches on moved panes)
 #define MENU_MID 64.0f  // (layout px: a menu pane centred within this of the middle stays in the middle)
 static bool menu_up(void) { return renderer_present_count() - atomic_load(&g_menu_frame) <= 3; }
 static bool anchor_on(void) {  // (tests: RECOMP_NATIVE_VIEW_ANCHOR=0 leaves the HUD in the box)
@@ -433,6 +433,22 @@ static bool ui2d_projection(const float *u, uint64_t size) {
 // that edge: rows 0 / 1 of the projection scaled into the box, plus the box's offset (1 - f) times row 3 (w). The pause
 // menu and other menus stay in the box (their panes don't all sit near the edge their panel does: they'd come apart).
 // Notes the pane for touches (with how it moved). True: moved (drawn with the whole image's viewport).
+// While the on-screen controls are drawn over the picture (runtime/ui/touchpad.mm), their top row would cover the HUD
+// moved to the image's top edge (and, with the box as tall as the image, the HUD moved into the image's top corners):
+// a pane at the box's top goes to the row's bottom edge instead, down from its place in the box if need be.
+// Returns how far a pane at the box's top moves up (clip space: 2 is the image's height; below 0: down).
+float touchpad_top_inset(void);
+void input_game_visible(float out[4]);  // runtime/hle/touch.c: the image's part of the window (fractions)
+static float top_shift(float fy) {
+    float sy = 1 - fy, t = touchpad_top_inset();
+    if (t <= 0) return sy;
+    float g[4];
+    input_game_visible(g);
+    float ih = g[3] - g[1], below = t - g[1];  // (the row's bottom below the image's top, fraction of the window)
+    if (!(ih > 0) || below <= 0) return sy;
+    return sy - 2 * below / ih;
+}
+static bool touch_top_row(void) { return touchpad_top_inset() > 0; }
 // The title screen runs a course behind its menus, with that course's HUD (coins, score, time) in the top corners:
 // there only panes in a top corner move (to the image's top edge, and its sides when it is wider than the box), and
 // the next one in a row with one (SMB3's P meter's P); the logo, the buttons, the copyright and "Ver." stay in the box.
@@ -446,8 +462,8 @@ static bool title_hud_anchor(const float r[4], float *ub0, float fx, float fy, b
     int side = r[0] < -640 + EDGE && r[2] < 0 ? -1 : r[2] > 640 - EDGE && r[0] > 0 ? 1 : 0;
     if (!side && (r[2] < 0 || r[0] > 0)) side = ui_neighbour_anchor(r, 24, 0);
     if (!side) return false;  // (a top corner only)
-    if (note) ui_rect_note(r, side, 1);
-    float sx = fx < 1 ? side * (1 - fx) : 0, sy = fy < 1 ? 1 - fy : 0;
+    float sx = fx < 1 ? side * (1 - fx) : 0, sy = fy < 1 || touch_top_row() ? top_shift(fy) : 0;
+    if (note) ui_rect_note(r, side, sy / fy * 360);  // (how far up it went, layout px)
     if (sx == 0 && sy == 0) return false;
     for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * fx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * fy + sy * ub0[12 + i];
     return true;
@@ -464,7 +480,7 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
             if (atomic_load(&g_fill_frame) == renderer_present_count()) goto done;
             ax = fx >= 1 ? 0 : r[0] < -640 + EDGE && r[2] < 0 ? -1 : r[2] > 640 - EDGE && r[0] > 0 ? 1 : 0;
             if (!ax && fx < 1 && (r[2] < 0 || r[0] > 0)) ax = ui_neighbour_anchor(r, 24, 0);  // (the next in a row: the P meter's P)
-            ay = fy >= 1 ? 0 : r[1] < -360 + EDGE && r[3] < 0 ? -1 : r[3] > 360 - EDGE && r[1] > 0 ? 1 : 0;
+            ay = fy >= 1 && !touch_top_row() ? 0 : r[1] < -360 + EDGE && r[3] < 0 ? -1 : r[3] > 360 - EDGE && r[1] > 0 ? 1 : 0;
         } else if (fx < 1 && r[2] - r[0] < 0.6f * 1280) {  // (a menu: each side of it goes to its side of the image)
             float cx = (r[0] + r[2]) * 0.5f;
             ax = cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0;
@@ -474,9 +490,9 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
     done:
         if (menu_up()) full_w = fx < 1 && r[0] <= -638 && r[2] >= 638, full_h = fy < 1 && r[1] <= -358 && r[3] >= 358;
     }
-    if (note) ui_rect_note(r, ax, ay);
+    float sx = ax * (1 - fx), sy = ay > 0 ? top_shift(fy) : ay * (1 - fy), kx = full_w ? 1 : fx, ky = full_h ? 1 : fy;
+    if (note) ui_rect_note(r, ax, sy / fy * 360);  // (for touches: how far up it went, layout px)
     if (!ax && !ay && !full_w && !full_h) return false;
-    float sx = ax * (1 - fx), sy = ay * (1 - fy), kx = full_w ? 1 : fx, ky = full_h ? 1 : fy;
     for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * kx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * ky + sy * ub0[12 + i];
     return true;
 }
@@ -485,7 +501,7 @@ int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t u
     static int mode = -1;  // (tests: RECOMP_NATIVE_VIEW_BOXMODE=1 boxes every UI draw by the viewport, as before)
     if (mode < 0) mode = env_int("RECOMP_NATIVE_VIEW_BOXMODE", 2);
     if (mode == 1) return 1;
-    g_box_fx = fx, g_box_fy = fy;
+    g_box_fx = fx;
     float r[4];
     if (!layout_projection(ub0, ub0_size)) {
         // A glyph or digit program with projection and model-view in one (vs 0x7fa5a6247c63472d: row 3 0 0 -1 d, the
@@ -541,10 +557,10 @@ bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
 #include <pthread.h>
 #define MAX_UI_RECTS 512
 static pthread_mutex_t g_ui_lock = PTHREAD_MUTEX_INITIALIZER;
-static float g_ui_rects[2][MAX_UI_RECTS][6];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1, ax, ay)
+static float g_ui_rects[2][MAX_UI_RECTS][6];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1, ax, how far up it went in layout px)
 static int g_ui_n[2];
 static uint64_t g_ui_frame;
-static void ui_rect_note(const float r[4], int ax, int ay) {
+static void ui_rect_note(const float r[4], int ax, float oy) {
     if ((r[2] - r[0]) * (r[3] - r[1]) > 0.4f * 1280 * 720) return;  // (backgrounds, frames round the course)
     pthread_mutex_lock(&g_ui_lock);
     uint64_t f = renderer_present_count();
@@ -554,7 +570,7 @@ static void ui_rect_note(const float r[4], int ax, int ay) {
     }
     if (g_ui_n[0] < MAX_UI_RECTS) {
         float *o = g_ui_rects[0][g_ui_n[0]++];
-        memcpy(o, r, sizeof(float) * 4), o[4] = (float)ax, o[5] = (float)ay;
+        memcpy(o, r, sizeof(float) * 4), o[4] = (float)ax, o[5] = oy;
     }
     pthread_mutex_unlock(&g_ui_lock);
 }
@@ -577,13 +593,13 @@ static int ui_neighbour_anchor(const float r[4], float gap, float wider) {
 // the image is hit where it is shown, and *dx, *dy (when given) get how far it was moved (game pixels)
 static bool ui_hit(float x, float y, float *dx, float *dy) {
     x -= 640, y = 360 - y;  // (layout space: origin in the centre, y up)
-    float mx = g_box_fx > 0 ? (1 - g_box_fx) / g_box_fx * 640 : 0, my = g_box_fy > 0 ? (1 - g_box_fy) / g_box_fy * 360 : 0;
+    float mx = g_box_fx > 0 ? (1 - g_box_fx) / g_box_fx * 640 : 0;
     bool hit = false;
     pthread_mutex_lock(&g_ui_lock);
     int k = renderer_present_count() == g_ui_frame ? 1 : 0;  // (the last whole frame)
     for (int i = 0; i < g_ui_n[k] && !hit; i++) {
         const float *q = g_ui_rects[k][i];
-        float ox = q[4] * mx, oy = q[5] * my;
+        float ox = q[4] * mx, oy = q[5];
         if ((hit = x - ox >= q[0] && x - ox <= q[2] && y - oy >= q[1] && y - oy <= q[3])) {
             if (dx) *dx = ox, *dy = -oy;
             if (env_int("RECOMP_NATIVE_VIEW_LOG", 0))

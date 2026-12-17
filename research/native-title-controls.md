@@ -7,6 +7,12 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
 2. fa5fea88 title HUD to the image's top edge (`title_hud_anchor`; top-corner panes + row neighbours, e.g. SMB3 P).
 3. b5dbe0a1 touch controls always over the picture while `g_settings.native_view` is on (touchpad.mm layout()).
 4. 1a3eab6d low-camera areas not capped at 232 tall (native_view.c game_view_tick).
+5. (iPad build 597 finding) top HUD keeps clear of the touch controls' top row while they're shown
+   (`touchpad_top_inset()` in touchpad.mm, `top_shift()` in native_view.c; also at 21:9 where the HUD only moves
+   sideways into the corners under the buttons). Touch hits on moved panes now store the real vertical move (layout
+   px). Verified with LARECOMP_TOUCHPAD_SHOW=1: title (SMW) + course (c_m3) at 4:3 / Duo / 21:9 (`TP_after_*`,
+   `TP_sheet_after.png`), and without it the HUD is back at the top (`TP_sheet_controls_off.png`). 16:9 unchanged
+   (box = image; HUD under the controls as on main).
 
 ## Verified (Mac, hidden muted runs; shots in ~/smm-work/native-title-shots/)
 - Title, every style (SMM2_SEED 1 SMB1, 5 SMB3, 9 SMW, 3 NSMBU, 4 3D World) x 4:3 2752x2064 / Duo 1335x939 /
@@ -24,6 +30,8 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   on main.
 
 ## Next (coordinator's queue)
+- B work in progress saved as ~/smm-work/native-title/states/B-wip.patch (item clustering ui_item/ui_touch/ui_big,
+  RECOMP_NATIVE_VIEW_RECTS logger); made before fix 5: re-apply by hand (ui_rect_note / hud_anchor changed).
 - B: 3D World circle wipe (warp boxes; also pipes, doors, clear pipes) at 4:3 vs setting off, NSMBU as reference.
   Test courses: research/native-aspect/data/c_p_<style>.dat (mkcourse_nv.py, NORULER=1, 70 cols: side pipe at
   column 59 into the sub-area). Burst script ~/smm-work/native-title/burst.sh <tag> <course> <shape> <nv> <first>
