@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include "hundred.h"
+#include "hundred_start.h"
 #include "mod.h"
 #include "../../../runtime/net/json.h"
 
@@ -63,9 +64,13 @@ static volatile bool awaiting_next;    // after a clear: the player is on SMM2's
 static volatile bool run_won;          // the last clear completed the run
 static volatile uint64_t next_menu_since;  // the menu came back after a clear without the map walk (Quit?)
 static volatile bool over_save;        // New Game over a saved run (the menu shows Continue too)
+static volatile int start_tries;       // New Game / Continue: the tries made that SMM2's menu didn't take
+static volatile bool start_acked;      // ... and SMM2 took it: its New Game, or the run's course search, came
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
 static void set_drv(int d) { drv = d, drv_since = renderer_present_count(); }
+static void start_retry(uint64_t now, const char *what);
+static void run_side_reset(void);
 static volatile bool hint_up;  // SMM2's skip hint window is up (explain_enter / _exec): autoplay answers it with A
 static int test_difficulty(void);
 static void mod_shot(const char *what, uint64_t after_frames);
@@ -294,6 +299,9 @@ static void *driver(void *arg) {
             g_test_buttons_until = b ? now + 4 : 0;
             continue;
         }
+        // (hundred_start.h: SMM2's menus after a touch show no focus and take no A until a direction comes, so each
+        // try presses Right first; then it waits for SMM2's answer - its New Game, or the run's course search - and
+        // presses again, or gives up after HS_TRIES: start_retry)
         switch (drv) {
         case DRV_NEW_GAME:  // (the tab is set first, on the game thread) New Game, then the confirm window's Yes.
                             // With a saved run the focus starts on Continue, right of New Game [obs]
@@ -309,30 +317,34 @@ static void *driver(void *arg) {
                     over_save = mc != 0;
                 }
             }
-            // "Previous save data will be overwritten. Continue?" opens on No, Yes is right of it [obs, flow agent]:
-            // Right then A, repeated in case the window comes late (on the map Right does nothing and A is Play)
             // (after L / R the focus is on the tab bar [obs]: Down brings it to the buttons; twice, in case the
             // first falls into the tab change. Without L / R it is on the buttons already, and Down would take it
             // to the Back button: A then left for Course World, and the map's Play presses opened the Mii outfit.)
-            if (tab_moved && ((t >= 40 && t < 48) || (t >= 70 && t < 78))) b = BTN_DOWN;
-            else if (over_save && t >= 100 && t < 108) b = BTN_LEFT;
-            else if (t >= 130 && t < 138) b = BTN_A;
-            else if (over_save && t >= 300 && t < 780) {
-                if ((t - 300) % 120 < 8) b = BTN_RIGHT;
-                else if ((t - 300) % 120 >= 40 && (t - 300) % 120 < 48) b = BTN_A;
-            } else if (!over_save && t >= 420 && t < 428) b = BTN_A;
-            else if (t > (over_save ? 780u : 440u)) set_drv(DRV_PLAY);
-            break;
-        case DRV_CONTINUE:  // (the tab is set first) Continue: the focused button when a run is saved [obs]
+            /* fall through */
+        case DRV_CONTINUE: {  // (the tab is set first) Continue: the focused button when a run is saved [obs]
             if (pending_tab >= 0) { drv_since = now; break; }
-            if (tab_moved && ((t >= 40 && t < 48) || (t >= 70 && t < 78))) b = BTN_DOWN;  // (as New Game)
-            else if (t >= 130 && t < 138) b = BTN_A;
-            else if (t > 160) set_drv(DRV_PLAY);
+            int kind = drv == DRV_CONTINUE ? HS_CONTINUE : HS_NEW_GAME;
+            b = hs_start_buttons(kind, tab_moved, over_save, t);
+            static uint64_t woke_for;  // (tests: a shot of the focus coming back, once a try)
+            if (b == HS_BTN_RIGHT && t < 110 && woke_for != drv_since) woke_for = drv_since, mod_shot("wake", 12);
+            int v = b ? HS_GO_ON : hs_start_verdict(kind, over_save, t, start_acked, start_tries, now - menu_seen <= 10);
+            if (v == HS_PLAY) set_drv(DRV_PLAY);
+            else if (v != HS_GO_ON) start_retry(now, kind == HS_CONTINUE ? "Continue" : "New Game");
             break;
-        case DRV_PLAY:  // the map's Play, every second until the course starts (presses during the map's walk /
-                        // telop are ignored by the map)
+        }
+        case DRV_PLAY: {  // the map's Play, every second until the course starts (presses during the map's walk /
+                          // telop are ignored by the map)
             if (t > 30 && t % 60 < 8) b = BTN_A;
+            static uint64_t said;  // (a long wait says where SMM2 is, every 10 s)
+            if (t >= 600 && t % 600 < 2 && said != now / 600) {
+                said = now / 600;
+                char d[256];
+                hundred_flow_describe(d, sizeof d);
+                LOG("[mod] bridge: Play pressed for %llu s, no course yet (the menu's Disp %llu frames ago; flow: %s)\n",
+                    (unsigned long long)t / 60, (unsigned long long)(now - menu_seen), d);
+            }
             break;
+        }
         case DRV_COURSE:
             if (!ap) break;
             if (hint_up) {  // SMM2's skip hint window: its OK
@@ -457,6 +469,19 @@ static void *driver(void *arg) {
                 kernel_dump_threads(), audio_guard_report("no course scene");
             }
         }
+        // (test) RECOMP_MOD_TEST_START_DEAF=<n>: the first n New Game / Continue tries press nothing, as when SMM2's
+        // menu doesn't take them (the retries, the give-up, leaving meanwhile)
+        if (drv == DRV_CONTINUE || drv == DRV_NEW_GAME) {
+            static long deaf_left = -1;
+            static uint64_t deaf_try = ~0ull;
+            static bool deaf;
+            if (deaf_left < 0) deaf_left = getenv("RECOMP_MOD_TEST_START_DEAF") ? atol(getenv("RECOMP_MOD_TEST_START_DEAF")) : 0;
+            if (deaf_try != drv_since && tab_target < 0 && pending_tab < 0) {
+                deaf_try = drv_since, deaf = deaf_left > 0;
+                if (deaf) deaf_left--, LOG("[mod] bridge: (test) this try presses nothing (%ld more)\n", deaf_left);
+            }
+            if (deaf) b = 0;
+        }
         if (awaiting_next && next_menu_since && now - next_menu_since > 300) {
             // back on the menu after a clear and no map walk: Quit on the result screen, the run is kept
             awaiting_next = false, next_menu_since = 0;
@@ -466,7 +491,11 @@ static void *driver(void *arg) {
             result(HUNDRED_GIVEUP_SAVE);
         }
         g_test_buttons = b;
-        g_test_buttons_until = b ? now + 4 : 0;
+        // (the lease outlasts a late wake: this thread sleeps 20 ms but on a busy Mac it came late by more than 4
+        // frames, so held buttons dropped between wakes - the autoplay's Right + Y flickered and its Minus hold never
+        // finished SMM2's "Skip!" count (~112 frames, a release restarts it): 11 minutes of "Skip!" at 37 fps.
+        // b = 0 still releases at the next wake)
+        g_test_buttons_until = b ? now + 30 : 0;
     }
     return NULL;
 }
@@ -475,6 +504,45 @@ static void test_result(int outcome);
 static void result(int outcome) {
     if (test_difficulty() >= 0) test_result(outcome);
     else hundred_course_result(outcome);
+}
+
+// The run side back to no run: nothing pressed or waited for. (The server keeps whatever run it holds.)
+static void run_side_reset(void) {
+    run_d = -1;
+    tab_target = -1, tab_via = -1, tab_presses = 0, tab_moved = false, page_stale = false, pending_tab = -1;
+    play_queued = over_save = false;
+    started_pending = course_waiting = false;
+    awaiting_next = false, next_menu_since = 0;
+    start_tries = 0, start_acked = false;
+    set_drv(DRV_IDLE);
+}
+
+// A New Game / Continue that SMM2 never took: the run as it was (a New Game's fresh run wasn't sent: the saved one's
+// record again), the run side reset, and the flow back on its select (HUNDRED_ERROR)
+extern void endless_restore_run(int d);  // endless.c
+static void start_failed(const char *what) {
+    int d = run_d;
+    LOG("[mod] bridge: SMM2's Endless menu didn't take %s (difficulty %d, %d tries, its Disp %llu frames ago): the run "
+        "stays as it was, back to the select\n", what, d, start_tries,
+        (unsigned long long)(renderer_present_count() - menu_seen));
+    if (!start_acked) endless_restore_run(d);
+    run_side_reset();
+    result(HUNDRED_ERROR);
+}
+
+// (driver thread) a New Game / Continue try SMM2 didn't take (hundred_start.h's verdict): the presses again while its
+// menu is still up, HS_TRIES in all, then the run side gives up
+static void start_retry(uint64_t now, const char *what) {
+    if (hs_start_verdict(drv == DRV_CONTINUE ? HS_CONTINUE : HS_NEW_GAME, over_save, ~0ull, false, start_tries,
+                         now - menu_seen <= 10) == HS_AGAIN) {
+        start_tries++;
+        LOG("[mod] bridge: SMM2's Endless menu didn't take %s (try %d): pressed again\n", what, start_tries);
+        tab_moved = false;  // (the focus is on the buttons by now: Down would take it to Back)
+        drv_since = now;
+        return;
+    }
+    start_tries++;
+    start_failed(what);
 }
 
 static void driver_start(void) {
@@ -621,11 +689,15 @@ static void seq_activate(Cpu *c) {
     if (g32(c->x[0] + 0x244) == 0) {
         in_challenge = true;
         // (menu_disp's conditions for opening: no run going or coming back, Challenge Modes on 100 Mario)
-        if (mod_hundred_offered() && test_difficulty() < 0 && run_d < 0 && !g_mod.mode_endless && !mod_smm2_session() &&
-            !hundred_flow_active() && !leaving_won && !suspending) {
+        if (test_difficulty() < 0 && hs_flow_opens(mod_hundred_offered(), g_mod.mode_endless, mod_smm2_session(), run_d,
+                                                   hundred_flow_active(), leaving_won, suspending)) {
             LOG("[mod] bridge: Challenge Modes chosen: the 100 Mario flow opens\n");
             opening_since = now ? now : 1;
             hundred_flow_open();
+        } else if (mod_hundred_offered() && test_difficulty() < 0 && !g_mod.mode_endless && !mod_smm2_session()) {
+            // (100 Mario is the mode, yet SMM2's menu comes: say what held the flow back)
+            LOG("[mod] bridge: Challenge Modes chosen, the flow doesn't open: run %d, driver %d, flow up %d, won %d, "
+                "suspending %d\n", run_d, drv, hundred_flow_active(), leaving_won, suspending);
         }
     } else if (opening_since && !hundred_flow_covering() && now - opening_since < 40) {
         return;  // (the select is still fading in: the menu waits; at most 40 frames, e.g. a switch to Endless)
@@ -1064,8 +1136,12 @@ void bridge_event(const char *what, uint32_t d) {
     } else if (!strcmp(what, "skip")) {
         set_drv(DRV_IDLE);  // (SMM2's Endless starts the next course at once)
         result(HUNDRED_SKIP);
+    } else if (!strcmp(what, "search") || !strcmp(what, "list")) {  // (the run's course search: Continue was taken)
+        if (!start_acked && (drv == DRV_CONTINUE || drv == DRV_NEW_GAME)) MLOG("bridge: SMM2 took the %s\n", drv == DRV_CONTINUE ? "Continue" : "New Game");
+        start_acked = true;
     } else if (!strcmp(what, "new")) {
         run_d = (int)d;
+        start_acked = true;
         mod_shot("map", 200);
     } else if (!strcmp(what, "broken")) {  // "The course data is corrupt.": OK, then the run goes on (Play)
         LOG("[mod] bridge: a broken course: the window is answered, the next course comes\n");
@@ -1096,6 +1172,7 @@ bool hundred_run_start(int difficulty, bool resume_saved) {
     endless_prepare_run(difficulty, resume_saved);
     run_d = difficulty;
     tab_target = difficulty, tab_via = -1, tab_presses = 0, tab_moved = false;
+    start_tries = 0, start_acked = false;
     suspending = paused = false;
     set_drv(resume_saved ? DRV_CONTINUE : DRV_NEW_GAME);
     mod_shot("menu", 60), mod_shot("menu", 330);
@@ -1146,6 +1223,7 @@ void hundred_run_save_quit(void) {
 
 void hundred_run_finish(void) {
     LOG("[mod] bridge: run finished (difficulty %d)%s\n", run_d, run_won ? ": back to SMM2's menu" : "");
+    mod_shot("finished", 300), mod_shot("finished", 900);  // (tests: what follows a game over / the ending)
     post_later("finish");
     endless_forget_run(run_d);
     run_d = -1;
@@ -1274,13 +1352,31 @@ static void end_endless_status(Cpu *c) {
     }
     guest_call_orig(c, END_ENDLESS_STATUS_ENTER);
 }
+__attribute__((weak)) void hundred_flow_close(void) {}
 static void menu_disappear(Cpu *c) {
     disappear_seen = renderer_present_count();
     // (towards Course World: the next visit opens on the mode used last)
     if (g32(c->x[0] + 0x244) == 0) {
         if (in_challenge) MLOG("bridge: Challenge Modes left for Course World\n");
         in_challenge = false;  // (Course World's requests are the service's from here, whatever the mode)
+        bool hundred = mod_hundred_rules();  // (the mode left; SMM2's own Endless sets run_d too, at its New Game)
         mod_set_smm2_session(g_mod.mode_endless);
+        // Nothing of a run goes on in Course World (but a corrupt course's way back in, DRV_BROKEN): a run that hadn't
+        // reached its course (SMM2's menu didn't take its New Game / Continue, the player went back) is dropped here,
+        // with the flow's screens, and the next visit opens the select again. (The owner's iPad, 2026-12-17: run_d
+        // and the driver stayed as they were, and every later Challenge Modes opened SMM2's Endless until a restart;
+        // with a controller the driver's Play presses would even have taken Course World back into the run.)
+        if (drv != DRV_BROKEN) {
+            bool dropped = hs_leave_drops(run_d, hundred, false);
+            if (dropped) {
+                LOG("[mod] bridge: the run (difficulty %d) hadn't reached its course: dropped (the server keeps it), "
+                    "the select opens next time\n", run_d);
+                if (!start_acked) endless_restore_run(run_d);
+            }
+            run_side_reset();
+            suspending = suspend_posted = leaving_won = false, opening_since = 0;
+            if (dropped && test_difficulty() < 0) hundred_flow_close();
+        }
     }
     guest_call_orig(c, MENU_DISAPPEAR_EXEC);
 }

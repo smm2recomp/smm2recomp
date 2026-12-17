@@ -62,6 +62,9 @@ void hundred_flow_course_in(void);       // SMM2 has left its map for the course
 void hundred_flow_cover(void);           // SMM2's screen is black on its way back to its Endless menu after a Save &
                                          // Quit: keep it black until the select comes out of it
 void hundred_course_result(int outcome);
+void hundred_flow_close(void);           // Challenge Modes left for Course World with a run that never reached its
+                                         // course (SMM2's menu didn't take its New Game / Continue): the flow's
+                                         // screens close, so the next visit opens the select again
 bool hundred_flow_ready_to_start(void);  // the course may start playing (SMM1's card has gone, or no SMM1 screen is
                                          // up): SMM2 loads underneath the map and card and holds the course's first
                                          // play frame until this is true (asked every frame; the mod's stand-in says

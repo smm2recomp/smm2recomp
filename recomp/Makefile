@@ -672,6 +672,15 @@ test-hundred-unlocks: build/test_hundred_unlocks
 	./build/test_hundred_unlocks
 .PHONY: test-hundred-unlocks
 
+# The run side's New Game / Continue on SMM2's hidden Endless menu: each try taken after a touch (no focus shown), the
+# give-up, and the flow opening again after it (games/smm2/mods/hundred_start.h), no game files
+build/test_hundred_start: tools/test_hundred_start.c games/smm2/mods/hundred_start.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_hundred_start.c
+test-hundred-start: build/test_hundred_start
+	./build/test_hundred_start
+.PHONY: test-hundred-start
+
 # The Endless menu's history rings across a Challenge Modes switch (games/smm2/mods/endless_history.h), no game files
 build/test_endless_history: tools/test_endless_history.c games/smm2/mods/endless_history.h
 	@mkdir -p build
