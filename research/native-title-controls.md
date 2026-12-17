@@ -129,7 +129,7 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     shift x there by (game centre - view centre); (b) find the player->fade request through the pipe/door exit
     code (string refs of the scene change) instead of the controller.
   - Scripts: /tmp/tc/gs OpOff.java (add with an immediate), StoreOff.java; outputs /tmp/tc/add294.tsv, st290.tsv,
-    st28c.tsv, st298.tsv; decompiles /tmp/tc/dc5..dc7, dr/. (/tmp: copy anything needed before a reboot.)
+    st28c.tsv, st298.tsv; decompiles /tmp/tc/dc5..dc7, dr/. (copied to ~/smm-work/native-title/iris/.)
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
