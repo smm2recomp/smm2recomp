@@ -31,6 +31,10 @@ sizes) to "main" before polishing the rest.
 - Test env: LARECOMP_MENU_TOUCH=1 (touch layout), LARECOMP_UI_DENSITY=2 (px per pt); MODINI=<ini> for shot.sh;
   OCW state: data/smm2mods-ocw.ini + RECOMP_OCW_CONFIG=data/ocw-test.json. Run the exe copy exe/smm2recomp-after
   (build.sh copies it): perl's exec of a path with spaces went through the shell and exited at once.
-- [ ] send Mods + Online before/after to main
-- [ ] Game / Screen & Sound / Controls / Advanced tabs, bottom bar, smm2.ini leftover keys
-- [ ] all tabs x all sizes shots
+- [x] send Mods + Online before/after to main
+- [x] Game / Screen & Sound / Controls / Advanced tabs, bottom bar, smm2.ini leftover keys (test-settings-ini)
+- [x] controller / keyboard checked with LARECOMP_HOST_INPUT (sdlpad:dpad_down, sdlkey:E/Down/Up/Left): rows,
+  right flips a switch, help under the focused row, Q/E tabs, Up lands on the open tab, Down reaches Resume (b915c0a9)
+- [x] all tabs x all sizes shots: ~/smm-work/menu-review/build/final_* and sheet_final_*.png
+  (share copy ~/.switchboard/share/menu-review/build/final/); sent to main
+- DONE; left for main: merge (native-title helper touched the controls-in-bars row, here in tab_screen), push, iPad
