@@ -462,6 +462,77 @@ int game_mod_toggles(const GameModToggle **out) {
     return m;
 }
 
+// The menu's layout of the same switches (runtime/game_rows.h game_mod_items; owner, 2026-12-17: "clean up the mods
+// tab", plain names and a hint per row, the ones people use most first, technical ones on the Advanced tab). Each
+// switch is matched by the start of its label above; the table's order is the tab's order. A switch it doesn't name
+// goes under "More" at the end, as it comes.
+static const struct {
+    const char *match, *group, *label, *hint, *tag;
+    int place;
+} ITEMS[] = {
+    {"100 Mario Challenge", "100 Mario Challenge", "100 Mario Challenge (SMM1)",
+     "The Endless Challenge button opens SMM1's 100 Mario; ZL / ZR switch back.", NULL, GMI_MODS},
+    {"All difficulties open", "100 Mario Challenge", "All difficulties open",
+     "Expert and Super Expert from the start. Off: SMM1's unlocks.", NULL, GMI_MODS},
+    {"SMM1 course card", "100 Mario Challenge", "SMM1 course card",
+     "SMM1's card (course, maker, lives) before each 100 Mario course.", "Next course", GMI_MODS},
+    {"Quick level return", "Quick retry", "Quick retry",
+     "After a miss you're back in the course in about a second.", NULL, GMI_MODS},
+    {"Mystery Mushroom", "SMM1 power-ups", "Mystery Mushroom costumes",
+     "SMM1's costumes in Super Mario Bros. courses (needs your SMM1 dump).", "Restart", GMI_MODS},
+    {"Lanky Mario", "SMM1 power-ups", "Lanky Mario (Weird Mushroom)",
+     "Now and then a mushroom makes Mario lanky (needs your SMM1 dump).", "Restart", GMI_MODS},
+    {"Mid-air shell jumps", "SMM1 moves", "Mid-air shell jumps",
+     "SMM1's timing for landing on a shell kicked off a wall.", NULL, GMI_MODS},
+    {"Ground pound hop", "SMM1 moves", "Ground pound hop",
+     "A ground pound rises a little first (SMW and NSMBU courses).", NULL, GMI_MODS},
+    {"Catch while spin jumping", "SMM1 moves", "Catch while spin jumping",
+     "A spin jump can grab or catch an item (SMW courses).", NULL, GMI_MODS},
+    {"Fire Flower wall climb", "SMM1 moves", "Fire Flower wall climb",
+     "SMM1's wall climb with fireballs works again (NSMBU courses).", NULL, GMI_MODS},
+    {"One-way wall ledge", "SMM1 moves", "One-way wall ledge",
+     "A sideways one-way wall has a ledge to stand on and kick off.", "Next course", GMI_MODS},
+    {"Muncher hit box", "SMM1 moves", "Muncher hit box",
+     "Munchers only hurt 2 px inside them, as in SMM1.", NULL, GMI_MODS},
+    {"Overlapping pipes", "SMM1 Course Maker", "Overlapping pipes",
+     "Pipes may overlap other pipes, in the Course Maker and in courses.", "Next course", GMI_MODS},
+    {"Full death fanfare", "SMM1 look and sound", "Full death fanfare in pits",
+     "The death fanfare plays to its end after a fall into a pit.", NULL, GMI_MODS},
+    {"SMM1 title letters", "SMM1 look and sound", "SMM1 title letters",
+     "Tap a letter of the title logo and it does what it did in SMM1.", NULL, GMI_MODS},
+    {"Co-op in Endless", "Co-op", "Co-op in Endless and 100 Mario",
+     "With a second controller, play Endless and 100 Mario together.", "Next course", GMI_MODS},
+    {"SMW goal wipe", "More", "SMW goal wipe",
+     "Super Mario World courses end with SMW's circle wipe and sound.", NULL, GMI_MODS},
+    {"Preload the next course", "Courses", "Preload the next course",
+     "Endless and 100 Mario download the next courses while you play.", NULL, GMI_ADVANCED},
+    {"No word filter", "Courses", "No word filter",
+     "Course and maker names the game would star out are shown as they are.", NULL, GMI_ADVANCED},
+    {"Play courses the game calls broken", "Courses", "Play courses the game calls broken",
+     "Plays a course the game would refuse as corrupt.", "Next course", GMI_ADVANCED},
+};
+
+int game_mod_items(const GameModItem **out) {
+    static GameModItem items[48];
+    const GameModToggle *t;
+    int n = game_mod_toggles(&t), m = 0;  // (each mod's switch shows its value now)
+    bool used[48] = {false};
+    const int nitems = (int)(sizeof ITEMS / sizeof *ITEMS);
+    for (int k = 0; k < nitems && m < 48; k++)
+        for (int i = 0; i < n && i < 48; i++) {
+            if (used[i] || !t[i].value || strncmp(t[i].label, ITEMS[k].match, strlen(ITEMS[k].match))) continue;
+            used[i] = true;
+            items[m++] = (GameModItem){ITEMS[k].group, ITEMS[k].label, ITEMS[k].hint, t[i].desc, t[i].value, t[i].def,
+                                       ITEMS[k].tag, ITEMS[k].place};
+            break;
+        }
+    for (int i = 0; i < n && i < 48 && m < 48; i++)  // (a switch the table doesn't name yet)
+        if (t[i].value && !used[i])
+            items[m++] = (GameModItem){"More", t[i].label, NULL, t[i].desc, t[i].value, t[i].def, NULL, GMI_MODS};
+    *out = m ? items : NULL;
+    return m;
+}
+
 // The non-switch rows of the same tab (runtime/game_hooks.c): OpenCourse World's section only, so far.
 int game_mod_rows(const GameModRow **out) {
     static GameModRow all[8];

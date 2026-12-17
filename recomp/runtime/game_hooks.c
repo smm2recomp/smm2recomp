@@ -52,6 +52,7 @@ WEAK void game_texture_final(uint64_t addr) { (void)addr; }
 
 // ---- a game's mod settings that are not switches, in the same tab after them (runtime/game_rows.h): none
 WEAK int game_mod_rows(const GameModRow **out) { *out = NULL; return 0; }
+WEAK int game_mod_items(const GameModItem **out) { *out = NULL; return 0; }
 WEAK void game_mod_rows_changed(void) {}
 // ... and its first-start Online service page (runtime/game_rows.h): none
 WEAK bool game_online_setup_due(void) { return false; }
@@ -61,6 +62,9 @@ WEAK void game_online_setup_choose(int choice, char *note, unsigned long cap) {
     if (cap) note[0] = 0;
 }
 WEAK void game_online_setup_later(bool never) { (void)never; }
+WEAK void game_online_service_choose(int service, char *note, unsigned long cap) { (void)service; if (cap) note[0] = 0; }
+WEAK int game_online_service_rows(int service, const GameModRow **out) { (void)service; *out = NULL; return 0; }
+WEAK void game_online_service_rows_changed(int service) { (void)service; }
 WEAK int game_online_setup_rows(int choice, const GameModRow **out) { (void)choice; *out = NULL; return 0; }
 WEAK void game_online_setup_rows_changed(int choice) { (void)choice; }
 // ... and its optional offline course pack (runtime/game_rows.h): none, no rows

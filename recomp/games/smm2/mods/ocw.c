@@ -495,18 +495,19 @@ static int rows_from(GameModRow *out, int room, bool title, bool card) {
         {.label = "Domain",
          .desc = "OCW's server, as opencourse.world gives it (at most 29 characters: the size of the slot in the "
                  "game's own code). May be an address instead. Takes effect at the next start.",
-         .text = g_ocw.domain, .cap = sizeof g_ocw.domain, .hint = "not set", .max_len = OCW_DOMAIN_MAX},
+         .text = g_ocw.domain, .cap = sizeof g_ocw.domain, .hint = "not set", .max_len = OCW_DOMAIN_MAX,
+         .line = "OpenCourse World's server name, as opencourse.world gives it."},
         {.label = "Address",
          .desc = "Optional: the address the domain above should resolve to, instead of asking this computer's "
                  "resolver. For a self-hosted or local OCW; leave empty otherwise. Takes effect at the next start.",
          .text = g_ocw.ip, .cap = sizeof g_ocw.ip, .hint = "ask the resolver",
-         .max_len = (int)sizeof g_ocw.ip - 1},
+         .max_len = (int)sizeof g_ocw.ip - 1, .line = "Optional: where the domain points, for a self-hosted OCW."},
         {.label = "Token",
          .desc = "Your personal OCW token, 22 characters, from the package opencourse.world gives you. Not shown "
                  "until you activate this row, hidden again when the menu closes, and never written to a log. Takes "
                  "effect at the next start.",
          .text = g_ocw.token, .cap = sizeof g_ocw.token, .hint = "not set", .secret = true,
-         .max_len = OCW_TOKEN_LEN},
+         .max_len = OCW_TOKEN_LEN, .line = "Your personal 22-character token from opencourse.world."},
     };
     if (card) {  // (the domain and the token: the address is for a self-hosted OCW, in the menu's rows)
         if (room < 2) return 0;

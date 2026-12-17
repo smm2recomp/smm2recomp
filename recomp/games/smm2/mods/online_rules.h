@@ -127,3 +127,25 @@ int os_card_pick(bool ini_found, const char *setup, int current);
 //     nothing for a player from before the page (the page shows, with "Keep what I have", as before)
 int os_card_writes(int pick, int initial, bool ini_found, const char *setup, bool ready, bool other_writes,
                    OsWrite out[OS_MAX_WRITES]);
+
+// ---- The Online tab's one "Online service" choice (owner, 2026-12-17: the tab had two rows for one thing - "Choose a
+// service" (the page above: OpenCourse World / my own course server) and "Online backend" (the network setting:
+// "Our server" / OpenCourse World / the local test server)). One row now; its value is what both meant:
+//   backend=ocw                                 OpenCourse World
+//   backend=ours, courses=server (or any other) My own server
+//   backend=ours, courses=tgrcode               TGRCode's archive (hidden: offered only while it is in use)
+//   backend=ours, courses unset / local         none chosen yet (the row says "Not chosen")
+//   backend=local-nex                           Local test server (a developer's; offered only where one is set up)
+// Picking one writes what the page's choice writes (os_choice_writes; the test server: backend=local-nex alone), so
+// the old keys and values stay as they were and both old rows read back the same.
+typedef enum { OSV_OCW, OSV_SERVER, OSV_TGRCODE, OSV_TEST_SERVER, OSV_COUNT } OsService;
+extern const char *const os_service_names[OSV_COUNT];
+// what the settings amount to (backend_setting: 0 ours, 1 local-nex, 2 ocw; courses: as set), -1 none
+int os_service_current(int backend_setting, const char *courses, bool courses_set);
+// the row's services in order (out) and the one selected (*sel, an index into out; -1 none); test_server: one is set up
+int os_service_list(int backend_setting, const char *courses, bool courses_set, bool test_server, int out[OSV_COUNT],
+                    int *sel);
+// the smm2mods.ini / network lines picking svc writes; how many
+int os_service_writes(int svc, OsWrite out[OS_MAX_WRITES]);
+// the backend setting a service stands for (0 ours, 1 local-nex, 2 ocw; -1 none): the old "Online backend" row's value
+int os_service_backend(int svc);

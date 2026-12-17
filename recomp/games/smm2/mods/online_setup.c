@@ -202,6 +202,7 @@ bool game_online_setup_due(void) {
 static char g_server[256], g_token[160];  // the own-server choice's fields
 static bool g_fields_read;
 static char g_saved_courses[16];  // courses= as chosen on the page (the running source may wait for a restart)
+static int g_svc[OSV_COUNT], g_svc_n;  // the Online tab's service row: its services (online_rules.h OsService)
 
 static void read_fields(void) {
     if (g_fields_read) return;
@@ -291,6 +292,18 @@ bool game_online_setup(GameOnlineSetup *out) {
     if (b == NET_BACKEND_OCW) snprintf(kept, sizeof kept, "OpenCourse World, as now.");
     else snprintf(kept, sizeof kept, "Course World and 100 Mario from %s, as before.%s", source_words(was), tgr_note);
     out->kept = kept;
+    // the Online tab's one row (online_rules.h os_service_list)
+    {
+        const NetBackendOption *o;
+        int no = net_backend_options(&o);
+        bool test = NET_BACKEND_LOCAL_NEX < no && o[NET_BACKEND_LOCAL_NEX].available;
+        static const char *names[OSV_COUNT];
+        int sel;
+        g_svc_n = os_service_list(b, g_saved_courses[0] ? g_saved_courses : g_mod.courses,
+                                  g_saved_courses[0] || g_mod.courses_set, test, g_svc, &sel);
+        for (int i = 0; i < g_svc_n; i++) names[i] = os_service_names[g_svc[i]];
+        out->services = names, out->nservices = g_svc_n, out->service = sel;
+    }
     return true;
 }
 
@@ -299,7 +312,8 @@ static void apply(const OsWrite *w, int n, char *note, size_t cap) {
     const char *courses = NULL;
     for (int i = 0; i < n; i++) {
         if (!strcmp(w[i].key, "backend")) {
-            NetBackend want = !strcmp(w[i].val, "ocw") ? NET_BACKEND_OCW : NET_BACKEND_OURS;
+            NetBackend want = !strcmp(w[i].val, "ocw") ? NET_BACKEND_OCW
+                            : !strcmp(w[i].val, "local-nex") ? NET_BACKEND_LOCAL_NEX : NET_BACKEND_OURS;
             // (the built-in server runs already, its feed fixed for the process: 100 Mario's courses follow the new
             // service when the app starts again - an in-game restart keeps the server. course-supply.md, CRITIQUE 13)
             moved = mod_builtin_feed()[0] && want != net_backend();
@@ -361,11 +375,12 @@ int game_online_setup_rows(int choice, const GameModRow **out) {
         read_fields();
         rows[0] = (GameModRow){.label = "Address", .desc = "Your course server's address, e.g. http://192.168.1.20:8080 "
                                "(mmk server). Plain http.", .text = g_server, .cap = sizeof g_server,
-                               .hint = "not set", .max_len = (int)sizeof g_server - 1};
+                               .hint = "not set", .max_len = (int)sizeof g_server - 1,
+                               .line = "Your course server's address, e.g. http://192.168.1.20:8080."};
         rows[1] = (GameModRow){.label = "Token", .desc = "Your account's token on that server (mmk register NAME "
                                "--server URL). Not shown until you activate this row, and never written to a log.",
                                .text = g_token, .cap = sizeof g_token, .hint = "not set", .secret = true,
-                               .max_len = (int)sizeof g_token - 1};
+                               .max_len = (int)sizeof g_token - 1, .line = "Your account's token on that server."};
         n = 2;
     }
     *out = n ? rows : NULL;
@@ -381,4 +396,27 @@ void game_online_setup_rows_changed(int choice) {
     if (g_server[0]) mod_ini_set("server", g_server);
     if (g_token[0]) mod_ini_set("token", g_token);
     if (!strcmp(g_mod.courses, "server")) mod_switch_courses("server", g_server, g_token);
+}
+
+// ---- the Online tab's one "Online service" row (runtime/game_rows.h): the page's choices plus what only the old
+// "Online backend" row offered (the local test server where one is set up; TGRCode's archive while it is in use)
+static OsChoice svc_choice(int svc) {
+    return svc == OSV_OCW ? OS_OCW : svc == OSV_SERVER ? OS_SERVER : svc == OSV_TGRCODE ? OS_TGRCODE : OS_COUNT;
+}
+void game_online_service_choose(int service, char *note, unsigned long cap) {
+    if (service < 0 || service >= g_svc_n) return;
+    int svc = g_svc[service];
+    if (svc_choice(svc) != OS_COUNT) { game_online_setup_choose(svc_choice(svc), note, cap); return; }
+    OsWrite w[OS_MAX_WRITES];  // (the test server: backend=local-nex alone)
+    int n = os_service_writes(svc, w);
+    LOG("[mod] online service: %s\n", os_service_names[svc]);
+    apply(w, n, note, cap);
+}
+int game_online_service_rows(int service, const GameModRow **out) {
+    *out = NULL;
+    if (service < 0 || service >= g_svc_n || svc_choice(g_svc[service]) >= OS_PAGE_COUNT) return 0;
+    return game_online_setup_rows(svc_choice(g_svc[service]), out);
+}
+void game_online_service_rows_changed(int service) {
+    if (service >= 0 && service < g_svc_n) game_online_setup_rows_changed(svc_choice(g_svc[service]));
 }

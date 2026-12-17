@@ -57,6 +57,8 @@ extern "C" void launcher_boot_env(void) {}
 extern "C" void launcher_update_check_start(void) {}
 extern "C" const char *launcher_update_tag(void) { return NULL; }
 extern "C" bool launcher_settings_rows(void) { return false; }
+extern "C" bool launcher_update_rows(void) { return false; }
+extern "C" bool launcher_files_rows(void) { return false; }
 extern "C" bool launcher_has_settings(void) { return false; }
 #else
 
@@ -700,15 +702,17 @@ extern "C" const char *launcher_update_tag(void) {
     return copy.empty() ? NULL : copy.c_str();
 }
 
-// The overlay menu's Mods tab, its app section (runtime/ui/menu.mm tab_mods): updates and the game files. true: drawn.
+// The overlay menu's app rows (desktop): the update check on the Online tab, the game files on the Advanced tab
+// (runtime/ui/mods_page.mm). true: drawn.
 extern "C" void rt_request_reboot(int kind);
 extern "C" void menu_toggle(void);
 extern "C" bool launcher_has_settings(void) { return true; }
-extern "C" bool launcher_settings_rows(void) {
+extern "C" bool launcher_update_rows(void) {
     static bool loaded;
     if (!loaded) loaded = true, config_load();
-    opt_section("App");
+    opt_section("App updates");
     bool uc = g_cfg.update_check;
+    opt_hint("Says when a new version is out. Nothing installs by itself.");
     if (opt_toggle("Check for updates", &uc, true,
                    "Asks GitHub for the newest release of " GAME_TITLE " at each start and says when there is one. "
                    "Nothing is downloaded or installed by itself.")) {
@@ -719,13 +723,19 @@ extern "C" bool launcher_settings_rows(void) {
     if (const char *tag = launcher_update_tag()) {
         char d[300];
         snprintf(d, sizeof d, "Version %s is out (this is %s). Opens its download page in your browser.", tag, RECOMP_VERSION);
+        opt_hint("Opens its download page.");
         if (opt_action("New version available", tag, d)) SDL_OpenURL(RELEASES_PAGE);
     }
+    return true;
+}
+extern "C" bool launcher_files_rows(void) {
+    opt_hint("Back to the setup screen: game files, keys, firmware, SMM1 dump.");
     if (opt_action("Game files", "Set up...", "Back to the setup screen: choose other game files, keys, firmware or "
                    "the SMM1 dump. Progress since your last save is lost."))
         rt_request_reboot(2 /* RT_REBOOT_TITLE */), menu_toggle();
     return true;
 }
+extern "C" bool launcher_settings_rows(void) { return launcher_update_rows() && launcher_files_rows(); }
 
 // ------------------------------------------------------------------ file dialogs (SDL calls back on any thread)
 enum PickTarget { PICK_GAME, PICK_KEYS, PICK_FIRMWARE, PICK_SMM1 };

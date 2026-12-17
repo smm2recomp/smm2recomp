@@ -181,7 +181,9 @@ void settings_save(void) {
     FILE *f = fopen(SETTINGS_FILE, "w");
     if (!f) { LOG("[settings] cannot write %s\n", SETTINGS_FILE); return; }
     fprintf(f, "# " GAME_TITLE " settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
+#ifdef GAME_LA_SETTINGS  // (Link's Awakening's keys, from the runtime this one came from: read, never written in SMM2)
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
+#endif
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
     fprintf(f, "screen_fit = %s\n", g_settings.screen_fit == FIT_FILL ? "fill" : g_settings.screen_fit == FIT_ZOOM ? "zoom" : "fit");
     fprintf(f, "touch_in_bars = %d\n", g_settings.touch_in_bars);
@@ -205,19 +207,26 @@ void settings_save(void) {
     else if (g_settings.res_mode == RES_Q50) fprintf(f, "resolution = 50%%\n");
     else if (g_settings.res_mode >= 1 && g_settings.res_mode <= 8) fprintf(f, "resolution = %dx\n", g_settings.res_mode);
     else fprintf(f, "resolution = match\n");
+#ifdef GAME_LA_SETTINGS
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
+#endif
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
     fprintf(f, "menu_ab_swap = %d\n", g_settings.menu_ab_swap);
     fprintf(f, "pads_from_p2 = %d\n", g_settings.pads_from_p2);
     fprintf(f, "stick_deadzone_l = %d\n", g_settings.stick_deadzone_l);
     fprintf(f, "stick_deadzone_r = %d\n", g_settings.stick_deadzone_r);
+#ifdef GAME_LA_SETTINGS
     fprintf(f, "move_360 = %d\nblur_removal = %d\nhide_hero_icon = %d\n", g_settings.move_360, g_settings.blur_removal,
             g_settings.hide_hero_icon);
+#endif
     static const char *const prompts[] = {"auto", "nintendo", "xbox", "playstation"};
     fprintf(f, "prompts = %s\n", prompts[g_settings.prompts & 3]);
+#ifdef GAME_LA_SETTINGS
     fprintf(f, "mirror_mode = %d\n", g_settings.mirror_mode);
+#endif
     fprintf(f, "language = %s\n", g_language_codes[g_settings.language > LANG_AUTO && g_settings.language < N_LANGUAGES
                                                      ? g_settings.language : LANG_AUTO]);
+#ifdef GAME_LA_SETTINGS
     fprintf(f, "tracker = %d\n", g_settings.tracker);
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
     fprintf(f, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
@@ -230,8 +239,11 @@ void settings_save(void) {
     fprintf(f, "diff_damage = %.2f\ndiff_ohko = %d\ndiff_hero = %d\n", g_settings.diff_damage, g_settings.diff_ohko,
             g_settings.diff_hero);
     fprintf(f, "tunic = %s\nhearts = %s\n", g_tunic_colours[g_settings.tunic], g_heart_colours[g_settings.hearts]);
+#endif
     bind_settings_save(f);
+#ifdef GAME_LA_SETTINGS
     fprintf(f, "rando_seed = %s\n", g_settings.rando_seed);
+#endif
     fclose(f);
 }
 
