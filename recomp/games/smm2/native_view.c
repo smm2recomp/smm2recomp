@@ -15,7 +15,9 @@
 //     area rects at *(main+0x2a692c8)+0x28+8*i: +4 left, +8 bottom, +0xc right, +0x10 top), so a 24-tile vertical
 //     area on an ultrawide screen shows bars left and right instead of what lies past its edges. Low-camera areas
 //     (horizontal, boundary type != 0 in the area's header: *(main+0x2a67b70)+0x28 -> course, + i*0x2dee0 + 0x210,
-//     +2 boundary type, +3 orientation) are as tall as the camera may go there, 216 + 16 (camera.md 5.2).
+//     +2 boundary type, +3 orientation) count as tall as their rect, like any other: the Switch's camera stops at
+//     216 + 16 there (camera.md 5.2) and nothing is built above 13.5 tiles, but the rows above it are the area's own
+//     sky and background, so a taller view shows them instead of bars (an iPad's SMW title, 100 Mario courses).
 //   - Layouts (the HUD, the title's logo, pause menus, course cards, fades) are drawn into the scene image by the
 //     game's 2D UI shaders: those draws go into the image's centred 16:9 box (widescreen_box_draw), so they keep
 //     their proportions.
@@ -55,7 +57,6 @@
 #define COURSE MAIN_ADDR(0x2a67b70)      // *: +0x28 -> the course file; + area * 0x2dee0 + 0x210: the area's header
 #define BASE_W 384.0f
 #define BASE_H 216.0f
-#define LOW_CAMERA_H (216.0f + 16.0f)    // a low-camera area's highest view top (camera.md 5.2)
 
 extern uint64_t renderer_present_count(void);
 void output_scale_last(double *w, double *h, double *dw, double *dh);  // runtime/nvn/output_scale.c
@@ -165,7 +166,6 @@ void game_view_tick(void) {
     else if ((allow = scene_allows(&why))) {
         w = fmaxf(BASE_W, (float)(BASE_H * A)), h = fmaxf(BASE_H, (float)(BASE_W / A));
         if (area_size(H, &aw, &ah, &low)) {
-            if (low && ah > LOW_CAMERA_H) ah = LOW_CAMERA_H;
             w = fminf(w, fmaxf(BASE_W, aw)), h = fminf(h, fmaxf(BASE_H, ah));
         }
         on = true;  // (16:9 after all - a 16:9 screen, a 24-tile area on a wide one - is still the native view: no Zoom)
