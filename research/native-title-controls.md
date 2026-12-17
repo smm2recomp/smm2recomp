@@ -97,7 +97,16 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
 - (1b) coordinator 2026-12-17 night: iPad (4:3, 3D World) "if you get any the cards are split at first". Repro at
   1376x1032 (iPad ratio), every frame 6700-6789, nv1 / nv1 + LARECOMP_TOUCHPAD_SHOW=1 / nv0, 3 and 1 cards:
   /tmp/cards43.sh -> sheets ~/smm-work/native-title-shots/cards/Q_*. Then the 21:9 iris (time box ~90 min).
-  Overnight: Mac only, never the iPad.
+  Overnight: Mac only, never the iPad. First window (6700+) was too late: the cards come out of the HUD at ~6520
+  and settle by ~6545 at 1376x1032 (Q2_* runs: /tmp/cards43b.sh, frames 6505-6574 every frame, SECS=900 needed;
+  per-frame shots slow the run). Q2_3_touch (nv1, touch shown, 3 cards): cards leave the 1-Up box as one piece and
+  fly to the middle whole, every frame (zoom sheet cards/Q2_3_touch_zoom.png). Still to check: Q2_3_nv1, Q2_3_nv0,
+  Q2_1_touch, Q2_1_nv1.
+- (5) iris, more: mid-course the iris is centred on Mario at 21:9 (T_door_m1_219_1): the game's hole position is
+  relative to a camera centre; only where the wide view is clamped at an area edge (centre L+252 vs a 16:9 camera's
+  L+192) does it miss, by that difference (60 world px = 200 layout px at 21:9). writer of +0x294 still not found
+  (no add/str #0x294 outside f1a0/f470/adb0; tried OpOff.java in /tmp/tc/gs). Next: find the game's own camera
+  centre at runtime (RECOMP_NATIVE_VIEW_LOG=3 dumps at the wipe) and shift the wipe item by the difference.
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
