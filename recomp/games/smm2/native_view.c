@@ -31,8 +31,9 @@
 // menus stay 16:9 for now.
 //
 // Screen fit: while the native view is showing, Fit / Zoom / Fill don't apply (nothing to fit: the image already
-// has the screen's shape; in a small area the bars stay, no zoom). The on-screen controls go over the picture then
-// (runtime/ui/touchpad.mm: the bars of a small area come and go with the area, the controls don't follow them).
+// has the screen's shape; in a small area the bars stay, no zoom). While the setting is on, the on-screen controls
+// always go over the picture (runtime/ui/touchpad.mm), on the 16:9 screens too: in the bars there, over the picture
+// on the title and in courses, they jumped from screen to screen.
 //
 // Tests: RECOMP_NATIVE_VIEW=0/1 overrides the setting; RECOMP_NATIVE_VIEW_TEST=1 lets a pad script (a test's walk,
 // not a replay) keep it; RECOMP_NATIVE_VIEW_LOG=1 logs each change.

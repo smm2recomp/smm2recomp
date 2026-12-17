@@ -5,8 +5,8 @@
 // small button in the top left corner hides / shows the controller (it stays hidden while a gamepad is connected).
 // When the picture has bars beside it (Screen fit Fit / Zoom on a screen that isn't 16:9: the iPad's 4:3, the iPhone
 // Duo's inner display, an ultrawide window) and they are big enough, the controller is laid out inside them, scaled
-// to fit and never over the picture (#151); otherwise (16:9, Fill, thin bars, the setting off) it is drawn over the game
-// as before. A finger that lands in a bar but on no control then does nothing (it would touch the screen's edge).
+// to fit and never over the picture (#151); otherwise (16:9, Fill, thin bars, the setting off, the Native view setting
+// on) it is drawn over the game as before. A finger that lands in a bar but on no control then does nothing (it would touch the screen's edge).
 // Plain C++ (no Objective-C): the Vulkan builds compile it too; it shows there once a touch screen is touched.
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -17,7 +17,6 @@
 extern "C" {
 #include "../settings.h"
 void input_game_visible(float out[4]);  // runtime/hle/touch.c: the picture's part of the window (fractions)
-bool widescreen_allowed(void);  // runtime/game_hooks.c: the game reshapes its picture (SMM2's native view)
 }
 
 extern "C" void menu_toggle(void);                // runtime/ui/menu.mm
@@ -119,9 +118,10 @@ static void layout(float w, float h, Layout *o) {
     input_game_visible(g);
     g[0] *= w, g[1] *= h, g[2] *= w, g[3] *= h;
     o->gx0 = g[0], o->gy0 = g[1], o->gx1 = g[2], o->gy1 = g[3];
-    // (not while the game shows its native view, SMM2's: its picture has the window's shape, and the bars a small area
-    // gets come and go with the area - the controls stay put over the picture)
-    o->bars = g_settings.touch_in_bars && !widescreen_allowed() && bar_layout(w, h, il, ir, g, o->p);
+    // (never while the Native view setting is on, SMM2's: the title and courses fill the window then and the 16:9
+    // screens between them have bars, so the controls would jump between the bars and the picture from screen to
+    // screen - they stay over the picture throughout, and a finger in a bar works them as anywhere else)
+    o->bars = g_settings.touch_in_bars && !g_settings.native_view && bar_layout(w, h, il, ir, g, o->p);
     if (o->bars) return;
     for (int i = 0; i < NCONTROLS; i++) o->p[i] = {cx(CONTROLS[i], w, h), CONTROLS[i].y * h, CONTROLS[i].r * h};
 }
