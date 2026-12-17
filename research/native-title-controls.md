@@ -94,6 +94,10 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   (never below 384); height untouched, so 4:3 / Duo fill the screen (384x288 / 384x270, no bars), 21:9 gets side bars
   (a 384-wide course can't fill 21:9 without showing the empty part). SMB3 title 21:9 still 504 wide. Shots
   native-title-shots/smb1title/ (smb1_title_43_and_219.png, S3_*, S2_after_smb1_duo_*).
+- (1b) coordinator 2026-12-17 night: iPad (4:3, 3D World) "if you get any the cards are split at first". Repro at
+  1376x1032 (iPad ratio), every frame 6700-6789, nv1 / nv1 + LARECOMP_TOUCHPAD_SHOW=1 / nv0, 3 and 1 cards:
+  /tmp/cards43.sh -> sheets ~/smm-work/native-title-shots/cards/Q_*. Then the 21:9 iris (time box ~90 min).
+  Overnight: Mac only, never the iPad.
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
