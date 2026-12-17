@@ -66,6 +66,70 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   ~/smm-work/native-title-shots/IPAD_602_nsmbu_water_lowcam_title.png), (2) finish sweep (nv0 43s runs left: re-run
   sweepall.sh), (3) 1-Up cards, (4) SMB1 title 21:9.
 - 1b: sweep 4:3 nv1 done for m1 m3 mw wu (+3w pipe/door); all fine apart from 1a. Next: rest of sweepall.sh.
+- (3) 1-Up cards DONE (commit below): cause at 21:9 (4:3 is fine, fx = 1): the cards come out of the HUD's 1-Up box
+  touching it, so ui_item joined them to the box (moved left the margin); once they no longer touched it (or one card
+  still did) they jumped the margin at once, one by one. Fix: rect records 9 floats (+ still: frames the rect has been
+  the same, + decided); moving panes (still < UI_STILL=4) also join moving panes within 32 (ui_link), and slide from
+  the item's moving panes' mean side of the last frame (ANCHOR_SLIDE 0.15 of the margin a frame); a new pane's item
+  also uses panes drawn earlier in this frame (UI_THIS_FRAME: the HUD's first frame); values forced by a dimming / a
+  wipe don't seed a slide. Verified 21:9: 3W (3, 1, 0 cards), SMB1, SMW, NSMBU 3 cards fly out together; SMB3 not
+  reached (autoplay can't hit its roulette box; same panes). 4:3 3W unchanged. Wipe sweeps pipe m1/3w, door 3w, goal
+  wu at 21:9 match the earlier sheets (T/R_*). The end-of-award spread of the cards is the game's own (symmetric).
+  Shots ~/smm-work/native-title-shots/cards/ (K_*), H8 crops. Repro: ~/smm-work/native-title/cards.sh <tag> <code>
+  [WxH first step n] (100 Mario continued run via RECOMP_MOD_FLOW_TEST=0 + _CONTINUE=1; set_queue.py restores a run
+  from endless.json.bak, sets clears 1 + a history entry so SMM2's menu offers Continue - else A makes a New Game and
+  the queue head is lost). Cards ~frame 6300-6750 depending on style. The mod's skip hint ("3 Skip!", the picture
+  shrinks) stays whole.
+- (5) iris RE so far (v3.0.3 Ghidra /Volumes/SSD/smm-work/ghidra SMM2v303; JAVA_HOME=/opt/homebrew/opt/openjdk@21 needed
+  for analyzeHeadless; extra scripts /tmp/tc/gs Xrefs.java, StoreOff.java): the circle is layout Cmn_Fade_00 (anims
+  OutCircleB/InCircleB, pane N_Pos_00 = the hole's position). FUN_710192e480 (fade layout init) keeps N_Pos_00's pane
+  at layout+0xa08. Fade controller (param_1, layout at +0x280): +0x294 out-position, +0x2a0 in-position, +0x2ac the
+  pane's default (vec3, layout px); FUN_710192f1a0 (out) / FUN_710192f5a0 (in) / FUN_710192f470 apply them to
+  N_Pos_00 (pane vtbl +0x98 SetTranslate). Not found yet: who writes +0x294 / +0x2a0 (no 8-byte store with that
+  offset; float stores at 0x294 are actor code). Idea: hook FUN_710192f1a0 / f5a0 entry (like bridge.c's exec hooks)
+  and move the x by the view's offset (needs Mario's real screen x, or the game's camera-centre error).
+- (4) SMB1 title 21:9 DONE: romfs title_course_data_02 (M1 underground, SMM2_SEED=1) is built on columns 0-23 only,
+  24-71 empty, black background: not a draw bug (main shows the same). f1aac13a capped the title view at 384; then
+  (coordinator) width only: title_built_w() cuts the view's width back to the last built column from the view's left
+  (never below 384); height untouched, so 4:3 / Duo fill the screen (384x288 / 384x270, no bars), 21:9 gets side bars
+  (a 384-wide course can't fill 21:9 without showing the empty part). SMB3 title 21:9 still 504 wide. Shots
+  native-title-shots/smb1title/ (smb1_title_43_and_219.png, S3_*, S2_after_smb1_duo_*).
+- (1b) coordinator 2026-12-17 night: iPad (4:3, 3D World) "if you get any the cards are split at first". Repro at
+  1376x1032 (iPad ratio), every frame 6700-6789, nv1 / nv1 + LARECOMP_TOUCHPAD_SHOW=1 / nv0, 3 and 1 cards:
+  /tmp/cards43.sh -> sheets ~/smm-work/native-title-shots/cards/Q_*. Then the 21:9 iris (time box ~90 min).
+  Overnight: Mac only, never the iPad. First window (6700+) was too late: the cards come out of the HUD at ~6520
+  and settle by ~6545 at 1376x1032 (Q2_* runs: /tmp/cards43b.sh, frames 6505-6574 every frame, SECS=900 needed;
+  per-frame shots slow the run). Q2_3_touch (nv1, touch shown, 3 cards): cards leave the 1-Up box as one piece and
+  fly to the middle whole, every frame (zoom sheet cards/Q2_3_touch_zoom.png). RESULT: not reproduced. Every
+  frame 6505-6574 whole in Q2_3_touch, Q2_3_nv1 (exit frames one by one: Q2_3_nv1_zoom_exit.png), Q2_1_touch,
+  Q2_1_nv1, same path as Q2_3_nv0 (bars). iPad build 617 (integration c33911dc, 21:40) has d0bb42b8's
+  native_view.c (no 8d43e1cf): built that as build/smm2/smm2recomp_old617 (EXE=build/smm2/smm2recomp_old617) and
+  ran Q2_3_old_touch: also whole every frame (Q2_3_old_touch_zoom_exit.png). So on the Mac neither the iPad's code
+  nor the branch splits the cards at 4:3; no code change. Needs an iPad recording / screenshot of the split to go
+  further (could be the iPad's real touch inset / safe area, or a style other than 3D World).
+  zoom.sh <tag> <first> <last> [step] [cols] makes the top-left crop sheets.
+- (5) iris, more: mid-course the iris is centred on Mario at 21:9 (T_door_m1_219_1): the game's hole position is
+  relative to a camera centre; only where the wide view is clamped at an area edge (centre L+252 vs a 16:9 camera's
+  L+192) does it miss, by that difference (60 world px = 200 layout px at 21:9). writer of +0x294 still not found
+  (no add/str #0x294 outside f1a0/f470/adb0; tried OpOff.java in /tmp/tc/gs). Next: find the game's own camera
+  centre at runtime (RECOMP_NATIVE_VIEW_LOG=3 dumps at the wipe) and shift the wipe item by the difference.
+- (5) iris TIME BOX ENDED 2026-12-18 ~01:15, not fixed, no code change. Findings:
+  - Run I_pipe_m1_219 (burst.sh, EXTRA="RECOMP_NATIVE_VIEW_LOG=3 RECOMP_NATIVE_VIEW_RECTS=1"): in the sub-area the
+    view is 0..504 (V +0x1c centre 252); no 192 anywhere in V, the camera, its view-size object or H. Hole centre
+    layout -518 (box) = world ~97 in the image, Mario ~32-37: the game placed it as if the view's centre were 192
+    (a 16:9 camera clamped at the area's left edge), i.e. 60 world px (200 layout) right. Mid-course (door, 21:9)
+    the iris is centred on Mario, so the game's position is centre-relative, not left-edge-relative; one point can't
+    tell its scale (1280/384 vs 1280/w) apart - a pipe exit off-centre mid-course would.
+  - Writer of the fade controller's +0x294 (out) / +0x2a0 (in) still unknown. Ruled out: immediate stores of
+    s/w regs at #0x294/#0x298/#0x29c together (14 functions, none the fade's: 7101937bd0, 71018de610/870 are other
+    objects), q/stp stores at 0x290/0x2a0 (other modules), add #0x294/#0x28c (only f1a0/f470/f5a0/f930/adb0
+    themselves). So it is written through another base (the controller embedded at an offset in a bigger object,
+    or a memcpy). Next options: (a) a hook at FUN_710192f1a0 / f5a0 entry (needs the game library regenerated: a
+    HOOK_POINTS entry like mods/native_view.py) that logs +0x294 with V and the player's x, to fix the formula, then
+    shift x there by (game centre - view centre); (b) find the player->fade request through the pipe/door exit
+    code (string refs of the scene change) instead of the controller.
+  - Scripts: /tmp/tc/gs OpOff.java (add with an immediate), StoreOff.java; outputs /tmp/tc/add294.tsv, st290.tsv,
+    st28c.tsv, st298.tsv; decompiles /tmp/tc/dc5..dc7, dr/. (copied to ~/smm-work/native-title/iris/.)
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is

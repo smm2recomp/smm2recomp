@@ -134,8 +134,9 @@ static int scene_allows(const char **why) {
     return 1;
 }
 
-// The current area's size (world px), its bottom and whether it's a low-camera one; false: not known
-static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) {
+// The current area's size (world px), its bottom and whether it's a low-camera one, and its header in the course
+// (*head, 0 if not found); false: not known
+static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low, uint64_t *head) {
     uint64_t cam = ptr_at(H + 0xc0);
     if (!cam || !readable(cam + 0xa8, 4)) return false;
     uint32_t i = g32(cam + 0xa8);
@@ -144,7 +145,7 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) 
     if (!r || !readable(r + 4, 16)) return false;
     float l = f32_at(r + 4), b = f32_at(r + 8), rt = f32_at(r + 0xc), t = f32_at(r + 0x10);
     if (!(rt - l > 0 && t - b > 0)) return false;
-    *w = rt - l, *h = t - b, *bottom = b, *low = false;
+    *w = rt - l, *h = t - b, *bottom = b, *low = false, *head = 0;
     // (horizontal, boundary type != 0: from the course's copies at +0x40 / +0x48 whose header has this area's right and
     // top, else from +0x28's. +0x28's type isn't the course's in play: the game sets it to 0 some 12 frames into a
     // low-camera course [obs: a low-camera course booted into play, 2026-12-17], and after a low-camera title course
@@ -153,13 +154,39 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low) 
     uint64_t course = ptr_at(COURSE);
     static const int copies[] = {0x40, 0x48, 0x28};
     for (int k = 0; k < 3 && course; k++) {
-        uint64_t file = ptr_at(course + copies[k]), head = file ? file + i * 0x2dee0ull + 0x210 : 0;
-        if (!head || !readable(head, 0x18)) continue;
-        if (k < 2 && ((float)g32(head + 8) != rt || (float)g32(head + 0xc) != t)) continue;
-        *low = g8(head + 3) == 0 && g8(head + 2) != 0;
+        uint64_t file = ptr_at(course + copies[k]), hd = file ? file + i * 0x2dee0ull + 0x210 : 0;
+        if (!hd || !readable(hd, 0x2dee0)) continue;
+        if (k < 2 && ((float)g32(hd + 8) != rt || (float)g32(hd + 0xc) != t)) continue;
+        *low = g8(hd + 3) == 0 && g8(hd + 2) != 0, *head = hd;
         break;
     }
     return true;
+}
+
+// The title's course shown no wider than it is built: the SMB1 underground title (romfs title_course_data_02) has
+// blocks on its first screen only - 24 columns round the logo, then 48 empty ones on a black background - and at
+// 21:9 the right quarter of the image was black. On the title the view's width is cut back to the last column with
+// ground or a part in it, counted from the view's left (never below the Switch's 384). Only the width: a screen
+// taller than 16:9 (4:3, the Duo) keeps its full view, no bars; one wider shows bars at the sides. The other titles
+// are built on past their views [obs: the ten title courses' columns 24-31, 2026-12-17].
+static float title_built_w(uint64_t H, uint64_t head, float w) {
+    uint64_t V = ptr_at(H + 0x88);
+    if (w <= BASE_W || !head || !V || !readable(V + 0xc, 4)) return w;
+    float left = f32_at(V + 0xc);
+    int c0 = (int)floorf(left / 16) + (int)(BASE_W / 16), c1 = (int)ceilf((left + w) / 16) - 1, last = c0 - 1;
+    uint32_t ng = g32(head + 0x3c), no = g32(head + 0x1c);
+    if (c1 < c0 || ng > 4000 || no > 2600) return w;
+    for (uint32_t j = 0; j < ng && last < c1; j++) {  // (ground: 4 bytes each at +0x247a4, x in columns)
+        int x = g8(head + 0x247a4 + 4 * j);
+        if (x >= c0 && x <= c1 && x > last) last = x;
+    }
+    for (uint32_t j = 0; j < no && last < c1; j++) {  // (parts: 0x20 bytes each at +0x48, x its centre in tenths of a px, +0xa width)
+        uint64_t o = head + 0x48 + 0x20ull * j;
+        float x = (float)(int32_t)g32(o) / 10, hw = g8(o + 0xa) * 8.0f;
+        int r = (int)ceilf((x + hw) / 16) - 1;
+        if (x - hw < (c1 + 1) * 16.0f && r >= c0 && r > last) last = r < c1 ? r : c1;
+    }
+    return last >= c1 ? w : fmaxf(BASE_W, (last + 1) * 16.0f - left);
 }
 
 void game_view_tick(void) {
@@ -180,8 +207,10 @@ void game_view_tick(void) {
     else if (!H || !readable(H + 0x70, 8)) why = "no camera";
     else if ((allow = scene_allows(&why))) {
         w = fmaxf(BASE_W, (float)(BASE_H * A)), h = fmaxf(BASE_H, (float)(BASE_W / A));
-        if (area_size(H, &aw, &ah, &ab, &low)) {
+        uint64_t head;
+        if (area_size(H, &aw, &ah, &ab, &low, &head)) {
             w = fminf(w, fmaxf(BASE_W, aw)), h = fminf(h, fmaxf(BASE_H, ah));
+            if (s_title) w = title_built_w(H, head, w);
         }
         on = true;  // (16:9 after all - a 16:9 screen, a 24-tile area on a wide one - is still the native view: no Zoom)
         if (fabsf(w / h - BASE_W / BASE_H) < 0.005f * (BASE_W / BASE_H)) w = BASE_W, h = BASE_H;
@@ -437,11 +466,15 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 //     past the screen (circle and star wipes, the course clear's banners) goes on into the rest of the image instead
 //     of being cut at the box's edge.
 //   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
-static void ui_rect_note(const float r[4], int ax, float oy);
+static void ui_rect_note(const float r[4], float ax, float oy, float still, bool decided);
 static int ui_neighbour_anchor(const float r[4], float gap, float wider);
-static bool ui_item(const float r[4], float c[4]);
+static bool ui_item(const float r[4], float c[4], int mode, float *mean);
+#define UI_THIS_FRAME 1  // (ui_item's modes)
+#define UI_MOVING 2
 static bool ui_big(const float *r);
-static bool ui_last_anchor(const float r[4], int *ax, float *oy);
+static bool ui_last_anchor(const float r[4], float *ax, float *oy);
+static bool ui_same(const float r[4], float *ax, float *still, bool *decided);
+#define UI_STILL 4  // (frames a pane is the same before it counts as still: some animations draw a frame twice)
 static _Atomic uint64_t g_menu_frame;  // (the last frame a menu's frosted panel was drawn)
 static _Atomic uint64_t g_fill_frame = ~0ull;  // (the frame a screen-sized pane - a dimming - was last drawn in)
 static float g_box_fx = 1;  // (the box's share of the image's width, last seen: for touches on moved panes)
@@ -505,21 +538,31 @@ static bool title_hud_anchor(const float r[4], float *ub0, float fx, float fy, b
     if (!atomic_load(&g_title) || !anchor_on() || menu_up() || atomic_load(&g_fill_frame) == renderer_present_count())
         return false;
     float c[4];
-    if (!ui_item(r, c)) return false;  // (on the screen, as a whole)
+    if (!ui_item(r, c, 0, NULL)) return false;  // (on the screen, as a whole)
     if (!(c[3] > 360 - EDGE && c[1] > 0)) return false;  // (the top only)
     int side = c[0] < -640 + EDGE && c[2] < 0 ? -1 : c[2] > 640 - EDGE && c[0] > 0 ? 1 : 0;
     if (!side && (c[2] < 0 || c[0] > 0)) side = ui_neighbour_anchor(c, 24, 0);
     if (!side) return false;  // (a top corner only)
     float sx = fx < 1 ? side * (1 - fx) : 0, sy = fy < 1 || touch_top_row() ? top_shift(fy) : 0;
-    if (note) ui_rect_note(r, side, sy / fy * 360);  // (how far up it went, layout px)
+    if (note) ui_rect_note(r, side, sy / fy * 360, UI_STILL, false);  // (how far up it went, layout px)
     if (sx == 0 && sy == 0) return false;
     for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * fx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * fy + sy * ub0[12 + i];
     return true;
 }
+// Moving panes: a pane that is new or moved in the last frames (not UI_STILL frames the same) is part of an item with
+// the panes it touches and, as well, the moving panes within 32 of it (the 1-Up cards' gaps); and when its item's side
+// changes it slides there from the side its item had in the last frame, ANCHOR_SLIDE of the box's margin a frame,
+// instead of jumping the margin at once. The course clear's 1-Up cards come out of the HUD's 1-Up box (as part of it,
+// moved to the image's edge with it) and fly to the middle, which stays in the box: they came apart, each card jumping
+// the margin when it left the box, one by one. A pane whose side was not decided in the last frame (over a dimming, in
+// a wipe) is placed at once.
+#define ANCHOR_SLIDE 0.15f
 static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool note) {
     if (title_hud_anchor(r, ub0, fx, fy, note)) return true;
-    int ax = 0, ay = 0;
-    bool full_w = false, full_h = false;  // (a menu's pane as wide / tall as the screen: as wide / tall as the image)
+    float ax = 0;
+    int ay = 0;
+    float still = UI_STILL;
+    bool decided = false, full_w = false, full_h = false;  // (a menu's pane as wide / tall as the screen: as wide / tall as the image)
     if (atomic_load(&g_play) && anchor_on() && r[1] < 360 && r[3] > -360 && r[0] < 640 && r[2] > -640) {
         const float EDGE = 200;
         if (!menu_up()) {
@@ -530,15 +573,23 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
             // black surround and its circle, a 1-Up card's caps and middle while it flies in)
             // (a pane the same as one moved in the last frame - the HUD doesn't move - moves as before: a wipe's edge
             // passing over it would join it to the wipe's item)
-            float c[4], oy;
-            if (ui_last_anchor(r, &ax, &oy)) {
-                ay = oy > 0 ? 1 : oy < 0 ? -1 : 0;
+            float c[4], oy, was = 0, s = 0, mean = NAN;
+            bool was_decided = false, same = ui_same(r, &was, &s, &was_decided);
+            still = same ? fminf(s + 1, 1000) : 0;
+            if (ui_last_anchor(r, &ax, &oy) && (ax == 0 || fabsf(ax) == 1)) {  // (not one still sliding)
+                ay = oy > 0 ? 1 : oy < 0 ? -1 : 0, decided = true;
                 goto done;
             }
-            if (!ui_item(r, c)) goto done;
+            ax = 0;
+            // (a pane new in the frame: with the panes drawn before it in this frame too, so the HUD's first frame
+            // already has its pieces together)
+            if (!ui_item(r, c, (same ? 0 : UI_THIS_FRAME) | (still < UI_STILL ? UI_MOVING : 0), &mean)) goto done;
             ax = fx >= 1 ? 0 : c[0] < -640 + EDGE && c[2] < 0 ? -1 : c[2] > 640 - EDGE && c[0] > 0 ? 1 : 0;
             if (!ax && fx < 1 && (c[2] < 0 || c[0] > 0)) ax = ui_neighbour_anchor(c, 24, 0);  // (the next in a row: the P meter's P)
             ay = fy >= 1 && !touch_top_row() ? 0 : c[1] < -360 + EDGE && c[3] < 0 ? -1 : c[3] > 360 - EDGE && c[1] > 0 ? 1 : 0;
+            float from = !isnan(mean) ? mean : same && was_decided ? was : NAN;
+            if (fx < 1 && !isnan(from)) ax = from + fmaxf(-ANCHOR_SLIDE, fminf(ANCHOR_SLIDE, ax - from));
+            decided = true;
         } else if (fx < 1 && r[2] - r[0] < 0.6f * 1280) {  // (a menu: each side of it goes to its side of the image)
             float cx = (r[0] + r[2]) * 0.5f;
             ax = cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0;
@@ -549,7 +600,7 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
         if (menu_up()) full_w = fx < 1 && r[0] <= -638 && r[2] >= 638, full_h = fy < 1 && r[1] <= -358 && r[3] >= 358;
     }
     float sx = ax * (1 - fx), sy = ay > 0 ? top_shift(fy) : ay * (1 - fy), kx = full_w ? 1 : fx, ky = full_h ? 1 : fy;
-    if (note) ui_rect_note(r, ax, sy / fy * 360);  // (for touches: how far up it went, layout px)
+    if (note) ui_rect_note(r, ax, sy / fy * 360, still, decided);  // (for touches: how far up it went, layout px)
     if (!ax && !ay && !full_w && !full_h) return false;
     for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * kx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * ky + sy * ub0[12 + i];
     return true;
@@ -582,7 +633,7 @@ static int box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_s
     // circle sits at the box's edge with its black surround round it, one piece of which may lie just off the screen;
     // cut at the box, they left a strip of the course showing.)
     float c[4];
-    ui_item(r, c);
+    ui_item(r, c, 0, NULL);
     bool on_screen = c[0] < 640 && c[2] > -640 && c[1] < 360 && c[3] > -360;
     float past = fmaxf(fmaxf(-640 - c[0], c[2] - 640), fmaxf(-360 - c[1], c[3] - 360));
     if (!on_screen || past < 160) return 1;
@@ -640,12 +691,14 @@ bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint6
 #include <pthread.h>
 #define MAX_UI_RECTS 512
 static pthread_mutex_t g_ui_lock = PTHREAD_MUTEX_INITIALIZER;
-static float g_ui_rects[2][MAX_UI_RECTS][7];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1, ax,
-                                              // how far up it went in layout px, big: a background or a wipe's
-                                              // surround, kept for ui_item only)
+static float g_ui_rects[2][MAX_UI_RECTS][9];  // [0] the frame being drawn, [1] the last whole frame (x0, y0, x1, y1, ax:
+                                              // its share of the margin, how far up it went in layout px, big: a
+                                              // background or a wipe's surround, kept for ui_item only; still: the
+                                              // frames it has been the same, UI_STILL or more: not moving; decided: its
+                                              // side came from its place, not from a dimming or a wipe over it)
 static int g_ui_n[2];
 static uint64_t g_ui_frame;
-static void ui_rect_note(const float r[4], int ax, float oy) {
+static void ui_rect_note(const float r[4], float ax, float oy, float still, bool decided) {
     bool big = ui_big(r);  // (backgrounds, frames round the course, wipes)
     pthread_mutex_lock(&g_ui_lock);
     uint64_t f = renderer_present_count();
@@ -655,7 +708,7 @@ static void ui_rect_note(const float r[4], int ax, float oy) {
     }
     if (g_ui_n[0] < MAX_UI_RECTS) {
         float *o = g_ui_rects[0][g_ui_n[0]++];
-        memcpy(o, r, sizeof(float) * 4), o[4] = (float)ax, o[5] = oy, o[6] = big;
+        memcpy(o, r, sizeof(float) * 4), o[4] = ax, o[5] = oy, o[6] = big, o[7] = still, o[8] = decided;
     }
     pthread_mutex_unlock(&g_ui_lock);
 }
@@ -669,7 +722,7 @@ static int ui_neighbour_anchor(const float r[4], float gap, float wider) {
         const float *q = g_ui_rects[k][i];
         if (q[4] != 0 && !q[6] && q[2] - q[0] >= wider * (r[2] - r[0]) && q[1] < r[3] && q[3] > r[1] &&
             ((r[0] >= q[2] - 1 && r[0] - q[2] <= gap) || (q[0] >= r[2] - 1 && q[0] - r[2] <= gap)))
-            a = (int)q[4];
+            a = q[4] < 0 ? -1 : 1;
     }
     pthread_mutex_unlock(&g_ui_lock);
     return a;
@@ -690,7 +743,7 @@ static bool ui_touch(const float *a, bool abig, const float *b, bool bbig) {
     float d = fminf(fminf(a[2] - b[0], b[2] - a[0]), fminf(a[3] - b[1], b[3] - a[1]));
     return d <= GAP;
 }
-static bool ui_last_anchor(const float r[4], int *ax, float *oy) {
+static bool ui_last_anchor(const float r[4], float *ax, float *oy) {
     bool found = false;
     pthread_mutex_lock(&g_ui_lock);
     int k = renderer_present_count() == g_ui_frame ? 1 : 0;
@@ -700,34 +753,69 @@ static bool ui_last_anchor(const float r[4], int *ax, float *oy) {
                     fabsf(q[3] - r[3]) < 0.5f;
         bool in = r[0] == r[2] && r[1] == r[3] && r[0] >= q[0] && r[0] <= q[2] && r[1] >= q[1] && r[1] <= q[3];  // (a glyph's origin in its text pane)
         if (!q[6] && (q[4] != 0 || q[5] != 0) && (same || in))
-            found = true, *ax = (int)q[4], *oy = q[5];
+            found = true, *ax = q[4], *oy = q[5];
     }
     pthread_mutex_unlock(&g_ui_lock);
     return found;
 }
+// A pane the same as one in the last frame (ANCHOR_SLIDE): that one's side (*ax) and how many frames it had been the
+// same (*still)
+static bool ui_same(const float r[4], float *ax, float *still, bool *decided) {
+    bool found = false;
+    pthread_mutex_lock(&g_ui_lock);
+    int k = renderer_present_count() == g_ui_frame ? 1 : 0;
+    for (int i = 0; i < g_ui_n[k] && !found; i++) {
+        const float *q = g_ui_rects[k][i];
+        if (fabsf(q[0] - r[0]) < 0.5f && fabsf(q[1] - r[1]) < 0.5f && fabsf(q[2] - r[2]) < 0.5f && fabsf(q[3] - r[3]) < 0.5f)
+            *ax = q[4], *still = q[7], *decided = q[8] != 0, found = true;
+    }
+    pthread_mutex_unlock(&g_ui_lock);
+    return found;
+}
+static bool ui_near(const float *a, const float *b) {  // (moving panes: within 32, the 1-Up cards' gaps)
+    return a[0] <= b[2] + 32 && a[2] >= b[0] - 32 && a[1] <= b[3] + 32 && a[3] >= b[1] - 32;
+}
 static bool ui_big(const float *r) { return (r[2] - r[0]) * (r[3] - r[1]) > 0.4f * 1280 * 720; }
-static bool ui_item(const float r[4], float c[4]) {
+// mode: the last frame's panes, and with UI_THIS_FRAME those drawn before it in this frame; with UI_MOVING moving panes
+// (not UI_STILL frames the same, no backgrounds or wipes) within 32 of each other join too, and *mean gets the mean
+// side the item's moving panes of the last frame had (NAN: none, or none decided)
+static bool ui_link(const float *a, const float *b, bool moving) {
+    if (ui_touch(a, a[6] != 0, b, b[6] != 0)) return true;
+    return moving && a[7] < UI_STILL && b[7] < UI_STILL && !a[6] && !b[6] && ui_near(a, b);
+}
+static bool ui_item(const float r[4], float c[4], int mode, float *mean) {
     const float PAST = 8;
     memcpy(c, r, sizeof(float) * 4);
-    static unsigned char in[MAX_UI_RECTS];
-    static int queue[MAX_UI_RECTS];
+    static const float *set[2 * MAX_UI_RECTS];
+    static unsigned char in[2 * MAX_UI_RECTS];
+    static int queue[2 * MAX_UI_RECTS];
     pthread_mutex_lock(&g_ui_lock);
-    int k = renderer_present_count() == g_ui_frame ? 1 : 0, n = g_ui_n[k], nq = 0;
+    int k = renderer_present_count() == g_ui_frame ? 1 : 0, n = 0, nq = 0, last;
+    for (int i = 0; i < g_ui_n[k]; i++) set[n++] = g_ui_rects[k][i];
+    last = n;
+    if ((mode & UI_THIS_FRAME) && k == 1)
+        for (int i = 0; i < g_ui_n[0]; i++) set[n++] = g_ui_rects[0][i];
     memset(in, 0, (size_t)n);
-    bool point = r[0] == r[2] && r[1] == r[3];  // (a glyph's origin: part of a HUD number, never of a wipe)
+    bool point = r[0] == r[2] && r[1] == r[3], moving = mode & UI_MOVING;  // (point: a glyph's origin, part of a HUD
+                                                                              // number, never of a wipe)
+    float rr[9] = {r[0], r[1], r[2], r[3], 0, 0, ui_big(r), 0, 0};  // (r as a pane: moving when asked as one)
     for (int i = 0; i < n; i++) {  // (the panes touching r itself)
-        const float *q = g_ui_rects[k][i];
-        if (!(point && q[6]) && ui_touch(q, q[6] != 0, r, ui_big(r))) in[i] = 1, queue[nq++] = i;
+        const float *q = set[i];
+        if (!(point && q[6]) && ui_link(q, rr, moving)) in[i] = 1, queue[nq++] = i;
     }
+    float sum = 0;
+    int nm = 0;
     for (int h = 0; h < nq; h++) {
-        const float *p = g_ui_rects[k][queue[h]];
+        const float *p = set[queue[h]];
+        if (queue[h] < last && p[7] < UI_STILL && p[8] && !p[6]) sum += p[4], nm++;
         c[0] = fminf(c[0], p[0]), c[1] = fminf(c[1], p[1]), c[2] = fmaxf(c[2], p[2]), c[3] = fmaxf(c[3], p[3]);
         for (int i = 0; i < n; i++) {
-            const float *q = g_ui_rects[k][i];
-            if (!in[i] && ui_touch(q, q[6] != 0, p, p[6] != 0)) in[i] = 1, queue[nq++] = i;
+            const float *q = set[i];
+            if (!in[i] && ui_link(q, p, moving)) in[i] = 1, queue[nq++] = i;
         }
     }
     pthread_mutex_unlock(&g_ui_lock);
+    if (mean) *mean = nm ? sum / nm : NAN;
     return c[0] >= -640 - PAST && c[2] <= 640 + PAST && c[1] >= -360 - PAST && c[3] <= 360 + PAST;
 }
 // (game screen pixels, through the box) on a layout pane drawn in the last whole frame; a pane moved to an edge of
