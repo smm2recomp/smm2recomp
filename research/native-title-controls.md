@@ -100,8 +100,14 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   Overnight: Mac only, never the iPad. First window (6700+) was too late: the cards come out of the HUD at ~6520
   and settle by ~6545 at 1376x1032 (Q2_* runs: /tmp/cards43b.sh, frames 6505-6574 every frame, SECS=900 needed;
   per-frame shots slow the run). Q2_3_touch (nv1, touch shown, 3 cards): cards leave the 1-Up box as one piece and
-  fly to the middle whole, every frame (zoom sheet cards/Q2_3_touch_zoom.png). Still to check: Q2_3_nv1, Q2_3_nv0,
-  Q2_1_touch, Q2_1_nv1.
+  fly to the middle whole, every frame (zoom sheet cards/Q2_3_touch_zoom.png). RESULT: not reproduced. Every
+  frame 6505-6574 whole in Q2_3_touch, Q2_3_nv1 (exit frames one by one: Q2_3_nv1_zoom_exit.png), Q2_1_touch,
+  Q2_1_nv1, same path as Q2_3_nv0 (bars). iPad build 617 (integration c33911dc, 21:40) has d0bb42b8's
+  native_view.c (no 8d43e1cf): built that as build/smm2/smm2recomp_old617 (EXE=build/smm2/smm2recomp_old617) and
+  ran Q2_3_old_touch: also whole every frame (Q2_3_old_touch_zoom_exit.png). So on the Mac neither the iPad's code
+  nor the branch splits the cards at 4:3; no code change. Needs an iPad recording / screenshot of the split to go
+  further (could be the iPad's real touch inset / safe area, or a style other than 3D World).
+  zoom.sh <tag> <first> <last> [step] [cols] makes the top-left crop sheets.
 - (5) iris, more: mid-course the iris is centred on Mario at 21:9 (T_door_m1_219_1): the game's hole position is
   relative to a camera centre; only where the wide view is clamped at an area edge (centre L+252 vs a 16:9 camera's
   L+192) does it miss, by that difference (60 world px = 200 layout px at 21:9). writer of +0x294 still not found
