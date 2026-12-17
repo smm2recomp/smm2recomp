@@ -960,6 +960,13 @@ static id<MTLTexture> metalfx_upscale(id<MTLCommandBuffer> cb, id<MTLTexture> in
     if (!supported) return nil;
     NSUInteger ow = (NSUInteger)lround(ow_d), oh = (NSUInteger)lround(oh_d);
     if (ow <= in.width + 1 && oh <= in.height + 1) return nil;  // not an upscale: plain sampling is right
+    // nor a slight one: the render size is the window's rounded down to a 0.2 step of 1080 lines (output_scale.c), so
+    // Match display leaves up to ~10% per axis (an iPad at 4:3: 2688x1944 in a 2752x2064 box). The scaler's pass
+    // costs its whole output size for that; the present pass samples it bilinearly instead
+    // (LARECOMP_METALFX_MIN=<ratio>: the smallest upscale it runs for, default 1.1).
+    static double min_ratio = -1;
+    if (min_ratio < 0) min_ratio = getenv("LARECOMP_METALFX_MIN") ? atof(getenv("LARECOMP_METALFX_MIN")) : 1.1;
+    if (ow <= in.width * min_ratio && oh <= in.height * min_ratio) return nil;
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
     if (!g_fx || g_fx_iw != in.width || g_fx_ih != in.height || g_fx_ow != ow || g_fx_oh != oh || g_fx_fmt != in.pixelFormat) {
