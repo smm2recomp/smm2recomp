@@ -71,7 +71,8 @@ static _Atomic bool g_on;
 static _Atomic float g_w = BASE_W, g_h = BASE_H;
 static _Atomic bool g_maker;  // (the scene is the Course Maker)
 static _Atomic bool g_play;   // (course play or test play: its HUD goes to the image's corners)
-static bool s_play;           // (scene_allows: the scene is course play or test play)
+static _Atomic bool g_title;  // (the title screen: its course's HUD goes to the image's top corners)
+static bool s_play, s_title;  // (scene_allows: the scene is course play or test play / the title)
 
 static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
 
@@ -106,6 +107,7 @@ static int scene_allows(const char **why) {
     if (!pi || !readable(pi + 0x10, 8)) { *why = "no scene"; return 0; }
     uint32_t mode = g32(pi + 0x10), sub = g32(pi + 0x14);
     s_play = (mode == 1 && sub == 5) || mode == 2;
+    s_title = mode == 1 && sub == 6;
     if (mode == 1 && sub == 6) { *why = "title"; return 1; }
     if (mode == 1 && sub == 5) { *why = "test play"; return 1; }  // (the Course Maker's Play)
     if (mode == 0 && sub_is_maker(sub)) { *why = "Course Maker"; return 2; }
@@ -188,6 +190,7 @@ void game_view_tick(void) {
     }
     atomic_store(&g_w, w), atomic_store(&g_h, h), atomic_store(&g_on, on), atomic_store(&g_maker, on && allow == 2);
     atomic_store(&g_play, on && allow == 1 && s_play);
+    atomic_store(&g_title, on && allow == 1 && s_title);
     if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
         uint64_t V = ptr_at(H + 0x88);
         if (V && readable(V + 0x0c, 16))
@@ -429,7 +432,27 @@ static bool ui2d_projection(const float *u, uint64_t size) {
 // that edge: rows 0 / 1 of the projection scaled into the box, plus the box's offset (1 - f) times row 3 (w). The pause
 // menu and other menus stay in the box (their panes don't all sit near the edge their panel does: they'd come apart).
 // Notes the pane for touches (with how it moved). True: moved (drawn with the whole image's viewport).
+// The title screen runs a course behind its menus, with that course's HUD (coins, score, time) in the top corners:
+// there only panes in a top corner move (to the image's top edge, and its sides when it is wider than the box), and
+// the next one in a row with one (SMB3's P meter's P); the logo, the buttons, the copyright and "Ver." stay in the box.
+// (The corner's side is noted for the row rule even when the box is as wide as the image.)
+static bool title_hud_anchor(const float r[4], float *ub0, float fx, float fy, bool note) {
+    const float EDGE = 200;
+    if (!atomic_load(&g_title) || !anchor_on() || menu_up() || atomic_load(&g_fill_frame) == renderer_present_count())
+        return false;
+    if (!(r[1] < 360 && r[3] > -360 && r[0] < 640 && r[2] > -640)) return false;  // (on the screen)
+    if (!(r[3] > 360 - EDGE && r[1] > 0)) return false;  // (the top only)
+    int side = r[0] < -640 + EDGE && r[2] < 0 ? -1 : r[2] > 640 - EDGE && r[0] > 0 ? 1 : 0;
+    if (!side && (r[2] < 0 || r[0] > 0)) side = ui_neighbour_anchor(r, 24, 0);
+    if (!side) return false;  // (a top corner only)
+    if (note) ui_rect_note(r, side, 1);
+    float sx = fx < 1 ? side * (1 - fx) : 0, sy = fy < 1 ? 1 - fy : 0;
+    if (sx == 0 && sy == 0) return false;
+    for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * fx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * fy + sy * ub0[12 + i];
+    return true;
+}
 static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool note) {
+    if (title_hud_anchor(r, ub0, fx, fy, note)) return true;
     int ax = 0, ay = 0;
     bool full_w = false, full_h = false;  // (a menu's pane as wide / tall as the screen: as wide / tall as the image)
     if (atomic_load(&g_play) && anchor_on() && r[1] < 360 && r[3] > -360 && r[0] < 640 && r[2] > -640) {
