@@ -133,7 +133,8 @@ static int row(const RowIn &in) {
     // the full description opens on a tap / click on the row's text, or on the controller's / keyboard's row
     bool foc_prev = ImGui::GetFocusID() == id && ImGui::GetCurrentContext()->NavCursorVisible;
     bool more = in.desc && *in.desc && hint != in.desc;
-    bool help = more && (g_help_id == id || foc_prev);
+    static const char *help_test = getenv("LARECOMP_OPT_HELP");  // (test: this row's description open)
+    bool help = more && (g_help_id == id || foc_prev || (help_test && !strcmp(help_test, in.label)));
 
     // ---- measure: the control (inline beside the name, or stacked on its own line under it), name, hint, help
     const char *v = in.value.c_str();

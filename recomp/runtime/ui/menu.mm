@@ -106,9 +106,7 @@ static void set_open(bool open) {
     input_reset();  // nothing held while the menu had focus leaks into the game
     bind_capture_cancel();
     if (open) {
-        static bool opened;  // the controller's cursor: the first tab (Controls) the first time this session, later the
-        menu_tabs_focus(!opened);  // selected one
-        opened = true;
+        menu_tabs_focus(false);  // the controller's cursor: on the open tab (the gold bar under the green tab)
     }
     // (game_mod_rows_hide: a game's secret settings rows go back to "set" / "not set")
     else {
@@ -821,9 +819,17 @@ static void tab_game(void) {
         settings_save();
     opt_section("Where are the other settings?");
     opt_hint("100 Mario, quick retry, SMM1 features and co-op: the Mods tab.");
-    opt_action("Mods", "", "100 Mario Challenge, quick retry, SMM1's features, co-op and the mods you add are on the "
-               "Mods tab. The online service and the course pack are on the Online tab; graphics and other technical "
-               "settings on the Advanced tab.", false);
+    if (opt_button("Mods", "100 Mario Challenge, quick retry, SMM1's features, co-op and the mods you add are on the "
+                   "Mods tab."))
+        g_tab_request = 2;
+    opt_hint("The online service, its domain and token, the offline course pack.");
+    if (opt_button("Online", "The online service (OpenCourse World or your own server), its domain and token, and the "
+                   "offline course pack are on the Online tab."))
+        g_tab_request = 3;
+    opt_hint("Graphics, shaders, preload, word filter, version.");
+    if (opt_button("Advanced", "Graphics, shader preparation, the FPS counter, reverb, course preloading, the word "
+                   "filter, broken courses and the version are on the Advanced tab."))
+        g_tab_request = 6;
     opt_end();
 }
 
@@ -1354,7 +1360,9 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), float
             ImGui::PopStyleColor(lit ? 3 : 1);
             if (focus_here) {  // the controller's cursor starts on this tab (SetKeyboardFocusHere skips tabs: no tab stop)
                 ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
-                ImGui::SetNavCursorVisible(true);
+                // (shown for a controller or the keyboard; a finger or the mouse opened it: no gold bar on a tab
+                // that isn't the open one)
+                ImGui::SetNavCursorVisible(g_last_pad.load() || !g_touch_ui);
                 // a few frames: the page's child window appearing makes ImGui pick its first widget once it's laid out
                 if (++g_focus_frames >= 4) g_focus_tab = -99, g_focus_frames = 0;
                 else g_focus_tab = t.id;
@@ -1370,8 +1378,9 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), float
             ImGui::EndDisabled();
             if (open) {
                 ImGui::PopStyleVar();  // (the pages keep the menu's own frame padding)
-                if (touch) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 1.6f,
-                                                                                  ImGui::GetStyle().FramePadding.y * 2.2f));
+                if (touch)  // (the pages' own buttons and fields: a fingertip's 44 pt too - the bindings table)
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 1.6f,
+                        fmaxf(ImGui::GetStyle().FramePadding.y * 2.2f, (g_min_touch_px - ImGui::GetFontSize()) * 0.5f)));
                 g_tab = t.id;
                 // (Controls > Controller order: left with its tab)
                 if (t.id != 8 && input_pad_order_active()) input_pad_order_request(PAD_ORDER_CANCEL);
@@ -1715,7 +1724,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         float sx = 0, sy = 0, sw = io.DisplaySize.x, sh = io.DisplaySize.y;
         if (g_safe_w.load() > 0 && g_safe_h.load() > 0 && g_safe_w.load() <= sw && g_safe_h.load() <= sh)
             sx = (float)g_safe_x.load(), sy = (float)g_safe_y.load(), sw = (float)g_safe_w.load(), sh = (float)g_safe_h.load();
-        bool compact = sh / ds < 520;
+        bool compact = sh / ds < 620;  // (a phone in landscape, a small desktop window)
         float m = (compact ? 8 : 18) * scale;
         float w = fminf(sw - 2 * m, 1500 * scale), h = sh - 2 * m;
         ImGui::SetNextWindowPos(ImVec2(sx + sw * 0.5f, sy + sh * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));

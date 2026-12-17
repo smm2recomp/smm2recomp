@@ -640,6 +640,14 @@ test-bind-ini: build/test_bind_ini
 	./build/test_bind_ini
 .PHONY: test-bind-ini
 
+# smm2.ini: a file from before the menu's redesign loads and saves the same keys; other games' leftovers aren't written
+build/test_settings_ini: tools/test_settings_ini.c runtime/settings.c runtime/settings.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -Iruntime -Iruntime/nvn -o $@ tools/test_settings_ini.c runtime/settings.c
+test-settings-ini: build/test_settings_ini
+	./build/test_settings_ini
+.PHONY: test-settings-ini
+
 # Controls > Sticks: a stick's dead zone (runtime/hle/stick_deadzone.h), no game files
 build/test_stick_deadzone: tools/test_stick_deadzone.c runtime/hle/stick_deadzone.h
 	@mkdir -p build
