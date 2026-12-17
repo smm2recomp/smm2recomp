@@ -165,26 +165,28 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low, 
 
 // The title's course shown no wider than it is built: the SMB1 underground title (romfs title_course_data_02) has
 // blocks on its first screen only - 24 columns round the logo, then 48 empty ones on a black background - and at
-// 21:9 the right quarter of the image was black. When the columns past the Switch's 384 (from the view's left) up to
-// the view's right have no ground and no part, the view is 384 wide (16:9, with bars at the sides). The other titles
-// are built on past there [obs: the ten title courses' columns 24-31, 2026-12-17].
+// 21:9 the right quarter of the image was black. On the title the view's width is cut back to the last column with
+// ground or a part in it, counted from the view's left (never below the Switch's 384). Only the width: a screen
+// taller than 16:9 (4:3, the Duo) keeps its full view, no bars; one wider shows bars at the sides. The other titles
+// are built on past their views [obs: the ten title courses' columns 24-31, 2026-12-17].
 static float title_built_w(uint64_t H, uint64_t head, float w) {
     uint64_t V = ptr_at(H + 0x88);
     if (w <= BASE_W || !head || !V || !readable(V + 0xc, 4)) return w;
     float left = f32_at(V + 0xc);
-    int c0 = (int)floorf(left / 16) + (int)(BASE_W / 16), c1 = (int)ceilf((left + w) / 16) - 1;
+    int c0 = (int)floorf(left / 16) + (int)(BASE_W / 16), c1 = (int)ceilf((left + w) / 16) - 1, last = c0 - 1;
     uint32_t ng = g32(head + 0x3c), no = g32(head + 0x1c);
     if (c1 < c0 || ng > 4000 || no > 2600) return w;
-    for (uint32_t j = 0; j < ng; j++) {  // (ground: 4 bytes each at +0x247a4, x in columns)
+    for (uint32_t j = 0; j < ng && last < c1; j++) {  // (ground: 4 bytes each at +0x247a4, x in columns)
         int x = g8(head + 0x247a4 + 4 * j);
-        if (x >= c0 && x <= c1) return w;
+        if (x >= c0 && x <= c1 && x > last) last = x;
     }
-    for (uint32_t j = 0; j < no; j++) {  // (parts: 0x20 bytes each at +0x48, x its centre in tenths of a px, +0xa width)
+    for (uint32_t j = 0; j < no && last < c1; j++) {  // (parts: 0x20 bytes each at +0x48, x its centre in tenths of a px, +0xa width)
         uint64_t o = head + 0x48 + 0x20ull * j;
         float x = (float)(int32_t)g32(o) / 10, hw = g8(o + 0xa) * 8.0f;
-        if (x + hw > c0 * 16.0f && x - hw < (c1 + 1) * 16.0f) return w;
+        int r = (int)ceilf((x + hw) / 16) - 1;
+        if (x - hw < (c1 + 1) * 16.0f && r >= c0 && r > last) last = r < c1 ? r : c1;
     }
-    return BASE_W;
+    return last >= c1 ? w : fmaxf(BASE_W, (last + 1) * 16.0f - left);
 }
 
 void game_view_tick(void) {
