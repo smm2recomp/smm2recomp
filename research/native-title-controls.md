@@ -205,6 +205,14 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     now, no longer stretched wide. Easy to undo: RECOMP_NATIVE_VIEW_NO_SCENE_PANE=1 turns the hook off (tests).
     Sheets: clear/slivers_fixed_43_off_old_new.png (Wide view off, 72fce086, new x3), clear/after2_43_touch.png,
     after2_219.png, after2_duo_touch.png. Title / HUD: not rerun - the change only touches the d064 + a953 pair.
+  - Results panel at 21:9, split Quit caps: FIXED (round 5). The panel's frosted pieces (33067840 copies with small S)
+    mark menu_up(), so the menu rule places each pane by its centre; the Quit button's caps (16 and 26 px wide, its
+    shadow's too) took the side of the image while the button itself (centred, anchor 0) stayed: ui_neighbour_anchor
+    only counted neighbours that had moved. Now a cap (<= 32 px) next to a pane 4x wider takes that pane's anchor,
+    also 0 (ui_neighbour_anchor_found). Menu rule only (fx < 1): 4:3 / Duo unaffected. 21:9 pause menu compared
+    before / after: same (clear/pause_219_before_after.png). Sheets: clear/results_219_quit_crop_before.png /
+    _after.png, results_219_fixed.png, results_43_touch_after.png. (Checked and left: the clear's band copy also
+    marks menu_up(); not the cause.)
   - Endless results, world clear, Super Expert: not reached (set_queue.py edits only the easy run; Super Expert
     needs its own menu inputs). The ruleset-hundred game over goes straight back to the Endless menu.
   - 100 Mario ending (Toad / Peach castle scene after a run clear): a 16:9 strip with black above and below at 4:3,

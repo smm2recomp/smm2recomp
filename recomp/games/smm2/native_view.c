@@ -534,6 +534,7 @@ bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) {
 //   - A program whose buffer doesn't look like that: boxed by the viewport (1), as before.
 static void ui_rect_note(const float r[4], float ax, float oy, float still, bool decided);
 static int ui_neighbour_anchor(const float r[4], float gap, float wider);
+static int ui_neighbour_anchor_found(const float r[4], float gap, float wider, bool *found);
 static bool ui_item(const float r[4], float c[4], int mode, float *mean);
 #define UI_THIS_FRAME 1  // (ui_item's modes)
 #define UI_MOVING 2
@@ -659,8 +660,11 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
         } else if (fx < 1 && r[2] - r[0] < 0.6f * 1280) {  // (a menu: each side of it goes to its side of the image)
             float cx = (r[0] + r[2]) * 0.5f;
             ax = cx < -MENU_MID ? -1 : cx > MENU_MID ? 1 : 0;
-            int nb = r[2] - r[0] <= 16 ? ui_neighbour_anchor(r, 1, 4) : 0;  // (a line's end cap goes with its line)
-            if (nb) ax = nb;
+            // (a line's or a button's end cap goes with its line or button, also one left in the middle: the
+            // results panel's Quit button's caps went to the sides without it at 21:9)
+            bool found = false;
+            int nb = r[2] - r[0] <= 32 ? ui_neighbour_anchor_found(r, 1, 4, &found) : 0;
+            if (found) ax = nb;
         }
     done:
         if (menu_up()) full_w = fx < 1 && r[0] <= -638 && r[2] >= 638, full_h = fy < 1 && r[1] <= -358 && r[3] >= 358;
@@ -818,19 +822,23 @@ static void ui_rect_note(const float r[4], float ax, float oy, float still, bool
 }
 // The horizontal anchor of a pane in the last frame (at least `wider` times as wide) that this one continues: within
 // `gap` of its left or right end, overlapping it vertically. 0 if none.
-static int ui_neighbour_anchor(const float r[4], float gap, float wider) {
+// (found: set when there is such a pane, even one left in place - its anchor 0 - when not NULL; then that one counts)
+static int ui_neighbour_anchor_found(const float r[4], float gap, float wider, bool *found) {
     int a = 0;
+    bool f = false;
     pthread_mutex_lock(&g_ui_lock);
     int k = renderer_present_count() == g_ui_frame ? 1 : 0;
-    for (int i = 0; i < g_ui_n[k] && !a; i++) {
+    for (int i = 0; i < g_ui_n[k] && !a && !f; i++) {
         const float *q = g_ui_rects[k][i];
-        if (q[4] != 0 && !q[6] && q[2] - q[0] >= wider * (r[2] - r[0]) && q[1] < r[3] && q[3] > r[1] &&
+        if ((q[4] != 0 || found) && !q[6] && q[2] - q[0] >= wider * (r[2] - r[0]) && q[1] < r[3] && q[3] > r[1] &&
             ((r[0] >= q[2] - 1 && r[0] - q[2] <= gap) || (q[0] >= r[2] - 1 && q[0] - r[2] <= gap)))
-            a = q[4] < 0 ? -1 : 1;
+            a = q[4] < 0 ? -1 : q[4] > 0 ? 1 : 0, f = true;
     }
     pthread_mutex_unlock(&g_ui_lock);
+    if (found) *found = f;
     return a;
 }
+static int ui_neighbour_anchor(const float r[4], float gap, float wider) { return ui_neighbour_anchor_found(r, gap, wider, NULL); }
 // The item a pane (or a glyph's origin) belongs to: the box round it and every pane of the last whole frame that
 // touches it, and the panes touching those, and so on (a 1-Up card's caps and middle, a wipe's circle and the black
 // panes round it, a dialog's frame and its parts). False when the item reaches past the screen (more than a few px):
