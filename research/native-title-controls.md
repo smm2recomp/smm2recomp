@@ -181,6 +181,23 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     seen is likely not drawn by the a953 draw that RECOMP_NATIVE_VIEW_RECTS lists, or comes from a target filled
     earlier. Next: RECOMP_DUMP_TEX at a frame mid-animation and LARECOMP_DEBUG_FRAME to list every draw into each
     target in that frame, to find which draw puts the white pixels there.
+  - Fringe, round 3 (2026-12-18, not fixed, all debug code reverted). LARECOMP_DEBUG_FRAME=6820 (+
+    LARECOMP_LOG_FSHASH=1 for the hashes) lists the clear's draws: (1) a plain 1920x180 target ("strip") gets the
+    navy glyphs (vs 7fa5, fs abb3d2117aa82cfc, atlas 1024x4096) and a 67ef/66f9 pane with a 1024x180 R8 texture;
+    (2) in the scene (1152x864 reshaped at 4:3), a 67ef/66f9 pane at -410,-72..410,72 draws a static CPU-uploaded
+    1024x180 texture: "COURSE CLEAR!" in white with grey shading (clear/fringe_white_text_texture_alpha.png) - the
+    white of the slivers - then d064/a953 draws the navy text over it from the strip. Both scene panes are boxed by
+    the viewport (mode 1) with the same rect, so the navy no longer covers the white: the navy, from the strip,
+    comes back smaller or higher than the white. The scene layer already has the slivers before the final copy
+    (clear/fringe_layer_vs_final.png). LARECOMP_SKIP_FSHASH=c9ee00d78a0873ea / dc2faa3b45ad597b change nothing (not
+    these glyphs). Next: compare the strip's contents with Wide view off (dump its alpha: renderer_save_texture_alpha
+    skips this format) and log the a953 draw's ub0[56..79] with Wide view off vs on; and try mode 2 for both panes.
+  - Endless results, world clear, Super Expert: not reached (set_queue.py edits only the easy run; Super Expert
+    needs its own menu inputs). The ruleset-hundred game over goes straight back to the Endless menu.
+  - 100 Mario ending (Toad / Peach castle scene after a run clear): a 16:9 strip with black above and below at 4:3,
+    the same with Wide view off (clear/ending_100mario_43_off.png vs cards/R1_on.png). The view log says "16:9 no
+    camera" from frame 6978: the scene has no course camera (CAMERAS pointer), so the native view is off there.
+    Filling it would mean widening that scene's own camera - a separate item, not a regression.
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
