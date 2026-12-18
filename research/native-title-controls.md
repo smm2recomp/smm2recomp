@@ -131,6 +131,28 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   - Scripts: /tmp/tc/gs OpOff.java (add with an immediate), StoreOff.java; outputs /tmp/tc/add294.tsv, st290.tsv,
     st28c.tsv, st298.tsv; decompiles /tmp/tc/dc5..dc7, dr/. (copied to ~/smm-work/native-title/iris/.)
 
+- (6) course clear screen (iPad build 626, Adrian: "stretched, bars above and below the text"). Reproduced at
+  1376x1032 nv1 + touch (cards/C1_3w_touch.png vs C1_3w_nv0.png). Cause (RECOMP_NATIVE_VIEW_RECTS log C2_rects.log
+  f6790): the clear layout draws its yellow strips (layout y -360..-226, 226..360) and the "COURSE CLEAR!" text with
+  vs d064ca8d82f2204f (ortho projection 2/1280, 2/720): not in k_ui_vs and not ui2d's perspective projection, so
+  drawn on the whole image - text stretched to the image's shape, strips at the image's edges while the middle band
+  (vs 67ef, -226..226) is boxed; the stretched navy background (whole-screen pane) showed in the gaps. Fix: d064 in
+  k_ui_vs; full_width_pane(): a pane as wide as the screen is drawn as wide as the image, and one reaching the
+  screen's top / bottom reaches the image's (other edge stays in the box). Easy to undo: both are separate lines in
+  box_ui / k_ui_vs. Before/after: native-title-shots/clear/B_clear_43_off_before_after.png, cards/C3_*.
+  - 21:9 exception (decision, easy to undo: one line in box_ui): the text composite (vs d064 fs a953ae8cc9f27762,
+    ntex 2, t0 1920x1080; texture coordinates from its texture matrices, not the screen) boxed at 21:9 showed navy
+    pieces of the text beside it and white gaps (C4/C9/C11 *_6800 crops). Not from: its viewport vs projection
+    boxing (identical), the 33067840 strip copy's side shift (cx 1622: removing it, or not scaling the copy, left
+    the pieces), d064's whole-screen pane, the 7fa5 glyphs. Likely the texture it reads holds the text laid out for
+    the whole image. So at fx < 1 it stays on the whole image (stretched wider, as before the fix, clean); taller
+    screens box it (4:3: a thin white fringe under the letters remains, C3_3w_touch_6790 vs C1_3w_nv0_6790).
+  - Results panel at 21:9 (pre-existing, same before the fix, C6_before_219): its pieces near the sides go to the
+    image's sides and the Quit button's caps come apart from it: the strip copy (vs 33067840) marks menu_up()
+    every frame, so hud_anchor's menu rule (each side of a pane to its side) applies to the whole results screen.
+    Not fixed (separate item).
+  set_queue.py now takes PASSED= / LIVES= (PASSED=7: the next clear ends an 8-course 100 Mario run).
+
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
   ready as ~/smm-work/native-title/states/B-wip4.patch (verified: 3D World pipe wipe 4:3 / Duo / 21:9 matches setting

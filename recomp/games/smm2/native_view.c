@@ -402,6 +402,9 @@ static const uint64_t k_ui_vs[] = {
     0x339c0a26cf48a81cull,  // untextured panes (the title's "Ver." box)
     0xf1fcbd6b38454340ull,  // masked panes (the pause menu's buttons and their shadows)
     0xd761bddf3c7cd949ull,  // text (the title's Story Mode / Course World / Coursebot labels; fs as the logo's glyphs)
+    0xd064ca8d82f2204full,  // panes and text with an ortho projection (the course clear's "COURSE CLEAR!" and its
+                            // yellow strips along the screen's top and bottom: left on the whole image, the text was
+                            // stretched to its shape and the strips sat at its edges, apart from the boxed band)
 };
 // (The renderers never box a draw that samples a reshaped texture: a pane that draws the scene itself, as the
 // course-in and multiplayer play do with 0x7fa5a6247c63472d, keeps the whole image.)
@@ -605,6 +608,21 @@ static bool hud_anchor(const float r[4], float *ub0, float fx, float fy, bool no
     for (int i = 0; i < 4; i++) ub0[i] = ub0[i] * kx + sx * ub0[12 + i], ub0[4 + i] = ub0[4 + i] * ky + sy * ub0[12 + i];
     return true;
 }
+// A pane as wide as the screen (a band, a background, the course clear's yellow strips) is drawn as wide as the image,
+// and one that reaches the screen's top or bottom edge reaches the image's (its other edge stays where it is in the
+// box): the screen behind the box's band was the 16:9 background stretched, showing as bars above and below the
+// course clear's text. (Plain fills; a pane's texture is stretched with it.)
+static bool full_width_pane(const float r[4], float *ub0, float fx, float fy) {
+    if (!(r[0] <= -638 && r[2] >= 638) || r[3] - r[1] < 2) return false;
+    bool top = fy < 1 && r[3] >= 358, bottom = fy < 1 && r[1] <= -358;
+    if (!(fx < 1) && !top && !bottom) return false;
+    float A = fy, B = 0;  // (layout y / 360 -> clip y: A y + B, times w)
+    if (top && bottom) A = 1;
+    else if (top) A = (fy * r[1] / 360 - 1) / (r[1] / 360 - 1), B = 1 - A;
+    else if (bottom) A = (fy * r[3] / 360 + 1) / (r[3] / 360 + 1), B = A - 1;
+    for (int i = 0; i < 4; i++) ub0[4 + i] = ub0[4 + i] * A + B * ub0[12 + i];
+    return true;
+}
 static int box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
     if (!widescreen_box_draw(vs_hash, fs_hash) && !(atomic_load(&g_on) && ui2d_projection(ub0, ub0_size))) return 0;
     static int mode = -1;  // (tests: RECOMP_NATIVE_VIEW_BOXMODE=1 boxes every UI draw by the viewport, as before)
@@ -626,7 +644,12 @@ static int box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_s
         atomic_store(&g_fill_frame, renderer_present_count());
         return 0;  // the whole screen: the whole image
     }
+    // (the course clear's "COURSE CLEAR!" - fs 0xa953ae8cc9f27762, drawn from textures the game fills with its text -
+    // stays on the whole image on a screen wider than 16:9: boxed there, pieces of the text showed beside it and
+    // white gaps in it; on a taller screen boxed, as the rest of the layout)
+    if (vs_hash == 0xd064ca8d82f2204full && fs_hash == 0xa953ae8cc9f27762ull && fx < 1) return 0;
     if (hud_anchor(r, ub0, fx, fy, true)) return 2;
+    if (full_width_pane(r, ub0, fx, fy)) return 2;
     // Only panes of an item (ui_item: the pane and the panes touching it) that is on the screen and reaches well past
     // it (wipes, bands) go on past the box; the rest stay cut at the box's edge as on a 16:9 screen (a button parked
     // just below the screen, the pause menu's header that runs a little past its right edge). (By item: a wipe's
