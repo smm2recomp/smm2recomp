@@ -199,6 +199,12 @@ WEAK void widescreen_present_crop(uint64_t frame, double shape, float *crop, dou
 WEAK void widescreen_backdrop_seen(uint64_t hash) { (void)hash; }
 WEAK void widescreen_scene_ubo(const float *u, uint64_t size) { (void)u, (void)size; }
 WEAK float widescreen_effect_stretch(uint64_t fs_hash) { (void)fs_hash; return 1.0f; }
+// (a draw's uniform buffer idx of a stage, as the draw will read it: u is the draw's own copy; true if the game side
+// changed it. u NULL: only whether it would)
+WEAK bool widescreen_patch_ubo(uint64_t vs_hash, uint64_t fs_hash, int stage, int idx, float *u, uint64_t size) {
+    (void)vs_hash, (void)fs_hash, (void)stage, (void)idx, (void)u, (void)size;
+    return false;
+}
 
 // ---- per-draw effects (renderers): none
 WEAK bool mirror_draw(bool composite) { (void)composite; return false; }

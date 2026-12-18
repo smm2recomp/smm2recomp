@@ -213,12 +213,55 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     before / after: same (clear/pause_219_before_after.png). Sheets: clear/results_219_quit_crop_before.png /
     _after.png, results_219_fixed.png, results_43_touch_after.png. (Checked and left: the clear's band copy also
     marks menu_up(); not the cause.)
+  - Super Expert (round 5): ok at 4:3 touch, Wide view on (clear/super_expert_43_touch_on.png): its clear and results
+    as Easy's, then the ending with Peach - the same 16:9 strip as the Easy ending (no course camera, Wide view off
+    there; see below). Reached with DIFF=super_expert PASSED=5 (set_queue.py now takes DIFF=) and
+    RECOMP_MOD_FLOW_TEST=3 after cards.sh's own =0. SMM2's own Endless results and the world clear: not reached
+    (SMM2 rules need the server's "runs" entries and 5 deaths; the world clear needs a Super World or Story save).
   - Endless results, world clear, Super Expert: not reached (set_queue.py edits only the easy run; Super Expert
     needs its own menu inputs). The ruleset-hundred game over goes straight back to the Endless menu.
   - 100 Mario ending (Toad / Peach castle scene after a run clear): a 16:9 strip with black above and below at 4:3,
     the same with Wide view off (clear/ending_100mario_43_off.png vs cards/R1_on.png). The view log says "16:9 no
     camera" from frame 6978: the scene has no course camera (CAMERAS pointer), so the native view is off there.
     Filling it would mean widening that scene's own camera - a separate item, not a regression.
+
+## Leftovers job (2026-12-18 evening, third helper): 1 3D World desert top strip -> 2 NSMBU castle band -> 3 SMM2
+Endless results / world clear with touch shown
+- Tooling: ~/smm-work/native-title/lshot.sh <tag> <course> [ENV=..] (copy of ~/smm-work/bg-fill/shot.sh for this
+  worktree: 1376x1032, NV=0 for Wide view off, TP=0 for touch hidden, SH2=0 standing shot only; shots to
+  ~/smm-work/native-title-shots/leftovers/). Courses c_t<theme>_<style>.dat copied from the bg-fill worktree's data
+  (theme 2 castle, 7 desert; mkcourse_nv.py). lsurvey.sh: the 3D World themes, fix on / off.
+- (1) desert strip: CAUSE. Not the background camera (an off-axis frustum on the bg layer camera, proj +0xb8 offset
+  y, moved the NSMBU background but nothing in 3D World). 3D World renders its background into its own target
+  (DTA[37] -> DTA[34], 1360x765, already the view's shape and full height), then draws it into the field
+  (DTA[38] 1600x900) with one 16:9 quad (vertices +-228.25 x +-129, vs 25c497585c9b8f56 / fs d62a3ec183b67ed4)
+  placed behind the field at z -737.7 and scaled by the game to the field camera's width there (uniform scale, ubo 1
+  of the vertex stage: sx 1.31493 at 4:3 vs 1.47254 at 16:9 = distance x aspect). In a taller view its height falls
+  short: the top 36 of 288 rows stay the target's clear (black); the bottom's gap is under the ground. Found with
+  LARECOMP_DEBUG_FRAME=690 + RECOMP_DUMP_TEX=690 (pass dumps) and a temporary full-ubo log. Desert shows it most (a
+  bright sky). The castle (t2) had the same black strip: same vs, its own fragment program (62a7d1be44bfb0d7), so the
+  hook matches the vertex program only (one such draw a frame in both), plus a check that the matrix scales x and y
+  alike. Survey of all ten 3D World themes before / after (leftovers/sheet_3dworld_themes_43_touch.png): desert and
+  castle fixed, underwater's thin seam line at the top gone, the rest unchanged. Before / after sheet:
+  leftovers/sheet_3dworld_castle_desert_43.png. Pit / low-camera courses (tpit_3w, tpit_wu, 3wl, wul) unchanged
+  (leftovers/sheet_bgquad_pits_lowcam_43.png): no gap at the bottom now that the background maps 1:1.
+- (2) NSMBU castle band: CAUSE, the same kind of quad. Not a darkening: a seam at row 36 of 288, fixed on the screen
+  (it stayed put when the background was moved). NSMBU draws its 3D background into the scene target (DTA[12]),
+  copies it to DTA[3] (vs 8add), and the castle redraws that copy over the scene with the same 16:9 quad mesh
+  (+-228.25 x +-129) and a model matrix in ubo 1 (vs 60032645f7288802 / fs c12b694655d11b65, scale 0.842 across):
+  covering only the lower 7/8 and drawing the copy shifted / scaled there, so the top 36 rows showed the unshifted
+  scene: the pillars and arches jumped at the line. Found by skipping programs (LARECOMP_SKIP_FSHASH=c12b.. removes
+  the seam) after brightening the pass dumps. FIX: vs 6003.. added to widescreen_patch_ubo's list. NSMBU survey
+  (leftovers/sheet_nsmbu_themes_43_touch.png): castle fixed, underwater's similar seam near the top gone, sky, ghost
+  house, underground unchanged. (Decision, easy to undo: the background now maps 1:1 from its target in both styles;
+  RECOMP_NATIVE_VIEW_NO_BG_QUAD=1 gives the old look.)
+- (3) SMM2's own Endless results and a world clear with touch shown: NOT reached (time box spent on 1 and 2; same
+  blockers as before: SMM2 rules need the server's runs entries and 5 deaths, a world clear needs a Super World or
+  Story save).
+  FIX: new renderer hook widescreen_patch_ubo (runtime/game_hooks.c weak false; renderer.m patches the ring copy,
+  vulkan/exec.c asks with u NULL first, then patches a copy - Vulkan untested); native_view.c scales that quad's y
+  column by (16/9) / (w/h) when > 1. Easy to undo: RECOMP_NATIVE_VIEW_NO_BG_QUAD=1 (tests) or drop the function.
+  The background now maps 1:1 from its target (as the target's own pass shows); before, its top rows were cut.
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
