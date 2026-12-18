@@ -379,6 +379,30 @@ void native_view_after(Cpu *c, uint64_t addr) {
         return;
     }
     switch (off) {
+    case 0x192f1a0:    // sub sp: the screen fade's Out (x0: the fade controller; the circle's hole at +0x294)
+    case 0x192f5a0: {  // sub sp: its In (the hole at +0x2a0; called every frame of the In)
+        // The game places the hole in layout px over the whole image: x = (Mario - the view's centre) * 1280 / w
+        // [obs: 21:9 pipe exit at an area's left edge, view 0-504, Mario 48 -> -518.1 = -204 * 1280 / 504]. On a
+        // wider screen the fade layout is drawn boxed into the image's 16:9 part (fx, as the renderers box the UI),
+        // which pulled the hole toward the middle: near an area's edge Mario came out of a pipe outside it. The x is
+        // divided by fx so the boxed hole lands on him. (y is left alone: at 4:3 the game's y already lands on him,
+        // and dividing it by fy put the hole below the pipe [obs: 4:3 pipe exit, I1_pipe_m1_43_1].) Kept in the
+        // controller (the circle's other step, main+0x192f470, reads it too); a value this hook wrote is not
+        // divided again.
+        static uint64_t put_at[2];
+        static float put_v[2][2];
+        int k = off == 0x192f5a0;
+        uint64_t P = c->x[0] + (k ? 0x2a0 : 0x294);
+        if (!readable(P, 8)) break;
+        float x = f32_at(P), y = f32_at(P + 4), shape = (w / h) / (BASE_W / BASE_H);
+        if (shape <= 1 || x == 0 || (put_at[k] == P && x == put_v[k][0] && y == put_v[k][1])) break;  // (or moved)
+        x *= shape;  // (/ fx)
+        f32_put(P, x);
+        put_at[k] = P, put_v[k][0] = x, put_v[k][1] = y;
+        if (env_int("RECOMP_NATIVE_VIEW_LOG", 0))
+            LOG("[view] fade circle %s at %g,%g (view %gx%g)\n", k ? "in" : "out", (double)x, (double)y, (double)w, (double)h);
+        break;
+    }
     case 0x132ef3c: {  // str s4, [x19, #0x468]: the zoom, the view rect's width / 384 (times +0x478)
         // The game's own zoom is the view rect over H's size (s4 * 384 / w); the play field's distance is that times
         // h / 216, and the next instruction stores s4 (now the game's own zoom) to +0x29c for the background.
