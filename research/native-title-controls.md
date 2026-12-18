@@ -131,6 +131,57 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
   - Scripts: /tmp/tc/gs OpOff.java (add with an immediate), StoreOff.java; outputs /tmp/tc/add294.tsv, st290.tsv,
     st28c.tsv, st298.tsv; decompiles /tmp/tc/dc5..dc7, dr/. (copied to ~/smm-work/native-title/iris/.)
 
+- (6) course clear screen (iPad build 626, Adrian: "stretched, bars above and below the text"). Reproduced at
+  1376x1032 nv1 + touch (cards/C1_3w_touch.png vs C1_3w_nv0.png). Cause (RECOMP_NATIVE_VIEW_RECTS log C2_rects.log
+  f6790): the clear layout draws its yellow strips (layout y -360..-226, 226..360) and the "COURSE CLEAR!" text with
+  vs d064ca8d82f2204f (ortho projection 2/1280, 2/720): not in k_ui_vs and not ui2d's perspective projection, so
+  drawn on the whole image - text stretched to the image's shape, strips at the image's edges while the middle band
+  (vs 67ef, -226..226) is boxed; the stretched navy background (whole-screen pane) showed in the gaps. Fix: d064 in
+  k_ui_vs; full_width_pane(): a pane as wide as the screen is drawn as wide as the image, and one reaching the
+  screen's top / bottom reaches the image's (other edge stays in the box). Easy to undo: both are separate lines in
+  box_ui / k_ui_vs. Before/after: native-title-shots/clear/B_clear_43_off_before_after.png, cards/C3_*.
+  - 21:9 exception (decision, easy to undo: one line in box_ui): the text composite (vs d064 fs a953ae8cc9f27762,
+    ntex 2, t0 1920x1080; texture coordinates from its texture matrices, not the screen) boxed at 21:9 showed navy
+    pieces of the text beside it and white gaps (C4/C9/C11 *_6800 crops). Not from: its viewport vs projection
+    boxing (identical), the 33067840 strip copy's side shift (cx 1622: removing it, or not scaling the copy, left
+    the pieces), d064's whole-screen pane, the 7fa5 glyphs. Likely the texture it reads holds the text laid out for
+    the whole image. So at fx < 1 it stays on the whole image (stretched wider, as before the fix, clean); taller
+    screens box it (4:3: a thin white fringe under the letters remains, C3_3w_touch_6790 vs C1_3w_nv0_6790).
+  - Results panel at 21:9 (pre-existing, same before the fix, C6_before_219): its pieces near the sides go to the
+    image's sides and the Quit button's caps come apart from it: the strip copy (vs 33067840) marks menu_up()
+    every frame, so hud_anchor's menu rule (each side of a pane to its side) applies to the whole results screen.
+    Not fixed (separate item).
+  set_queue.py now takes PASSED= / LIVES= (PASSED=7: the next clear ends an 8-course 100 Mario run).
+  - 4:3 white fringe under "COURSE CLEAR!" (2026-12-18, ~90 min box, NOT fixed; all experiments reverted). It is the
+    same in every 72fce086 run, frame for frame (white offset bits under C, S, E, A, !), and absent with Wide view off
+    and before 72fce086 (text on the whole image). Ruled out, each with no pixel change at 6800-6840 (E1..E6 runs,
+    data/build/na/E*_43_*.png): (a) vs 8add2a357e13b02b, a plain-target draw reading the reshaped scene (a 3D mesh
+    with screen-projected UVs, not a strip copy); (b) copy_texture of a reshaped image into a plain one (never
+    happens there: no log hit); (c) the text composite's capture texture coordinates (fs a953 = t1*(1-a0) + t0*a0,
+    alpha max; t0 by nn::ui2d texture projection, rows u[72..79], flag u[137], capture rect u[132..135] = 1024x180
+    at -512,90; scaling them into the box changed nothing); (d) render resolution (same at 2752x2064, scale
+    1.4x1.8); (e) RECOMP_NATIVE_VIEW_BOXMODE=1 (viewport boxing for every UI draw). MSL of the programs:
+    LARECOMP_SAVE_MSL=1 plus a temporary hash-named dump (data/build/msl/h_<vs>_<fs>.metal, kept). Next suspects: the
+    7fa5 glyph draws (fs c9ee00d78a0873ea / dc2faa3b45ad597b, two projections 1.391 and 1.545 in one frame) that
+    draw into the reshaped scene beside the composite, and what fills a953's t1 (a 1920x1080 plain target):
+    RECOMP_DUMP_TEX=<frame> (data/build/tex_06820_*.png) shows the 1920x1080 f0x25 images already holding the fringe.
+  - 21:9 (item 2): the quick try (boxing a953 with its capture coordinates mapped into the box) had no effect, as
+    above; the 21:9 exception (text on the whole image) stays.
+  - Regression check of 72fce086 (2026-12-18, 4:3 1376x1032, touch controls shown; sheets in
+    native-title-shots/cards/G2_on, G3_on, R1_on and T/TP_goal_*):
+    game over (LIVES=1 on the pit course MC1-7D0-QNG, made by ~/smm-work/native-title/pit_course.py and uploaded
+    to the local server): ok (death, fade, "GAME OVER" centred and unstretched on black, back to the Endless menu).
+    100 Mario run clear (PASSED=7): ok as far as reached (results panel, then the ending scene with Toad, drawn as a
+    16:9 strip with black above and below: the course image, not a layout, so not from 72fce086; the SMM2-style run
+    clear screen after it was not reached in the shots). Test play goal (c_tgoal_3w / m1, on and off): ok (no clear
+    layout in test play: flag, fade back). Endless results, world clear, Super Expert: not reached.
+  - Fringe, round 2 (not fixed, reverted): the vs 7fa5 glyph draws in the clear frames are the results panel's
+    header (x about -560, y 244..285), not "COURSE CLEAR!". Turning off the 33067840 strip copy's box mapping
+    (NV_TEST_NOSAMPLE) changed nothing either. No change of any of a953's inputs moved a pixel of the text: the text
+    seen is likely not drawn by the a953 draw that RECOMP_NATIVE_VIEW_RECTS lists, or comes from a target filled
+    earlier. Next: RECOMP_DUMP_TEX at a frame mid-animation and LARECOMP_DEBUG_FRAME to list every draw into each
+    target in that frame, to find which draw puts the white pixels there.
+
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
   ready as ~/smm-work/native-title/states/B-wip4.patch (verified: 3D World pipe wipe 4:3 / Duo / 21:9 matches setting
