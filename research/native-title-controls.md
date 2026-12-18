@@ -243,7 +243,21 @@ Endless results / world clear with touch shown
   hook matches the vertex program only (one such draw a frame in both), plus a check that the matrix scales x and y
   alike. Survey of all ten 3D World themes before / after (leftovers/sheet_3dworld_themes_43_touch.png): desert and
   castle fixed, underwater's thin seam line at the top gone, the rest unchanged. Before / after sheet:
-  leftovers/sheet_3dworld_castle_desert_43.png.
+  leftovers/sheet_3dworld_castle_desert_43.png. Pit / low-camera courses (tpit_3w, tpit_wu, 3wl, wul) unchanged
+  (leftovers/sheet_bgquad_pits_lowcam_43.png): no gap at the bottom now that the background maps 1:1.
+- (2) NSMBU castle band: CAUSE, the same kind of quad. Not a darkening: a seam at row 36 of 288, fixed on the screen
+  (it stayed put when the background was moved). NSMBU draws its 3D background into the scene target (DTA[12]),
+  copies it to DTA[3] (vs 8add), and the castle redraws that copy over the scene with the same 16:9 quad mesh
+  (+-228.25 x +-129) and a model matrix in ubo 1 (vs 60032645f7288802 / fs c12b694655d11b65, scale 0.842 across):
+  covering only the lower 7/8 and drawing the copy shifted / scaled there, so the top 36 rows showed the unshifted
+  scene: the pillars and arches jumped at the line. Found by skipping programs (LARECOMP_SKIP_FSHASH=c12b.. removes
+  the seam) after brightening the pass dumps. FIX: vs 6003.. added to widescreen_patch_ubo's list. NSMBU survey
+  (leftovers/sheet_nsmbu_themes_43_touch.png): castle fixed, underwater's similar seam near the top gone, sky, ghost
+  house, underground unchanged. (Decision, easy to undo: the background now maps 1:1 from its target in both styles;
+  RECOMP_NATIVE_VIEW_NO_BG_QUAD=1 gives the old look.)
+- (3) SMM2's own Endless results and a world clear with touch shown: NOT reached (time box spent on 1 and 2; same
+  blockers as before: SMM2 rules need the server's runs entries and 5 deaths, a world clear needs a Super World or
+  Story save).
   FIX: new renderer hook widescreen_patch_ubo (runtime/game_hooks.c weak false; renderer.m patches the ring copy,
   vulkan/exec.c asks with u NULL first, then patches a copy - Vulkan untested); native_view.c scales that quad's y
   column by (16/9) / (w/h) when > 1. Easy to undo: RECOMP_NATIVE_VIEW_NO_BG_QUAD=1 (tests) or drop the function.

@@ -376,10 +376,13 @@ double widescreen_shape(double window_shape) {
 // by the game, the same across and up, to the field camera's width there - its model matrix, uniform buffer 1 of the
 // vertex stage. In a taller view its height fell short of the view's: the top rows (36 of 288 at 4:3; the bottom's
 // under the ground) were the target's clear, black [obs: desert, castle, 2026-12-18; one such draw a frame]. Its
-// height column is scaled by the view's extra height (16:9 over the view's shape).
+// height column is scaled by the view's extra height (16:9 over the view's shape). NSMBU's castle draws its
+// background's copy (DTA[3]) back over the scene with the same quad (vs 6003..): there the lower 7/8 showed it moved
+// and scaled, with a seam at the top 1/8's line [obs: NSMBU castle, underwater, 2026-12-18].
 bool widescreen_patch_ubo(uint64_t vs_hash, uint64_t fs_hash, int stage, int idx, float *u, uint64_t size) {
     (void)fs_hash;
-    if (vs_hash != 0x25c497585c9b8f56ull || stage != 0 || idx != 1 || size < 48) return false;
+    if ((vs_hash != 0x25c497585c9b8f56ull && vs_hash != 0x60032645f7288802ull) || stage != 0 || idx != 1 || size < 48)
+        return false;
     if (!atomic_load(&g_on) || env_int("RECOMP_NATIVE_VIEW_NO_BG_QUAD", 0)) return false;
     float w = atomic_load(&g_w), h = atomic_load(&g_h);
     float k = h > 0 && w > 0 ? (16.0f / 9.0f) / (w / h) : 1.0f;
