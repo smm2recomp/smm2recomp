@@ -3536,7 +3536,9 @@ static void draw(CmdRec *r, bool indexed) {
         extern int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
         float bfx, bfy;
         box_factors(&bfx, &bfy);
-        int mode = reads_reshaped ? 0 : widescreen_box_ui(g_cur_vs_hash, g_cur_fs_hash, g_vs_ub0, g_vs_ub0_size, bfx, bfy);
+        extern int widescreen_box_scene_pane(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
+        int mode = reads_reshaped ? widescreen_box_scene_pane(g_cur_vs_hash, g_cur_fs_hash, g_vs_ub0, g_vs_ub0_size, bfx, bfy)
+                                  : widescreen_box_ui(g_cur_vs_hash, g_cur_fs_hash, g_vs_ub0, g_vs_ub0_size, bfx, bfy);
         bool boxed_ = mode != 0;
         if (boxed_) box_16_9();
         box_proj = mode == 2;

@@ -644,10 +644,6 @@ static int box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_s
         atomic_store(&g_fill_frame, renderer_present_count());
         return 0;  // the whole screen: the whole image
     }
-    // (the course clear's "COURSE CLEAR!" - fs 0xa953ae8cc9f27762, drawn from textures the game fills with its text -
-    // stays on the whole image on a screen wider than 16:9: boxed there, pieces of the text showed beside it and
-    // white gaps in it; on a taller screen boxed, as the rest of the layout)
-    if (vs_hash == 0xd064ca8d82f2204full && fs_hash == 0xa953ae8cc9f27762ull && fx < 1) return 0;
     if (hud_anchor(r, ub0, fx, fy, true)) return 2;
     if (full_width_pane(r, ub0, fx, fy)) return 2;
     // Only panes of an item (ui_item: the pane and the panes touching it) that is on the screen and reaches well past
@@ -660,6 +656,28 @@ static int box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_s
     bool on_screen = c[0] < 640 && c[2] > -640 && c[1] < 360 && c[3] > -360;
     float past = fmaxf(fmaxf(-640 - c[0], c[2] - 640), fmaxf(-360 - c[1], c[3] - 360));
     if (!on_screen || past < 160) return 1;
+    for (int i = 0; i < 4; i++) ub0[i] *= fx, ub0[4 + i] *= fy;
+    return 2;
+}
+
+// The course clear's "COURSE CLEAR!" is drawn twice by program d064 / fs a953 over its white lettering (a 1024x180
+// image, a pane boxed as any other): once boxed (its second texture an 8x8 blank), and once over the layer its navy
+// letters were drawn into - a target the size of the screen, so reshaped - read through nn::ui2d's texture
+// projection (its pane's layout position through u[56..63] / u[72..79], on when u[136] / u[137] are set). Reading a
+// reshaped texture, the renderers keep such a draw on the whole image: its white was then taller than the boxed
+// pane's and showed as slivers under the navy letters. It is moved into the box by its projection, and its texture
+// projection into the box's part of the layer, where the letters are. (Only this program pair: other draws reading
+// the scene, the course-in and multiplayer play, keep the whole image.)
+int widescreen_box_scene_pane(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    if (!atomic_load(&g_on) || vs_hash != 0xd064ca8d82f2204full || fs_hash != 0xa953ae8cc9f27762ull || !ub0 ||
+        ub0_size < 140 * 4 || env_int("RECOMP_NATIVE_VIEW_NO_SCENE_PANE", 0))
+        return 0;
+    for (int k = 0; k < 2; k++) {
+        if (((const uint32_t *)ub0)[136 + k] == 0) continue;
+        float *u = ub0 + 56 + k * 16, *v = u + 4;  // (texture coordinate = row . (x, y, 0, 1), layout px)
+        for (int i = 0; i < 4; i++) u[i] *= fx, v[i] *= fy;
+        u[3] += 0.5f * (1 - fx), v[3] += 0.5f * (1 - fy);
+    }
     for (int i = 0; i < 4; i++) ub0[i] *= fx, ub0[4 + i] *= fy;
     return 2;
 }

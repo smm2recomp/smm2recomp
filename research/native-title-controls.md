@@ -192,6 +192,19 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     (clear/fringe_layer_vs_final.png). LARECOMP_SKIP_FSHASH=c9ee00d78a0873ea / dc2faa3b45ad597b change nothing (not
     these glyphs). Next: compare the strip's contents with Wide view off (dump its alpha: renderer_save_texture_alpha
     skips this format) and log the a953 draw's ub0[56..79] with Wide view off vs on; and try mode 2 for both panes.
+  - FIXED (round 4, 2026-12-18): the slivers came from a second d064 / a953 draw that samples a reshaped texture
+    (t0 1920x1080 at scale 0.6x0.8: the screen-sized layer the navy letters are drawn into; t1 the 1024x180 white
+    lettering). The renderers never box a draw that reads a reshaped texture, so it stayed on the whole image: its
+    white (t1) came out taller than the boxed white pane's under it. Found with a temporary per-draw log of fs a953 /
+    66f9 (render target, pass scale, vp_s / vp_o, texture sizes and scales, ub0): Wide view on vs off. (The "double
+    boxing" idea was checked first: the 1920x180 strip is a plain target, its draws never reach box_ui.) Fix: a new
+    hook widescreen_box_scene_pane (runtime/game_hooks.c weak 0; renderer.m and vulkan/exec.c call it instead of
+    keeping 0 for draws that read a reshaped texture); native_view.c boxes only vs d064 + fs a953 by its projection
+    and maps its ui2d texture projection rows (u[56..63] / u[72..79] when u[136] / u[137]) into the box's part of
+    the layer. With that, the 21:9 exception (a953 on the whole image when fx < 1) is gone: 21:9 is boxed and clean
+    now, no longer stretched wide. Easy to undo: RECOMP_NATIVE_VIEW_NO_SCENE_PANE=1 turns the hook off (tests).
+    Sheets: clear/slivers_fixed_43_off_old_new.png (Wide view off, 72fce086, new x3), clear/after2_43_touch.png,
+    after2_219.png, after2_duo_touch.png. Title / HUD: not rerun - the change only touches the d064 + a953 pair.
   - Endless results, world clear, Super Expert: not reached (set_queue.py edits only the easy run; Super Expert
     needs its own menu inputs). The ruleset-hundred game over goes straight back to the Endless menu.
   - 100 Mario ending (Toad / Peach castle scene after a run clear): a 16:9 strip with black above and below at 4:3,
