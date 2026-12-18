@@ -167,8 +167,20 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     RECOMP_DUMP_TEX=<frame> (data/build/tex_06820_*.png) shows the 1920x1080 f0x25 images already holding the fringe.
   - 21:9 (item 2): the quick try (boxing a953 with its capture coordinates mapped into the box) had no effect, as
     above; the 21:9 exception (text on the whole image) stays.
-  - Not checked yet (time box): game over, 100 Mario run clear / Super Expert, world clear, Endless results, test
-    play, Course World. (The 100 Mario clear runs here are on Course World-type courses from the local server.)
+  - Regression check of 72fce086 (2026-12-18, 4:3 1376x1032, touch controls shown; sheets in
+    native-title-shots/cards/G2_on, G3_on, R1_on and T/TP_goal_*):
+    game over (LIVES=1 on the pit course MC1-7D0-QNG, made by ~/smm-work/native-title/pit_course.py and uploaded
+    to the local server): ok (death, fade, "GAME OVER" centred and unstretched on black, back to the Endless menu).
+    100 Mario run clear (PASSED=7): ok as far as reached (results panel, then the ending scene with Toad, drawn as a
+    16:9 strip with black above and below: the course image, not a layout, so not from 72fce086; the SMM2-style run
+    clear screen after it was not reached in the shots). Test play goal (c_tgoal_3w / m1, on and off): ok (no clear
+    layout in test play: flag, fade back). Endless results, world clear, Super Expert: not reached.
+  - Fringe, round 2 (not fixed, reverted): the vs 7fa5 glyph draws in the clear frames are the results panel's
+    header (x about -560, y 244..285), not "COURSE CLEAR!". Turning off the 33067840 strip copy's box mapping
+    (NV_TEST_NOSAMPLE) changed nothing either. No change of any of a953's inputs moved a pixel of the text: the text
+    seen is likely not drawn by the a953 draw that RECOMP_NATIVE_VIEW_RECTS lists, or comes from a target filled
+    earlier. Next: RECOMP_DUMP_TEX at a frame mid-animation and LARECOMP_DEBUG_FRAME to list every draw into each
+    target in that frame, to find which draw puts the white pixels there.
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
