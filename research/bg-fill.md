@@ -1,0 +1,97 @@
+# Wide view: filling the background's extra rows (scratch/bg-fill, 2026-12-18) - comparison only
+
+Owner (iPad build 630, 4:3): "an underground level and the background repeats top and bottom in native view".
+Test-only mock-ups on scratch/bg-fill; nothing here goes into a build.
+
+## Cause
+- The 2D styles (SMB1, SMB3, SMW) draw their background as flat art made for the Switch's 216-row view. At 4:3
+  the view is 384x288, so 72 more rows show; the art is drawn wrapped, so those rows show its other end again (the
+  top band shows the art's bottom: SMW underground's stalagmite bottoms above its stalactites).
+- Where: with the camera at the area's bottom (standing on the ground) the whole 72 rows are at the top; at the
+  area's top they are at the bottom; in between 36 + 36. (The owner saw both.)
+- The low-camera fade (native_view.c widescreen_band_fade, g_band) only runs in a low-camera area: area header
+  boundary type != 0 (horizontal) and a view taller than 232. A normal, full-height underground area is not one,
+  so g_band stays 0 and the repeat shows.
+- NSMBU and 3D World backgrounds are 3D (the perspective camera main+0x132ee70; native_view_after widens its field
+  of view by h / 216): they show more real scenery, no repeat. 3D World desert shows a black strip at the image's
+  top instead (the background camera's height factor at 0x132fddc, -0.7, isn't enough there): separate bug.
+
+Survey (4:3, standing on the ground, ~/smm-work/bg-fill/shots/a_*):
+- SMW: clearly visible in underground, castle, ghost house, forest, underwater (rock strips / seaweed cut at the
+  top); hardly in ground, sky, airship, snow, desert (sky colour or clouds up there).
+- SMB1 / SMB3: mostly a flat colour or a uniform pattern up there (SMB1 forest canopy, SMB3 dots), so the repeat is
+  invisible or harmless. SMB1 / SMB3 underground: black / dot pattern, nothing to see.
+- NSMBU, 3D World: none (3D). Night versions: same as day.
+
+## Mock-ups (RECOMP_BG_FILL=...)
+- native_view.c: each tick, the Switch's 216-row window inside the view (bottom-clamped / top-clamped / centred, as
+  our camera is), as shares of the image (g_fill_t, g_fill_b); widescreen_bg_fill() hands them to the renderer once
+  a frame. fade forces the existing low-camera fade on with the top band; scale3d skips the 3D background's field
+  of view widening and height shift (NSMBU, 3D World).
+- renderer.m (Metal only): at the end of the frame's first pass into a reshaped target (the 2D styles' background
+  pass), the target is copied and redrawn with a full-screen shader: scale (the window's rows stretched to the full
+  height, same factor across, centred: crops the sides), mirror, blur (mirror + blur and darken growing outward),
+  tint (mirror fading into the average colour of the art's edge rows), stretch (the edge strip as tall as the band
+  stretched x2 over band + strip).
+- Limits of the mock-up: the window is computed, not read from the art (where the art reaches further than the
+  Switch's window, good art is replaced); a background layer drawn in a later pass is not touched (NSMBU's middle
+  layers); 3D World draws background and course in one pass, so the post-pass can't be used there (scale3d only).
+
+Shots: ~/smm-work/bg-fill/shot.sh <tag> <course> [ENV=..] (1376x1032, Wide view on, touch shown, muted, hidden;
+700 standing, 960 after walking right). Courses: research/native-aspect/scripts/mkcourse_nv.py <style> <out> 120 0
+normal <theme> (NORULER=1, NIGHT=1). Sheets: ~/.switchboard/share/bg-fill/.
+
+## Findings from the shots
+- The existing fade is drawn over the finished scene (under the HUD), so in a normal area it also darkens course
+  blocks, coins and Mario in the band (SMB1 underground running: the top block row disappears). Forcing it on for
+  normal areas is not an option as it stands.
+- NSMBU: the 2D post-pass mirror/blur/etc. only replaces real 3D scenery (no repeat to hide); scale3d works (a
+  narrower 3D view, crops the sides).
+- 3D World: scale3d works; post-pass variants not possible (background and course in one pass).
+
+## Recommendation (effort, risk)
+- Zoomed background: best looking (no seam, art stays art). Do it per layer, not as a post-pass: scale each 2D
+  background layer's draw (vertex / UV transform for the background pass's programs) by h / 216 around the
+  camera, and keep the 3D backgrounds at the Switch's field of view (the scale3d hook, already there).
+  ~1-2 days. Risks: parallax drift (the layer's scroll speed relative to the course changes by the zoom factor unless
+  the offset is scaled too), the crop hides the art's sides (fine for tiled art), pixel art at a non-integer scale
+  (x1.33: uneven pixels, use nearest + note), 3D World's background geometry is in the course pass (only the camera
+  route works there).
+- Mirrored: cheap (one extra full-screen pass, ~0.5 day for 2D) but a visible seam and upside-down art for anything
+  with a direction (stalactites, windows, trees). OK for abstract art only.
+- Blurred + darkened mirror: best of the cheap ones; reads as "out of focus", hides the seam. ~1 day; 7x7-13x13
+  taps over a 25% band of a 2732x2048 image: measure on the iPad (a two-pass separable blur at half resolution keeps
+  it ~1 ms).
+- Fade to theme colour: soft and safe, looks like a vignette; good for sky themes, dull in detailed ones. ~0.5 day.
+- Stretched end rows: smeared art; poor for pixel art, fine for clouds/sky. Not recommended.
+- Fade to black: keep for low-camera areas only; as a general fill it darkens the course.
+- All post-pass variants need: the real art edge (read from the background layer's draw rather than computed from
+  the Switch's window), animated / moving backgrounds (autoscroll, SMW castle lava light) are fine since the pass
+  runs each frame, a later-drawn background layer (NSMBU middle layers, SMW extra layers) is missed, Vulkan port of
+  the shader.
+
+## The setting (feat/bg-fill-setting, from integration/ipad-test-7, 2026-12-18)
+Screen & Sound > Background fill (shown only while Wide view is on): Repeat (default) / Zoomed / Mirrored; ini
+bg_fill = repeat|zoom|mirror; RECOMP_BG_FILL=<same> overrides it (tests). Read each frame: a change in the menu
+applies at once (checked: Repeat -> Zoomed -> Mirrored from the menu mid-course, sw_* shots).
+- Applies only in course play (and test play) with the course style M1 / M3 / MW (header +0xf1, 0x10 into the
+  course copy), never in a low-camera area (its fade stays), never on the title. NSMBU and 3D World: untouched
+  (their 3D backgrounds don't repeat). Metal only; Vulkan never asks (widescreen_bg_fill isn't called there) =
+  Repeat.
+- Renderer: the background pass's rows are copied when it ends (only the rows the redraw reads) and drawn back as the
+  first draw of the next pass into the same target, so it costs no extra load / store of the 2688x1944 target (as a
+  pass of its own it cost ~1 ms). Frame GPU time at 2752x2064 (SMW underground, walking): Repeat 14.9, Zoomed 14.2,
+  Mirrored 14.9 ms (within the run-to-run noise).
+- Blurred mirror: left out. A 5 x 5 bilinear-tap blur cost ~0.5 ms more and turned the art's small sprites
+  (SMW cave sparkles) into dotted grids; a clean blur needs a separable two-pass blur (two more passes and code).
+
+### Zoomed: what's rough
+- Scrolling speed: the background is scaled after it's drawn, so its motion is scaled too: it scrolls x1.33 (at
+  4:3) faster against the course than on the Switch (parallax looks stronger). Not cheap to fix as a post-pass (only
+  12.5% margin each side to shift into); the real fix scales each background layer's tile size but not its scroll
+  offset, in the game's background drawing (RE needed).
+- Cropped sides: 12.5% of the background's width each side at 4:3 (the art tiles sideways, so nothing important).
+- Pixel evenness: the image is scaled by 1.33 with nearest sampling after the game's own upscale (one game pixel
+  ~7 screen pixels at 2752 wide), so pixel widths vary by one screen pixel (7 or 8); hard to see on the iPad.
+- The window is worked out from the Switch's view (bottom / top / centred), not read from the art: art that reaches
+  past the Switch's window is cut (zoomed) or replaced (mirrored) all the same.

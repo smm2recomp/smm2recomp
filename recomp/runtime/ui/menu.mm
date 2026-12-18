@@ -860,6 +860,17 @@ static void tab_screen(void) {
                    "and the Course Maker stay 16:9. Areas smaller than the view get bars on that side only. Picture "
                    "fit (Zoom / Fill) doesn't apply while it's showing. Always 16:9 in online multiplayer (every "
                    "player must see the same course) and in recordings, replays and the benchmark.");
+        if (g_settings.native_view) {  // (games/smm2/native_view.c widescreen_bg_fill; ini bg_fill; hidden while off)
+            const char *fills[] = {"Repeat", "Zoomed", "Mirrored"};
+            opt_hint("Wide view: what fills the rows past a flat background's art.");
+            opt_choice("Background fill", &g_settings.bg_fill, fills, N_BGFILL, BGFILL_REPEAT,
+                       "Super Mario Bros., Super Mario Bros. 3 and Super Mario World backgrounds are drawn for the "
+                       "Switch's 16:9 view, so the extra rows Wide view shows above or below them repeat the art. "
+                       "Repeat: as the game draws it. Zoomed: the background enlarged to the picture's height (its "
+                       "sides cut off a little; it scrolls a bit faster against the course). Mirrored: the art "
+                       "mirrored at its edge. Areas that stop low keep their fade to black; New Super Mario Bros. U and Super Mario 3D "
+                       "World backgrounds aren't changed.");
+        }
     }
     opt_hint("The on-screen controller goes into the bars when they're big enough.");
     opt_toggle("Touch controls in the bars", &g_settings.touch_in_bars, true,

@@ -34,6 +34,11 @@ enum { CHAOS_LETTERS_OFF = 0, CHAOS_LETTERS_EXPLORED = 1, CHAOS_LETTERS_MAP = 2 
 // the game picks its text language from it, as it would from the Switch's own system setting. LANG_AUTO follows the
 // host locale ($LC_ALL / $LC_MESSAGES / $LANG); the rest are the codes of the languages the game has text for.
 enum { LANG_AUTO = 0, N_LANGUAGES = 12 };
+// Wide view, flat 2D backgrounds (SMB1 / SMB3 / SMW): the rows past the art the Switch's 216-row view shows
+// (games/smm2/native_view.c widescreen_bg_fill, runtime/nvn/renderer.m bgfill_*): the art repeated (the game's own
+// drawing), the background zoomed to fill the height, or mirrored at the art's edge
+enum { BGFILL_REPEAT = 0, BGFILL_ZOOM = 1, BGFILL_MIRROR = 2, N_BGFILL = 3 };
+extern const char *const g_bgfill_keys[N_BGFILL];  // the ini's values: "repeat", "zoom", "mirror"
 extern const char *const g_language_codes[N_LANGUAGES];  // what the game is told: "ja", "en-US", "es", ...
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ..., "Spanish")
 
@@ -44,6 +49,7 @@ typedef struct {
     bool touch_in_bars;  // the on-screen controller goes into the bars beside the picture when they're big enough
     bool native_view;    // (experimental, off by default) the game's own view in the screen's shape instead of a 16:9
                          // picture: SMM2's games/smm2/native_view.c (Display tab, ini native_view)
+    int bg_fill;         // BGFILL_*: Wide view's rows past a flat 2D background's art (ini bg_fill: repeat / zoom / mirror)
     int res_mode;        // RES_MATCH, 1..4 (N x the Switch's 1080p), RES_DYNAMIC, RES_Q75/50/25 (share of the display)
     int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (MetalFX: macOS, FSR 1: Windows)
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window

@@ -78,9 +78,25 @@ static _Atomic bool g_maker;  // (the scene is the Course Maker)
 static _Atomic bool g_play;   // (course play or test play: its HUD goes to the image's corners)
 static _Atomic bool g_title;  // (the title screen: its course's HUD goes to the image's top corners)
 static _Atomic float g_band;  // (a low-camera area's band above the Switch's view: its lower edge, share of the image from its top; 0 none)
+static _Atomic float g_fill_t, g_fill_b = 1;  // (the Switch's 216-row window in the image: shares from its top)
+static _Atomic bool g_fill_ok;                // (a flat 2D background in course play, not a low-camera area)
+static bool s_flat;                           // (area_size: the course's style draws a flat 2D background)
 static bool s_play, s_title;  // (scene_allows: the scene is course play or test play / the title)
 
 static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
+
+// Background fill (Screen & Sound > Background fill, ini bg_fill; RECOMP_BG_FILL=repeat|zoom|mirror overrides it
+// for tests): read each frame, so a change applies at once
+static int fill_mode(void) {
+    static int forced = -2;
+    if (forced == -2) {
+        const char *e = getenv("RECOMP_BG_FILL");
+        forced = -1;
+        for (int i = 0; e && *e && i < N_BGFILL; i++) if (!strcmp(e, g_bgfill_keys[i])) forced = i;
+    }
+    int m = forced >= 0 ? forced : g_settings.bg_fill;
+    return m >= 0 && m < N_BGFILL ? m : BGFILL_REPEAT;
+}
 
 bool game_native_view_supported(void) { return true; }
 
@@ -146,6 +162,7 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low, 
     float l = f32_at(r + 4), b = f32_at(r + 8), rt = f32_at(r + 0xc), t = f32_at(r + 0x10);
     if (!(rt - l > 0 && t - b > 0)) return false;
     *w = rt - l, *h = t - b, *bottom = b, *low = false, *head = 0;
+    s_flat = false;
     // (horizontal, boundary type != 0: from the course's copies at +0x40 / +0x48 whose header has this area's right and
     // top, else from +0x28's. +0x28's type isn't the course's in play: the game sets it to 0 some 12 frames into a
     // low-camera course [obs: a low-camera course booted into play, 2026-12-17], and after a low-camera title course
@@ -158,6 +175,15 @@ static bool area_size(uint64_t H, float *w, float *h, float *bottom, bool *low, 
         if (!hd || !readable(hd, 0x2dee0)) continue;
         if (k < 2 && ((float)g32(hd + 8) != rt || (float)g32(hd + 0xc) != t)) continue;
         *low = g8(hd + 3) == 0 && g8(hd + 2) != 0, *head = hd;
+        // (the course header's game style, at +0xf1 of the header that starts 0x10 into the copy: "M1", "M3", "MW"
+        // draw a flat 2D background; "WU" and "3W" a 3D one, which a taller view widens into more scene, no repeat)
+        uint64_t st = file + 0x10 + 0xf1;
+        s_flat = g8(st) == 'M' && (g8(st + 1) == '1' || g8(st + 1) == '3' || g8(st + 1) == 'W');
+        if (env_int("RECOMP_NATIVE_VIEW_LOG", 0)) {
+            static uint16_t last;
+            uint16_t sv = (uint16_t)(g8(st) | g8(st + 1) << 8);
+            if (sv != last) last = sv, LOG("[view] course style %c%c%s\n", g8(st), g8(st + 1), s_flat ? " (flat background)" : "");
+        }
         break;
     }
     return true;
@@ -244,6 +270,26 @@ void game_view_tick(void) {
         }
     }
     atomic_store(&g_band, band);
+    {   // (Background fill) The rows past the art: a flat 2D background is drawn for the Switch's 216-row view and
+        // wraps, so a taller view shows its other end again [obs: SMW underground / castle / ghost house / forest at
+        // 4:3, 2026-12-18]. The Switch's window in our view: at the area's bottom or top when ours is clamped there
+        // (so is the Switch's), else centred. (Not in a low-camera area: its band keeps the fade.)
+        float ft = 0, fb = 1;
+        uint64_t V = on && !low && s_flat && H ? ptr_at(H + 0x88) : 0;
+        if (V && readable(V + 0xc, 16) && ah > 0) {
+            float vb = f32_at(V + 0x10), vt = f32_at(V + 0x18), at = ab + ah;
+            if (vt - vb > BASE_H + 1 && ah >= BASE_H) {
+                float sb = vb <= ab + 0.5f ? ab : vt >= at - 0.5f ? at - BASE_H : (vb + vt - BASE_H) * 0.5f;
+                sb = fminf(fmaxf(sb, ab), at - BASE_H);
+                ft = fminf(1, fmaxf(0, (vt - (sb + BASE_H)) / (vt - vb))), fb = 1 - fminf(1, fmaxf(0, (sb - vb) / (vt - vb)));
+            }
+        }
+        atomic_store(&g_fill_t, ft), atomic_store(&g_fill_b, fb);
+        atomic_store(&g_fill_ok, on && !low && s_flat && s_play && band == 0 && (ft > 0.001f || fb < 0.999f));
+        if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && renderer_present_count() % 50 == 0)
+            LOG("[view] fill window %.3f-%.3f%s%s%s\n", (double)ft, (double)fb, s_flat ? " flat" : "", low ? " low" : "",
+                s_play ? " play" : "");
+    }
     if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
         uint64_t V = ptr_at(H + 0x88);
         if (V && readable(V + 0x0c, 16))
@@ -369,6 +415,23 @@ double widescreen_shape(double window_shape) {
     (void)window_shape;
     float w = atomic_load(&g_w), h = atomic_load(&g_h);
     return h > 0 ? (w / h) / (16.0 / 9.0) : 1.0;
+}
+
+// Background fill, the renderers' side: once a frame, at the first draw into a reshaped target (the 2D styles'
+// background pass: course tiles, Mario and layouts come in later passes [obs: per-pass draws, SMB1 / SMB3 / SMW,
+// 2026-12-17]); true: redraw that pass's image at its end, u = {window top, window bottom (shares of the image's
+// height from its top), BGFILL_* mode, 0}. A renderer without the redraw (Vulkan for now) never asks: Repeat.
+bool widescreen_bg_fill(float u[4]) {
+    static uint64_t done = ~0ull;
+    int m = fill_mode();
+    if (m == BGFILL_REPEAT || !atomic_load(&g_on) || !atomic_load(&g_fill_ok)) return false;
+    uint64_t f = renderer_present_count();
+    if (f == done) return false;
+    done = f;
+    float t = atomic_load(&g_fill_t), b = atomic_load(&g_fill_b);
+    if (b - t < 0.2f) return false;
+    u[0] = t, u[1] = b, u[2] = (float)m, u[3] = 0;
+    return true;
 }
 
 // A low-camera area's band - the rows above the Switch's view (its line: the area's bottom + LOW_CAMERA_H), where a

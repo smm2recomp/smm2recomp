@@ -191,11 +191,18 @@ static uint64_t dbg_pass_addr;
 static id<MTLTexture> view_texture(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render,
                                    id<MTLBlitCommandEncoder> blit);
 static void band_fade_end(void);
+static void bgfill_end(void *ended);
+static void bgfill_mark(void);
+static bool bgfill_before(MTLRenderPassDescriptor *rp);
+static void bgfill_after(void);
+static id<MTLTexture> bgfill_cur;  // (the current pass's first colour target)
 static void end_pass(void) {
     if (enc) {
         band_fade_end();  // (a low-camera area's band: games/smm2/native_view.c)
         [enc endEncoding];
+        void *ended = (__bridge void *)enc;
         enc = nil;
+        bgfill_end(ended);  // (Background fill: games/smm2/native_view.c widescreen_bg_fill)
         static int no_pass_png = -1;  // LARECOMP_DEBUG_NO_PASSES=1: the debug frame's log without its pass images
         if (no_pass_png < 0) no_pass_png = getenv("LARECOMP_DEBUG_NO_PASSES") != NULL;
         if (g_debug_frame && !no_pass_png && st.rt.ncolor && st.rt.color[0] && st.rt.color[0]->backend) {
@@ -559,6 +566,7 @@ static void begin_pass(void) {
         if (rt_dropped(i)) continue;
         id<MTLTexture> tex = view_texture(t, &st.rt.cview[i], st.rt.has_cview[i], true, nil);
         rp.colorAttachments[i].texture = tex;
+        if (i == 0) bgfill_cur = tex;
         if (i == 0 && g_debug_frame) { dbg_pass_tex = tex; dbg_pass_addr = t->addr; }
         // 3D target: the view's layer is a depth slice (SMM2 fills its colour-correction LUT one slice per target)
         if (tex.textureType == MTLTextureType3D && st.rt.has_cview[i] && (st.rt.cview[i].setmask & 2)) {
@@ -607,8 +615,10 @@ static void begin_pass(void) {
     static int chunk = -1;
     if (chunk < 0) { const char *e = ENV("LARECOMP_CHUNK_PASSES"); chunk = e ? atoi(e) : 8; }
     if (chunk > 0 && cmdbuf && ++g_passes_in_cb >= chunk) renderer_submit();
+    bool fill = bgfill_before(rp);  // (Background fill: the course's pass starts with the background's redraw)
     enc = [cb() renderCommandEncoderWithDescriptor:rp];
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
+    if (fill) bgfill_after();
     stat_passes++;
 }
 
@@ -880,6 +890,157 @@ static void band_fade_end(void) {  // (end_pass: enc still open)
     [enc setScissorRect:(MTLScissorRect){0, 0, (NSUInteger)band_b[3], (NSUInteger)band_b[2]}];
     [enc setFragmentBytes:band_b length:16 atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+}
+
+
+// Background fill (games/smm2/native_view.c widescreen_bg_fill, Screen & Sound > Background fill): the pass marked at
+// the frame's first draw into a reshaped target - a flat 2D background's own pass - is copied when it ends, and the
+// next pass into that target (the course's) starts by drawing the copy back: Zoomed, the Switch's 216-row window of
+// the art scaled to the image's height (the same factor across, centred: the sides are cut); Mirrored, the rows past
+// the window mirrored at its edges (only those rows are drawn). Drawn as that pass's first draw it costs no load /
+// store of the target of its own (a pass of its own cost ~1 ms a frame at 2688x1944 on an M-series Mac); when the
+// next pass is into another target, or clears it, it gets one (bgfill_before). (A blurred mirror was tried: 5 x 5
+// bilinear taps cost ~0.5 ms more and left the art's small sprites as dotted grids; a clean blur needs passes of its
+// own - left out.)
+static const char *bgfill_src =
+    "#include <metal_stdlib>\nusing namespace metal;\n"
+    "struct V { float4 pos [[position]]; };\n"
+    "vertex V vs(uint vid [[vertex_id]]) {\n"
+    "  float2 p = float2((vid << 1) & 2, vid & 2); V o; o.pos = float4(p * 2.0 - 1.0, 0, 1); return o; }\n"
+    "float4 rd(texture2d<float> t, float2 sz, float2 uv) {\n"
+    "  uint2 p = uint2(clamp(uv * sz, float2(0), sz - 1.0)); return t.read(p); }\n"
+    "float mir(float v, float t, float b) { if (v < t) v = t + (t - v); if (v > b) v = b - (v - b); return clamp(v, t, b); }\n"
+    // u: x the window's top, y its bottom (shares of the height from the top), z the mode; sz: width, height
+    "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], constant float4 &u [[buffer(0)]],\n"
+    "                   constant float4 &sz4 [[buffer(1)]]) {\n"
+    "  float2 sz = sz4.xy, uv = in.pos.xy / sz; float tp = u.x, bt = u.y, k = bt - tp; int m = int(u.z);\n"
+    "  if (m == 1) return rd(t, sz, float2(0.5 + (uv.x - 0.5) * k, tp + uv.y * k));\n"
+    "  return rd(t, sz, float2(uv.x, mir(uv.y, tp, bt))); }\n";
+static id<MTLTexture> bgfill_tex, bgfill_copy, bgfill_pending;
+static __unsafe_unretained id<MTLRenderCommandEncoder> bgfill_enc;
+static float bgfill_u[4];
+static id<MTLFunction> bgfill_vf, bgfill_ff;
+static void bgfill_mark(void) {
+    extern bool widescreen_bg_fill(float u[4]);
+    float u[4];
+    if (!enc || !bgfill_cur || bgfill_pending || !widescreen_bg_fill(u)) return;
+    bgfill_enc = enc, bgfill_tex = bgfill_cur;
+    memcpy(bgfill_u, u, sizeof u);
+}
+static id<MTLTexture> bgfill_base(id<MTLTexture> t) { return t.parentTexture ? t.parentTexture : t; }
+static void bgfill_end(void *ended) {  // (end_pass: the pass's encoder has just ended) copy what the redraw reads
+    if (!bgfill_enc || (__bridge void *)bgfill_enc != ended) return;
+    bgfill_enc = nil;
+    id<MTLTexture> t = bgfill_tex;
+    bgfill_tex = nil;
+    if (!t || t.textureType != MTLTextureType2D || t.sampleCount != 1 || t.mipmapLevelCount != 1) return;
+    static bool failed;
+    if (failed) return;
+    if (!bgfill_vf) {
+        NSError *err;
+        id<MTLLibrary> lib = TIMED_COMPILE([dev newLibraryWithSource:@(bgfill_src) options:nil error:&err]);
+        if (!lib) { LOG("[metal] background fill shader: %s\n", err.localizedDescription.UTF8String); failed = true; return; }
+        bgfill_vf = [lib newFunctionWithName:@"vs"], bgfill_ff = [lib newFunctionWithName:@"fs"];
+    }
+    if (!bgfill_copy || bgfill_copy.width != t.width || bgfill_copy.height != t.height || bgfill_copy.pixelFormat != t.pixelFormat) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:t.pixelFormat width:t.width
+                                                                                    height:t.height mipmapped:NO];
+        d.usage = MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        bgfill_copy = [dev newTextureWithDescriptor:d];
+    }
+    int m = (int)bgfill_u[2];
+    NSUInteger W = t.width, H = t.height;
+    NSUInteger top = (NSUInteger)fmaxf(0, ceilf(bgfill_u[0] * H)), bot = (NSUInteger)fminf(H, floorf(bgfill_u[1] * H));
+    if (bot <= top) return;
+    // (only the rows the redraw reads: the window for Zoomed; for Mirrored its strips as tall as the bands past it)
+    NSUInteger reach = 2, rows[2][2] = {{top, bot}, {bot, bot}};
+    if (m != 1) {
+        rows[0][0] = top, rows[0][1] = MIN(bot, top + top + reach);
+        rows[1][0] = MAX(rows[0][1], bot > (H - bot) + reach ? bot - (H - bot) - reach : top), rows[1][1] = bot;
+    }
+    id<MTLBlitCommandEncoder> b = [cb() blitCommandEncoder];
+    for (int k = 0; k < 2; k++)
+        if (rows[k][1] > rows[k][0])
+            [b copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, rows[k][0], 0)
+                    sourceSize:MTLSizeMake(W, rows[k][1] - rows[k][0], 1) toTexture:bgfill_copy destinationSlice:0
+              destinationLevel:0 destinationOrigin:MTLOriginMake(0, rows[k][0], 0)];
+    [b endEncoding];
+    bgfill_pending = t;
+}
+// The redraw into e (a pass whose first colour target is the background's), before anything else is drawn in it
+static void bgfill_draw(id<MTLRenderCommandEncoder> e, MTLRenderPipelineDescriptor *pd) {
+    id<MTLTexture> t = bgfill_pending;
+    pd.vertexFunction = bgfill_vf, pd.fragmentFunction = bgfill_ff;
+    for (int i = 0; i < 8; i++) pd.colorAttachments[i].writeMask = i ? MTLColorWriteMaskNone : MTLColorWriteMaskAll;
+    NSString *key = [NSString stringWithFormat:@"bgfill %lu %lu %lu %lu %lu", (unsigned long)pd.colorAttachments[0].pixelFormat,
+                     (unsigned long)pd.colorAttachments[1].pixelFormat, (unsigned long)pd.depthAttachmentPixelFormat,
+                     (unsigned long)pd.stencilAttachmentPixelFormat, (unsigned long)pd.rasterSampleCount];
+    id<MTLRenderPipelineState> pipe = cache[key];
+    if (!pipe) {
+        NSError *err;
+        pipe = TIMED_COMPILE([dev newRenderPipelineStateWithDescriptor:pd error:&err]);
+        if (!pipe) { LOG("[metal] background fill pipeline: %s\n", err.localizedDescription.UTF8String); return; }
+        cache[key] = pipe;
+    }
+    static id<MTLDepthStencilState> dss;
+    if (!dss) {
+        MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
+        dd.depthCompareFunction = MTLCompareFunctionAlways;
+        dd.depthWriteEnabled = NO;
+        dss = [dev newDepthStencilStateWithDescriptor:dd];
+    }
+    int m = (int)bgfill_u[2];
+    NSUInteger W = t.width, H = t.height;
+    NSUInteger top = (NSUInteger)fmaxf(0, ceilf(bgfill_u[0] * H)), bot = (NSUInteger)fminf(H, floorf(bgfill_u[1] * H));
+    [e setRenderPipelineState:pipe];
+    [e setDepthStencilState:dss];
+    [e setCullMode:MTLCullModeNone];
+    [e setViewport:(MTLViewport){0, 0, (double)W, (double)H, 0, 1}];
+    float sz[4] = {(float)W, (float)H, 0, 0};
+    [e setFragmentTexture:bgfill_copy atIndex:0];
+    [e setFragmentBytes:bgfill_u length:16 atIndex:0];
+    [e setFragmentBytes:sz length:16 atIndex:1];
+    if (m == 1) {
+        [e setScissorRect:(MTLScissorRect){0, 0, W, H}];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    } else {  // (only the rows past the window)
+        if (top > 0) {
+            [e setScissorRect:(MTLScissorRect){0, 0, W, top}];
+            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        }
+        if (bot < H) {
+            [e setScissorRect:(MTLScissorRect){0, bot, W, H - bot}];
+            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        }
+    }
+    [e setScissorRect:(MTLScissorRect){0, 0, W, H}];  // (the game's draws set their own)
+}
+// begin_pass, before its encoder is made: a pass into another target, or one that clears it, gets the redraw in a
+// pass of its own first (true: the new pass draws it - its first target is the background's and is loaded)
+static bool bgfill_before(MTLRenderPassDescriptor *rp) {
+    if (!bgfill_pending) return false;
+    id<MTLTexture> nt = rp.colorAttachments[0].texture;
+    if (nt && bgfill_base(nt) == bgfill_base(bgfill_pending) && nt.width == bgfill_pending.width &&
+        nt.height == bgfill_pending.height && rp.colorAttachments[0].loadAction == MTLLoadActionLoad)
+        return true;
+    MTLRenderPassDescriptor *own = [MTLRenderPassDescriptor renderPassDescriptor];
+    own.colorAttachments[0].texture = bgfill_pending;
+    own.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    own.colorAttachments[0].storeAction = MTLStoreActionStore;
+    MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+    pd.colorAttachments[0].pixelFormat = bgfill_pending.pixelFormat;
+    id<MTLRenderCommandEncoder> e = [cb() renderCommandEncoderWithDescriptor:own];
+    bgfill_draw(e, pd);
+    [e endEncoding];
+    bgfill_pending = nil;
+    return false;
+}
+static void bgfill_after(void) {  // (begin_pass: its encoder made, bgfill_before said true)
+    MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+    attachment_formats(pd);
+    bgfill_draw(enc, pd);
+    bgfill_pending = nil;
 }
 
 // ------------------------------------------------------------------ shaders (debug dump)
@@ -3354,6 +3515,7 @@ static void draw(CmdRec *r, bool indexed) {
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0]) {  // (games/smm2/native_view.c)
         extern bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]);
         float band[2];
+        bgfill_mark();  // (the frame's first draw into a reshaped target: its pass is the 2D background's)
         if (widescreen_band_fade(g_cur_vs_hash, g_cur_fs_hash, band)) {  // (now, before this draw: its state is set after)
             band_mark(band);
             band_fade_end();
