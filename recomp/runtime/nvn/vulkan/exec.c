@@ -3619,7 +3619,9 @@ static void draw_(CmdRec *r, bool indexed) {
         if (n) memcpy(ub0, (const void *)(uintptr_t)u0.addr, n);
         float bfx, bfy;
         box_factors(&bfx, &bfy);
-        int mode = reads_reshaped ? 0 : widescreen_box_ui(g_cur_vs_hash, g_cur_fs_hash, n ? ub0 : NULL, n, bfx, bfy);
+        extern int widescreen_box_scene_pane(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy);
+        int mode = reads_reshaped ? widescreen_box_scene_pane(g_cur_vs_hash, g_cur_fs_hash, n ? ub0 : NULL, n, bfx, bfy)
+                                  : widescreen_box_ui(g_cur_vs_hash, g_cur_fs_hash, n ? ub0 : NULL, n, bfx, bfy);
         if (mode) box_16_9();
         if (mode == 2) {  // the vertex set again, with the scaled projection
             box_proj = true;

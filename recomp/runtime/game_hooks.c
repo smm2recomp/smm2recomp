@@ -165,6 +165,12 @@ WEAK double widescreen_shape(double window_shape) { return window_shape; }  // (
 WEAK bool widescreen_box_draw(uint64_t vs_hash, uint64_t fs_hash) { (void)vs_hash, (void)fs_hash; return false; }
 // (0 not boxed, 1 into the 16:9 box by the viewport, 2 the draw's projection in its uniform buffer 0 - the snapshot
 // the draw uses - was scaled by fx, fy into the box: drawn with the whole target's viewport)
+// (a draw into a reshaped target that samples a reshaped texture: 2 if the game moved it into the 16:9 box by its
+// projection, with its texture coordinates into that texture mapped to match; 0 to keep the whole image)
+WEAK int widescreen_box_scene_pane(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
+    (void)vs_hash, (void)fs_hash, (void)ub0, (void)ub0_size, (void)fx, (void)fy;
+    return 0;
+}
 WEAK int widescreen_box_ui(uint64_t vs_hash, uint64_t fs_hash, float *ub0, uint64_t ub0_size, float fx, float fy) {
     (void)ub0, (void)ub0_size, (void)fx, (void)fy;
     return widescreen_box_draw(vs_hash, fs_hash) ? 1 : 0;
