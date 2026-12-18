@@ -152,6 +152,23 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     every frame, so hud_anchor's menu rule (each side of a pane to its side) applies to the whole results screen.
     Not fixed (separate item).
   set_queue.py now takes PASSED= / LIVES= (PASSED=7: the next clear ends an 8-course 100 Mario run).
+  - 4:3 white fringe under "COURSE CLEAR!" (2026-12-18, ~90 min box, NOT fixed; all experiments reverted). It is the
+    same in every 72fce086 run, frame for frame (white offset bits under C, S, E, A, !), and absent with Wide view off
+    and before 72fce086 (text on the whole image). Ruled out, each with no pixel change at 6800-6840 (E1..E6 runs,
+    data/build/na/E*_43_*.png): (a) vs 8add2a357e13b02b, a plain-target draw reading the reshaped scene (a 3D mesh
+    with screen-projected UVs, not a strip copy); (b) copy_texture of a reshaped image into a plain one (never
+    happens there: no log hit); (c) the text composite's capture texture coordinates (fs a953 = t1*(1-a0) + t0*a0,
+    alpha max; t0 by nn::ui2d texture projection, rows u[72..79], flag u[137], capture rect u[132..135] = 1024x180
+    at -512,90; scaling them into the box changed nothing); (d) render resolution (same at 2752x2064, scale
+    1.4x1.8); (e) RECOMP_NATIVE_VIEW_BOXMODE=1 (viewport boxing for every UI draw). MSL of the programs:
+    LARECOMP_SAVE_MSL=1 plus a temporary hash-named dump (data/build/msl/h_<vs>_<fs>.metal, kept). Next suspects: the
+    7fa5 glyph draws (fs c9ee00d78a0873ea / dc2faa3b45ad597b, two projections 1.391 and 1.545 in one frame) that
+    draw into the reshaped scene beside the composite, and what fills a953's t1 (a 1920x1080 plain target):
+    RECOMP_DUMP_TEX=<frame> (data/build/tex_06820_*.png) shows the 1920x1080 f0x25 images already holding the fringe.
+  - 21:9 (item 2): the quick try (boxing a953 with its capture coordinates mapped into the box) had no effect, as
+    above; the 21:9 exception (text on the whole image) stays.
+  - Not checked yet (time box): game over, 100 Mario run clear / Super Expert, world clear, Endless results, test
+    play, Course World. (The 100 Mario clear runs here are on Course World-type courses from the local server.)
 
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
