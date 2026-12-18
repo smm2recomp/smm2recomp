@@ -225,6 +225,29 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     camera" from frame 6978: the scene has no course camera (CAMERAS pointer), so the native view is off there.
     Filling it would mean widening that scene's own camera - a separate item, not a regression.
 
+## Round iris-toad (2026-12-18, worktree worktrees/iris-toad, branch fix/iris-toad from fc868162)
+- (1) 100 Mario Toad / Peach ending, Wide view: NOT done (report only). It is not the game's scene: it is the
+  mod's own SMM1 scene (mods/smm1/ending.c + rescue.c), drawn by the layout rasteriser into one fixed 1280 x 720
+  RGBA overlay (flow.c W / H, worker double buffers) that runtime/ui/menu.mm game_overlay_draw fits into the window
+  as 16:9 with black around it. So there is no game camera to widen ("16:9 no camera" is just SMM2's hidden frame).
+  Filling it needs: flow.c images of a per-frame width (buffers at the widest size, the worker rastering at the
+  job's width, lyt_raster's layout width 720 * A); rescue.c's VIEW_W / VIEW_H from the screen shape (camera clamp
+  still inside x 0-1152, y 0-432: fine up to 21:9 / 4:3), every +-640 / 0..720 band, sky tile and the WU gradient
+  rows rescaled (draw_sky2d, band, draw_sky_wu, the theme view), fade_quad and the balloon anchor; menu.mm placing
+  it over the game's image (touch-control insets) rather than the whole window; the credits half stays 16:9.
+  Estimate 2-3 h plus checks on 4 styles x sky kinds x 3 shapes; touches the overlay path every flow screen uses.
+- (2) 21:9 iris near an area's edge: FIXED. Hooks at the fade's Out / In entry (mods/native_view.py
+  0x192f1a0 / 0x192f5a0, sub sp; game library regenerated: GAMELIB_ID 608304bca44f2c4b). Logged the controller:
+  the In position is (Mario - view centre) * 1280 / w in x, i.e. already over the whole wide image (21:9 pipe exit,
+  view 0-504, Mario x 48 (player +0x230) -> -518.1), but the fade layout is boxed to the 16:9 middle, so it landed
+  at x / fx. native_view_after now multiplies x by the shape (w/h over 16:9) when wider than 16:9; y untouched
+  (dividing y by fy at 4:3 put the hole below the pipe: I1_pipe_m1_43_1; the game's y is already right there).
+  A value the hook wrote isn't scaled again (f5a0 runs every frame of the In). Sheets ~/smm-work/iris-toad-shots/T/
+  I0_* (before), I2_pipe_<style>_219_1 (after), I2_pipe_m1_43_1 (4:3 unchanged).
+  Build note: generated/ copied from the main checkout (cp -Rp, gen stamp 5e1a...) + build/smm2/obj, touch -r
+  runtime/cpu.h to main's so only main_681 recompiles; `make GAME=smm2 PY=../../../recomp/tools/venv/bin/python
+  DATA=../../../recomp/private/smm2 gen` then `make -s GAME=smm2 -j6 all`.
+
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
   ready as ~/smm-work/native-title/states/B-wip4.patch (verified: 3D World pipe wipe 4:3 / Duo / 21:9 matches setting

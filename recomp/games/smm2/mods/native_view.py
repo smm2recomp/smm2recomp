@@ -43,6 +43,11 @@ HOOK_POINTS = {
     0x162a4b4: (0x72A7FC68, 'perspective camera C: aspect 16:9'),
     0x162be0c: (0x72A7FC68, 'perspective camera D: aspect 16:9'),
     0x162c67c: (0x72A7FC68, 'perspective camera E: aspect 16:9'),
+    # The screen fade's circle (layout Cmn_Fade_00): its Out (main+0x192f1a0) and In (main+0x192f5a0) set the hole's
+    # pane N_Pos_00 to the fade controller's (x0) +0x294 / +0x2a0 (layout px). Hooked at their first instruction (sub
+    # sp): the host moves the x to the wide view's own centre.
+    0x192f1a0: (0xD10143FF, 'screen fade: the circle\'s Out position'),
+    0x192f5a0: (0xD10183FF, 'screen fade: the circle\'s In position'),
 }
 
 
