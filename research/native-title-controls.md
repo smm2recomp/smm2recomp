@@ -213,6 +213,11 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     before / after: same (clear/pause_219_before_after.png). Sheets: clear/results_219_quit_crop_before.png /
     _after.png, results_219_fixed.png, results_43_touch_after.png. (Checked and left: the clear's band copy also
     marks menu_up(); not the cause.)
+  - Super Expert (round 5): ok at 4:3 touch, Wide view on (clear/super_expert_43_touch_on.png): its clear and results
+    as Easy's, then the ending with Peach - the same 16:9 strip as the Easy ending (no course camera, Wide view off
+    there; see below). Reached with DIFF=super_expert PASSED=5 (set_queue.py now takes DIFF=) and
+    RECOMP_MOD_FLOW_TEST=3 after cards.sh's own =0. SMM2's own Endless results and the world clear: not reached
+    (SMM2 rules need the server's "runs" entries and 5 deaths; the world clear needs a Super World or Story save).
   - Endless results, world clear, Super Expert: not reached (set_queue.py edits only the easy run; Super Expert
     needs its own menu inputs). The ruleset-hundred game over goes straight back to the Endless menu.
   - 100 Mario ending (Toad / Peach castle scene after a run clear): a 16:9 strip with black above and below at 4:3,
