@@ -622,6 +622,12 @@ test-course-pack: build/test_course_pack
 	./build/test_course_pack
 .PHONY: test-hybrid test-online-setup test-supply-rules test-course-pack
 
+# The menu's iOS touch scrolling: rubber band, spring back, momentum (runtime/ui/scroll_bounce.h), no game files
+build/test_scroll_bounce: tools/test_scroll_bounce.c runtime/ui/scroll_bounce.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_scroll_bounce.c -lm
+test-scroll-bounce: build/test_scroll_bounce
+	./build/test_scroll_bounce
 # Audio > Mute in background: the target gain and its fade (runtime/services/bg_mute.h), no game files
 build/test_bg_mute: tools/test_bg_mute.c runtime/services/bg_mute.h
 	@mkdir -p build
@@ -754,4 +760,4 @@ build/test_shader_ahead: tools/test_shader_ahead.m runtime/nvn/shader_ahead.c ru
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
 
-.PHONY: all venv setup gen clean-gen run gen-objs runtime-objs test-tools test-buildsync test-framegen test-ui test-title-letters test-course-preload test-bg-mute smm2 run-smm2 package embed-server app ios-kit app-macos apk install push-data
+.PHONY: all venv setup gen clean-gen run gen-objs runtime-objs test-tools test-buildsync test-framegen test-ui test-scroll-bounce test-title-letters test-course-preload test-bg-mute smm2 run-smm2 package embed-server app ios-kit app-macos apk install push-data

@@ -20,6 +20,7 @@
 #include "theme_draw.h"
 #include "imgui_internal.h"  // (NavCursorVisible)
 #include "osk.h"
+#include "scroll_bounce.h"
 #ifdef __APPLE__
 #include "imgui_impl_metal.h"
 #else
@@ -1400,6 +1401,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), float
                 if (t.id != 8 && input_pad_order_active()) input_pad_order_request(PAD_ORDER_CANCEL);
                 ImGui::Spacing();
                 ImGui::BeginChild("##page", ImVec2(0, -bar_h), ImGuiChildFlags_None, ImGuiWindowFlags_NavFlattened);
+                menu_scroll_child();
                 // Down from the tab bar, pages that aren't option rows (Prelaunch, Controls): their first control
                 // (option-row pages: opt_focus_first)
                 if (down_from_tab && (t.id == -1 || t.id == 8)) {
@@ -1559,16 +1561,91 @@ static void game_overlay_draw(const uint8_t *img, int w, int h, bool full, uint6
 
 // Touch: a finger dragged up / down scrolls the page under it (ImGui scrolls with a wheel or the scrollbar only). Once
 // it has moved 14 px (at 1080 p) it's a drag, not a tap: the row it started on lets go without being pressed.
-static void touch_drag_scroll(ImGuiIO &io, float scale) {
+// On the iPhone / iPad (and LARECOMP_MENU_TOUCH=1 on a Mac, the mouse as the finger) the pages scroll as iOS's do
+// (scroll_bounce.h): a rubber band past the top and the bottom, a spring back, momentum after a flick. A page's child
+// window takes part by calling menu_scroll_child() right after its BeginChild; other windows (popups) scroll as before.
+static bool bounce_on() {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return true;
+#else
+    static const bool test = getenv("LARECOMP_MENU_TOUCH") != NULL;
+    return test;
+#endif
+}
+static double g_menu_build_ms;  // the last frame's menu, NewFrame to Render (CPU)
+static ScrollBounce g_sb;  // the page being dragged / flung (mode SB_IDLE: none)
+static ImGuiID g_sb_win;   // its window
+static ImGuiID g_sb_child[4];  // the pages' windows that called menu_scroll_child in the last frame
+static int g_sb_child_frame;
+
+void menu_scroll_child(void) {
+    ImGuiContext &g = *ImGui::GetCurrentContext();
+    ImGuiWindow *w = g.CurrentWindow;
+    if (g_sb_child_frame != g.FrameCount) g_sb_child_frame = g.FrameCount, memset(g_sb_child, 0, sizeof g_sb_child);
+    for (ImGuiID &c : g_sb_child)
+        if (!c || c == w->ID) { c = w->ID; break; }
+    if (g_sb.mode == SB_IDLE || w->ID != g_sb_win) return;
+    // past an edge: the page drawn moved by that much (ImGui's own scroll stays at the edge), its layout as before -
+    // the cursor's start and the work / content rects move with it, and Scroll the other way, so GetCursorPos and
+    // the sizes the page reads are those of the scroll at the edge (Begin clamps Scroll again on the next frame)
+    float sh = sb_shift(&g_sb);
+    if (sh == 0) return;
+    w->Scroll.y -= sh;
+    w->DC.CursorStartPos.y += sh, w->DC.CursorPos.y += sh, w->DC.CursorPosPrevLine.y += sh;
+    w->DC.CursorMaxPos.y += sh, w->DC.IdealMaxPos.y += sh;
+    w->ContentRegionRect.Min.y += sh, w->ContentRegionRect.Max.y += sh;
+    w->WorkRect.Min.y += sh, w->WorkRect.Max.y += sh;
+    w->ParentWorkRect.Min.y += sh, w->ParentWorkRect.Max.y += sh;
+}
+static bool scroll_child(ImGuiID id) {  // (it called menu_scroll_child on the frame before)
+    if (g_sb_child_frame < ImGui::GetFrameCount() - 1) return false;
+    for (ImGuiID c : g_sb_child)
+        if (c == id) return true;
+    return false;
+}
+static void bounce_stop(void) {
+    if (g_sb.mode == SB_IDLE) return;
+    if (ImGuiWindow *w = ImGui::FindWindowByID(g_sb_win)) ImGui::SetScrollY(w, sb_scroll(&g_sb));
+    g_sb.mode = SB_IDLE;
+}
+
+static void touch_drag_scroll(ImGuiIO &io, float scale, float dt) {
     static bool down, drag;
     static ImVec2 start, last;
     static ImGuiID win_id;
     ImGuiContext &g = *ImGui::GetCurrentContext();
-    if (io.MouseSource != ImGuiMouseSource_TouchScreen || !io.MouseDown[0]) { down = drag = false; return; }
+    const bool bounce = bounce_on();
+    if (g_sb.mode != SB_IDLE) {  // something else moves it, or it's gone: let go of it
+        ImGuiWindow *bw = ImGui::FindWindowByID(g_sb_win);
+        // (its page no longer drawn - another tab; a scroll asked for by the wheel, a field coming into view or the
+        // controller's cursor; the controller / keyboard taking over)
+        if (!bw || !scroll_child(g_sb_win) || bw->ScrollTarget.y < FLT_MAX || io.MouseWheel != 0 ||
+            (g.NavCursorVisible && g_sb.mode == SB_FLING))
+            g_sb.mode = SB_IDLE;
+    }
+    bool finger = io.MouseSource == ImGuiMouseSource_TouchScreen || bounce;
+    if (!finger || !io.MouseDown[0]) {
+        if (drag && g_sb.mode == SB_DRAG) sb_release(&g_sb);
+        down = drag = false;
+        if (g_sb.mode == SB_FLING) {
+            sb_step(&g_sb, dt);
+            if (ImGuiWindow *bw = ImGui::FindWindowByID(g_sb_win)) ImGui::SetScrollY(bw, sb_scroll(&g_sb));
+        }
+        return;
+    }
     if (!down) {
         down = true, drag = false, start = last = io.MousePos, win_id = 0;
         for (ImGuiWindow *w = g.HoveredWindow; w; w = w->ParentWindow)  // (the nearest window that scrolls)
             if (w->ScrollMax.y > 0) { win_id = w->ID; break; }
+        // a finger on a page still moving stops it where it is, and is no tap (iOS): it holds the page from here
+        if (bounce && g_sb.mode == SB_FLING && win_id == g_sb_win && sb_moving(&g_sb)) {
+            ImGui::SetKeyOwner(ImGuiKey_MouseLeft, ImGui::GetID("##touch_scroll"), ImGuiInputFlags_LockUntilRelease);
+            ImGuiWindow *w = ImGui::FindWindowByID(win_id);
+            sb_grab(&g_sb, w->Scroll.y, w->ScrollMax.y, w->InnerRect.GetHeight(), scale);
+            drag = true;
+        } else {
+            bounce_stop();
+        }
         return;
     }
     ImGuiWindow *w = win_id ? ImGui::FindWindowByID(win_id) : NULL;
@@ -1576,9 +1653,53 @@ static void touch_drag_scroll(ImGuiIO &io, float scale) {
     if (!drag && fabsf(io.MousePos.y - start.y) > 14 * scale) {
         drag = true;
         ImGui::ClearActiveID();  // (the press doesn't become a tap on release)
+        if (bounce && scroll_child(w->ID)) {
+            g_sb_win = w->ID;
+            sb_grab(&g_sb, w->Scroll.y, w->ScrollMax.y, w->InnerRect.GetHeight(), scale);
+        }
     }
-    if (drag) ImGui::SetScrollY(w, w->Scroll.y - (io.MousePos.y - last.y));
+    if (drag && g_sb.mode == SB_DRAG && w->ID == g_sb_win) {
+        sb_drag(&g_sb, io.MousePos.y - last.y, dt);
+        ImGui::SetScrollY(w, sb_scroll(&g_sb));
+    } else if (drag) {
+        ImGui::SetScrollY(w, w->Scroll.y - (io.MousePos.y - last.y));
+    }
     last = io.MousePos;
+}
+
+// Test hook (LARECOMP_MENU_DRAG, with LARECOMP_MENU_TOUCH=1): scripted finger strokes on the open menu, frames counted
+// from its opening. "f0,x0,y0,f1,x1,y1[,hold];..." (x, y: 0..1 of the window): down at (x0, y0) on frame f0, moved in
+// a straight line to (x1, y1) by frame f1, held there `hold` frames, then up. Each frame of a run logs the frame time
+// and the page's place ([menu-drag]); LARECOMP_MENU_DRAG_SHOTS=<printf pattern of the frame> saves every frame while a
+// stroke or its motion runs, on a fixed 1/60 s clock (the shots' own time would otherwise count as frame time).
+struct DragStroke { int f0, f1, hold; float x0, y0, x1, y1; };
+static std::vector<DragStroke> g_drag_test;
+static bool drag_test_frame(ImGuiIO &io, long f) {
+    static bool parsed;
+    if (!parsed) {
+        parsed = true;
+        const char *e = getenv("LARECOMP_MENU_DRAG");
+        for (const char *p = e; p && *p;) {
+            DragStroke d = {};
+            int n = sscanf(p, "%d,%f,%f,%d,%f,%f,%d", &d.f0, &d.x0, &d.y0, &d.f1, &d.x1, &d.y1, &d.hold);
+            if (n >= 6) g_drag_test.push_back(d);
+            p = strchr(p, ';');
+            if (p) p++;
+        }
+    }
+    bool busy = false;
+    for (const DragStroke &d : g_drag_test) {
+        if (f < d.f0 - 1 || f > d.f1 + d.hold + 1) continue;
+        busy = true;
+        float t = d.f1 > d.f0 ? fminf(fmaxf((float)(f - d.f0) / (d.f1 - d.f0), 0), 1) : 1;
+        float x = (d.x0 + (d.x1 - d.x0) * t) * io.DisplaySize.x, y = (d.y0 + (d.y1 - d.y0) * t) * io.DisplaySize.y;
+        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+        io.AddMousePosEvent(x, y);
+        // (the press a frame after the first move, as a finger's comes; up the frame after the hold)
+        if (f == d.f0) io.AddMouseButtonEvent(0, true);
+        if (f == d.f1 + d.hold + 1) io.AddMouseButtonEvent(0, false);
+    }
+    return busy;
 }
 
 static bool g_drew;  // the last menu_render drew (menu_redraw draws it again)
@@ -1685,6 +1806,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 #else
     ImGui_ImplVulkan_NewFrame();
 #endif
+    const uint64_t build_t0 = SDL_GetTicksNS();
     ImGui::NewFrame();
     if (ov_img) game_overlay_draw(ov_img, ov_w, ov_h, ov_full, ov_seq, io.DisplaySize);
 
@@ -1732,7 +1854,24 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::End();
     }
 
-    if (open) touch_drag_scroll(io, scale);
+    {   // (dt for the scroll's motion: the frame time, at most 1/20 s - a stall doesn't throw it; the drag test's
+        // shots on a fixed 1/60 s)
+        static long open_frames;
+        open_frames = open ? open_frames + 1 : 0;
+        static const bool drag_test = getenv("LARECOMP_MENU_DRAG") != NULL;
+        static const char *drag_shots = getenv("LARECOMP_MENU_DRAG_SHOTS");
+        bool stroke = drag_test && open && drag_test_frame(io, open_frames);
+        float dt = drag_shots ? 1.0f / 60 : fminf(io.DeltaTime, 1.0f / 20);
+        if (open) touch_drag_scroll(io, scale, dt);
+        if (drag_test && open && (stroke || g_sb.mode != SB_IDLE)) {
+            LOG("[menu-drag] frame %ld dt %.2f ms mode %d scroll %.1f shift %.1f v %.0f build %.2f ms\n", open_frames,
+                io.DeltaTime * 1000, g_sb.mode, sb_scroll(&g_sb), sb_shift(&g_sb), g_sb.v, g_menu_build_ms);
+            if (drag_shots) {
+                extern char g_window_shot_request[256];
+                snprintf(g_window_shot_request, sizeof g_window_shot_request, drag_shots, (int)open_frames);
+            }
+        }
+    }
     opt_touch(g_touch_ui, g_min_touch_px);
     if (open) {
         // dim the game behind the menu
@@ -1830,6 +1969,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 
     if (kbd) keyboard_draw(io, scale);
     ImGui::Render();
+    g_menu_build_ms = (SDL_GetTicksNS() - build_t0) / 1e6;  // (the drag test's log)
     g_drew = true;
     g_text_busy = open && ui_text_busy();
 #ifdef __APPLE__

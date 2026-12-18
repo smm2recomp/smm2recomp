@@ -77,6 +77,7 @@ void opt_begin(const char *id, float scale) {
     ImGuiID page = ImGui::GetID("##rows");
     if (page != g_page_id) g_page_id = page, g_help_id = 0;  // (another page: no description left open)
     ImGui::BeginChild("##rows", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NavFlattened);
+    menu_scroll_child();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, (g_touch ? 8 : 5) * scale));
 }
 

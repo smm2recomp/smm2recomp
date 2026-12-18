@@ -15,6 +15,8 @@
 #include <stddef.h>
 
 void opt_begin(const char *id, float scale);
+// (runtime/ui/menu.mm) right after a scrolling page's BeginChild: iOS's rubber band and momentum for it on a touch screen
+void menu_scroll_child(void);
 void opt_section(const char *title);
 // the next row's one-line hint (else the description's first sentence, when short) and its tag ("Restart": the change
 // needs the game restarted; "Next course"...), drawn in front of the hint
