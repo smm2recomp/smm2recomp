@@ -371,6 +371,24 @@ double widescreen_shape(double window_shape) {
     return h > 0 ? (w / h) / (16.0 / 9.0) : 1.0;
 }
 
+// 3D World's background is drawn into its own target, then into the play field by one 16:9 quad (+-228.25 x +-129,
+// vs 25c4..; its fragment program is the theme's: desert d62a.., castle 62a7..) placed behind the field and scaled
+// by the game, the same across and up, to the field camera's width there - its model matrix, uniform buffer 1 of the
+// vertex stage. In a taller view its height fell short of the view's: the top rows (36 of 288 at 4:3; the bottom's
+// under the ground) were the target's clear, black [obs: desert, castle, 2026-12-18; one such draw a frame]. Its
+// height column is scaled by the view's extra height (16:9 over the view's shape).
+bool widescreen_patch_ubo(uint64_t vs_hash, uint64_t fs_hash, int stage, int idx, float *u, uint64_t size) {
+    (void)fs_hash;
+    if (vs_hash != 0x25c497585c9b8f56ull || stage != 0 || idx != 1 || size < 48) return false;
+    if (!atomic_load(&g_on) || env_int("RECOMP_NATIVE_VIEW_NO_BG_QUAD", 0)) return false;
+    float w = atomic_load(&g_w), h = atomic_load(&g_h);
+    float k = h > 0 && w > 0 ? (16.0f / 9.0f) / (w / h) : 1.0f;
+    if (k <= 1.001f) return false;
+    if (u && fabsf(u[5]) < 0.9f * fabsf(u[0])) return false;  // (not scaled the same across and up: not that quad)
+    if (u) u[1] *= k, u[5] *= k, u[9] *= k;  // (rows of a 3x4: the y column)
+    return true;
+}
+
 // A low-camera area's band - the rows above the Switch's view (its line: the area's bottom + LOW_CAMERA_H), where a
 // 2D background repeats its top - fades to black, from clear at the line to black halfway to the image's top edge. It goes
 // over the finished scene, under the layouts: drawn into the image just before the frame's first layout draw (the HUD,

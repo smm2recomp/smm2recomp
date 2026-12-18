@@ -2630,6 +2630,8 @@ static void bind_cbufs(int stage, ShaderInfo *si) {
         if (g_replaying && stage < 2) data = rp_blend(stage, k, size, data);
         else if (g_rp_record && rp_open && stage < 2) rp_note(stage, k, size, data);
         uint64_t off = ring_alloc(data, size);  // snapshot, as later CPU writes must not leak in
+        extern bool widescreen_patch_ubo(uint64_t vs_hash, uint64_t fs_hash, int stage, int idx, float *u, uint64_t size);
+        if (stage < 2) widescreen_patch_ubo(g_cur_vs_hash, g_cur_fs_hash, stage, idx, (float *)((uint8_t *)ring.contents + off), size);
         if (stage == 0 && idx == 0) g_vs_ub0 = (float *)((uint8_t *)ring.contents + off), g_vs_ub0_size = size;
         if (stage == 0) [enc setVertexBuffer:ring offset:off atIndex:k];
         else [enc setFragmentBuffer:ring offset:off atIndex:k];

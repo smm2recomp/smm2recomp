@@ -225,6 +225,30 @@ Worktree: `worktrees/native-title` (from origin/main d56734bd). No merge / push 
     camera" from frame 6978: the scene has no course camera (CAMERAS pointer), so the native view is off there.
     Filling it would mean widening that scene's own camera - a separate item, not a regression.
 
+## Leftovers job (2026-12-18 evening, third helper): 1 3D World desert top strip -> 2 NSMBU castle band -> 3 SMM2
+Endless results / world clear with touch shown
+- Tooling: ~/smm-work/native-title/lshot.sh <tag> <course> [ENV=..] (copy of ~/smm-work/bg-fill/shot.sh for this
+  worktree: 1376x1032, NV=0 for Wide view off, TP=0 for touch hidden, SH2=0 standing shot only; shots to
+  ~/smm-work/native-title-shots/leftovers/). Courses c_t<theme>_<style>.dat copied from the bg-fill worktree's data
+  (theme 2 castle, 7 desert; mkcourse_nv.py). lsurvey.sh: the 3D World themes, fix on / off.
+- (1) desert strip: CAUSE. Not the background camera (an off-axis frustum on the bg layer camera, proj +0xb8 offset
+  y, moved the NSMBU background but nothing in 3D World). 3D World renders its background into its own target
+  (DTA[37] -> DTA[34], 1360x765, already the view's shape and full height), then draws it into the field
+  (DTA[38] 1600x900) with one 16:9 quad (vertices +-228.25 x +-129, vs 25c497585c9b8f56 / fs d62a3ec183b67ed4)
+  placed behind the field at z -737.7 and scaled by the game to the field camera's width there (uniform scale, ubo 1
+  of the vertex stage: sx 1.31493 at 4:3 vs 1.47254 at 16:9 = distance x aspect). In a taller view its height falls
+  short: the top 36 of 288 rows stay the target's clear (black); the bottom's gap is under the ground. Found with
+  LARECOMP_DEBUG_FRAME=690 + RECOMP_DUMP_TEX=690 (pass dumps) and a temporary full-ubo log. Desert shows it most (a
+  bright sky). The castle (t2) had the same black strip: same vs, its own fragment program (62a7d1be44bfb0d7), so the
+  hook matches the vertex program only (one such draw a frame in both), plus a check that the matrix scales x and y
+  alike. Survey of all ten 3D World themes before / after (leftovers/sheet_3dworld_themes_43_touch.png): desert and
+  castle fixed, underwater's thin seam line at the top gone, the rest unchanged. Before / after sheet:
+  leftovers/sheet_3dworld_castle_desert_43.png.
+  FIX: new renderer hook widescreen_patch_ubo (runtime/game_hooks.c weak false; renderer.m patches the ring copy,
+  vulkan/exec.c asks with u NULL first, then patches a copy - Vulkan untested); native_view.c scales that quad's y
+  column by (16/9) / (w/h) when > 1. Easy to undo: RECOMP_NATIVE_VIEW_NO_BG_QUAD=1 (tests) or drop the function.
+  The background now maps 1:1 from its target (as the target's own pass shows); before, its top rows were cut.
+
 ## Next (coordinator's queue, older notes)
 - (DONE, 33ec03fa) B (wipes as one item, score/time glyph origins never join a wipe, static panes keep last frame's anchor) is
   ready as ~/smm-work/native-title/states/B-wip4.patch (verified: 3D World pipe wipe 4:3 / Duo / 21:9 matches setting

@@ -2434,6 +2434,13 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
     if ((si->cbuf_dynamic & (1u << k)) && r.size) size = r.size > 0x10000 ? 0x10000 : r.size;
     if (size > r.size && r.size) size = r.size;
     if (size < 16) size = 16;
+    extern bool widescreen_patch_ubo(uint64_t vs_hash, uint64_t fs_hash, int stage, int idx, float *u, uint64_t size);
+    if (stage < 2 && size <= 0x1000 && widescreen_patch_ubo(g_cur_vs_hash, g_cur_fs_hash, stage, idx, NULL, size)) {
+        // (the native view changes it: a copy of the draw's own)
+        static float u[0x1000 / 4];
+        memcpy(u, (const void *)(uintptr_t)r.addr, size);
+        if (widescreen_patch_ubo(g_cur_vs_hash, g_cur_fs_hash, stage, idx, u, size)) return ubo_span(vk_transient_copy(u, size, 256), size);
+    }
     // snapshot: later CPU writes must not leak in. Shared by the draws of one submission binding the same range:
     // within a command list nothing writes guest memory (no inline UpdateUniformBuffer: that writes through below
     // and drops the shared copies).
