@@ -22,6 +22,7 @@ Settings g_settings = {
     .fullscreen = false,
     .screen_fit = FIT_FIT,
     .touch_in_bars = true,
+    .bg_fill = BGFILL_ZOOM,    // (owner 2026-12-19: Zoomed is the default; a player's own Repeat or Mirrored stays)
     .low_area = LOWAREA_SHOW,  // (owner 2026-12-19: Show background is the default; a player's own Fade stays)
     .volume = 1.0f,
     .reverb = true,
@@ -107,7 +108,7 @@ void settings_load(void) {
         else if (!strcmp(key, "touch_in_bars")) g_settings.touch_in_bars = atoi(val) != 0;
         else if (!strcmp(key, "native_view")) g_settings.native_view = atoi(val) != 0;
         else if (!strcmp(key, "bg_fill")) {
-            g_settings.bg_fill = BGFILL_REPEAT;
+            g_settings.bg_fill = BGFILL_ZOOM;
             for (int i = 0; i < N_BGFILL; i++) if (!strcmp(val, g_bgfill_keys[i])) g_settings.bg_fill = i;
         } else if (!strcmp(key, "low_area")) {
             g_settings.low_area = LOWAREA_SHOW;
@@ -198,7 +199,7 @@ void settings_save(void) {
     fprintf(f, "screen_fit = %s\n", g_settings.screen_fit == FIT_FILL ? "fill" : g_settings.screen_fit == FIT_ZOOM ? "zoom" : "fit");
     fprintf(f, "touch_in_bars = %d\n", g_settings.touch_in_bars);
     fprintf(f, "native_view = %d\n", g_settings.native_view);
-    fprintf(f, "bg_fill = %s\n", g_bgfill_keys[g_settings.bg_fill >= 0 && g_settings.bg_fill < N_BGFILL ? g_settings.bg_fill : 0]);
+    fprintf(f, "bg_fill = %s\n", g_bgfill_keys[g_settings.bg_fill >= 0 && g_settings.bg_fill < N_BGFILL ? g_settings.bg_fill : BGFILL_ZOOM]);
     fprintf(f, "low_area = %s\n", g_lowarea_keys[g_settings.low_area == LOWAREA_FADE ? LOWAREA_FADE : LOWAREA_SHOW]);
     fprintf(f, "volume = %.2f\n", g_settings.volume);
     fprintf(f, "reverb = %d\n", g_settings.reverb);

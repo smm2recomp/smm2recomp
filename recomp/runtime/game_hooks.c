@@ -187,7 +187,7 @@ WEAK bool widescreen_box_sample(uint64_t vs_hash, uint64_t fs_hash, float *ub0, 
 // (a draw into a reshaped target: true if a band of the target fades to black, over what was drawn so far, before
 // it - band[0] black .. band[1] clear, shares of the target's height from its top)
 // (Background fill: games/smm2/native_view.c; false: the game's own drawing)
-WEAK bool widescreen_bg_fill(float u[4]) { (void)u; return false; }
+WEAK bool widescreen_bg_fill(float u[8]) { (void)u; return false; }
 WEAK bool renderer_bg_fill_supported(void) { return false; }  // (a renderer that draws the fill: runtime/nvn/renderer.m)
 WEAK bool widescreen_band_fade(uint64_t vs_hash, uint64_t fs_hash, float band[2]) { (void)vs_hash, (void)fs_hash, (void)band; return false; }
 WEAK void widescreen_set_factor(float f) { (void)f; }

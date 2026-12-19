@@ -864,11 +864,12 @@ static void tab_screen(void) {
         if (g_settings.native_view) {  // (games/smm2/native_view.c widescreen_bg_fill; ini bg_fill; hidden while off)
             const char *fills[] = {"Repeat", "Zoomed", "Mirrored"};
             opt_hint("Wide view: what fills the rows past a flat background's art.");
-            opt_choice("Background fill", &g_settings.bg_fill, fills, N_BGFILL, BGFILL_REPEAT,
+            opt_choice("Background fill", &g_settings.bg_fill, fills, N_BGFILL, BGFILL_ZOOM,
                        "Super Mario Bros., Super Mario Bros. 3 and Super Mario World backgrounds are drawn for the "
                        "Switch's 16:9 view, so the extra rows Wide view shows above or below them repeat the art. "
-                       "Repeat: as the game draws it. Zoomed: the background enlarged to the picture's height (its "
-                       "sides cut off a little; it scrolls a bit faster against the course). Mirrored: the art "
+                       "Zoomed (the default): the background enlarged to the picture's height, its pixels kept even (its "
+                       "sides cut off a little; it scrolls a bit faster against the course). Repeat: as the game "
+                       "draws it. Mirrored: the art "
                        "mirrored at its edge. Areas that stop low: see Top of low areas. New Super Mario Bros. U and "
                        "Super Mario 3D World backgrounds aren't changed.");
             const char *lows[] = {"Fade to black", "Show background"};

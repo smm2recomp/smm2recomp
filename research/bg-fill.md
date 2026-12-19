@@ -93,6 +93,7 @@ applies at once (checked: Repeat -> Zoomed -> Mirrored from the menu mid-course,
 - Cropped sides: 12.5% of the background's width each side at 4:3 (the art tiles sideways, so nothing important).
 - Pixel evenness: the image is scaled by 1.33 with nearest sampling after the game's own upscale (one game pixel
   ~7 screen pixels at 2752 wide), so pixel widths vary by one screen pixel (7 or 8); hard to see on the iPad.
+  (Fixed on feat/zoomed-fill, below.)
 - The window is worked out from the Switch's view (bottom / top / centred), not read from the art: art that reaches
   past the Switch's window is cut (zoomed) or replaced (mirrored) all the same.
 
@@ -114,3 +115,28 @@ from the menu on the SMW forest title, switch_on_title.png).
   readable over the art (outlined text). NSMBU underwater: coral of the middle layers shows above the ceiling,
   looks like scenery. 3D World: sky and scenery, fine. The SMB3 desert title (SMM2_SEED=5) logs "low camera" on its
   first frame, then not (area_size's low flips): it gets the normal-area fill, not the low-area one.
+
+## Zoomed: even pixels, the default (feat/zoomed-fill, from integration/ipad-test-11 = 7362ed32, 2026-12-19)
+Owner picked Zoomed; it is now the default (settings.c initializer + parse fallback BGFILL_ZOOM, menu default, hint,
+test_settings_ini: no bg_fill = zoom, a saved repeat / mirror is written back). With Top of low areas on Show
+background the band is Zoomed too.
+- The game's targets: output_scale.c rounds the render scale down to a multiple of 0.2 on each axis, so a reshaped
+  target's pixels per world unit (= per art pixel: flat art is 1 unit per pixel) are whole or near it and not always
+  square: 1376x1032 window -> 1152x864 target, 3 x 3 per unit (384x288 view); the Duo's 1335x939 -> 1152x864 for a
+  384x270 view, 3 x 3.2; a 2752x2064 window (the iPad 13"'s size) -> 2688x1944, 7 x 6.75. The window is then filled from the target
+  with a linear stretch (1.19x at 1376x1032), so "screen pixel" evenness is the target's; the course's own tiles are
+  no more even than that.
+- Zoomed now reads the view (H+0x88: left, bottom, right, top) with the window and picks whole target pixels per art
+  pixel: down, the fewest that fill the height with the Switch's window (ceil(ppu_y / window share)); across, the
+  nearest to the same scale. Each pixel reads its art pixel's centre (world position snapped to .5): every art pixel
+  is n x n (4 x 4 at 1152x864 4:3, 5 x 5 at 1536x1080 Duo shape, 9 x 9 on the iPad), where the old 4/3 nearest
+  scale gave 3/4/5 runs that shifted as the camera moved (measured: runs.py / even.py on window-sized targets).
+- Side crop: (1 - ppu_x / n_x) / 2 = 12.5% at 4:3 on the Mac, 11.1% at 2752x2064 (7 -> 9), 12.5% at the Duo's
+  shape (3 -> 4 across; down 3.2 -> 4 = 1.25, so the art is ~7% wider than tall there - a whole 3.75 isn't possible).
+- Scrolling speed: unchanged (x n / ppu against the course, 1.33 at 4:3). The per-layer fix is more than half a day
+  of RE (each theme's background programs; per-draw view-projection patch through widescreen_patch_ubo), reported
+  2026-12-19 with options; the post-pass stays until the owner picks.
+- 21:9: the view is 504x216 there, no extra rows, no fill.
+- Checks: SMB1 / SMB3 / SMW x underground, castle, ghost house, forest, underwater; stair courses (STAIRS=1 in a
+  copy of mkcourse_nv.py: steps every 2 columns, 14 high) walked with B jumps so the camera scrolls both ways;
+  4:3 1376x1032 touch shown, Duo 1335x939, 21:9 1680x720; sheets ~/.switchboard/share/bg-fill/zoomed/.

@@ -80,6 +80,7 @@ static _Atomic bool g_title;  // (the title screen: its course's HUD goes to the
 static _Atomic float g_band;  // (a low-camera area's band above the Switch's view: its lower edge, share of the image from its top; 0 none)
 static _Atomic float g_fill_t, g_fill_b = 1;  // (the Switch's 216-row window in the image: shares from its top)
 static _Atomic bool g_fill_ok;                // (a flat 2D background in course play, not a low-camera area)
+static _Atomic float g_fill_v[4];              // (the view in world units then: left, bottom, width, height)
 static bool s_flat;                           // (area_size: the course's style draws a flat 2D background)
 static bool s_play, s_title;  // (scene_allows: the scene is course play or test play / the title)
 
@@ -290,7 +291,13 @@ void game_view_tick(void) {
         // 4:3, 2026-12-18]. The Switch's window in our view: at the area's bottom or top when ours is clamped there
         // (so is the Switch's), else centred. In a low-camera area whose band is shown: the band above its line.
         float ft = 0, fb = 1;
-        uint64_t V = on && !low && s_flat && H ? ptr_at(H + 0x88) : 0;
+        uint64_t V0 = on && s_flat && H ? ptr_at(H + 0x88) : 0;
+        if (V0 && readable(V0 + 0xc, 16)) {
+            float l = f32_at(V0 + 0xc), b = f32_at(V0 + 0x10), r = f32_at(V0 + 0x14), t = f32_at(V0 + 0x18);
+            atomic_store(&g_fill_v[0], l), atomic_store(&g_fill_v[1], b);
+            atomic_store(&g_fill_v[2], r - l), atomic_store(&g_fill_v[3], t - b);
+        }
+        uint64_t V = !low ? V0 : 0;
         if (V && readable(V + 0xc, 16) && ah > 0) {
             float vb = f32_at(V + 0x10), vt = f32_at(V + 0x18), at = ab + ah;
             if (vt - vb > BASE_H + 1 && ah >= BASE_H) {
@@ -461,8 +468,9 @@ double widescreen_shape(double window_shape) {
 // Background fill, the renderers' side: once a frame, at the first draw into a reshaped target (the 2D styles'
 // background pass: course tiles, Mario and layouts come in later passes [obs: per-pass draws, SMB1 / SMB3 / SMW,
 // 2026-12-17]); true: redraw that pass's image at its end, u = {window top, window bottom (shares of the image's
-// height from its top), BGFILL_* mode, 0}. A renderer without the redraw (Vulkan for now) never asks: Repeat.
-bool widescreen_bg_fill(float u[4]) {
+// height from its top), BGFILL_* mode, 0, then the view in world units: left, bottom, width, height (Zoomed snaps
+// to the art's pixels with it). A renderer without the redraw (Vulkan for now) never asks: Repeat.
+bool widescreen_bg_fill(float u[8]) {
     static uint64_t done = ~0ull;
     int m = fill_mode();
     if (m == BGFILL_REPEAT || !atomic_load(&g_on) || !atomic_load(&g_fill_ok)) return false;
@@ -472,7 +480,8 @@ bool widescreen_bg_fill(float u[4]) {
     float t = atomic_load(&g_fill_t), b = atomic_load(&g_fill_b);
     if (b - t < 0.2f) return false;
     u[0] = t, u[1] = b, u[2] = (float)m, u[3] = 0;
-    return true;
+    for (int k = 0; k < 4; k++) u[4 + k] = atomic_load(&g_fill_v[k]);
+    return u[6] > 0 && u[7] > 0;
 }
 
 // 3D World's background is drawn into its own target, then into the play field by one 16:9 quad (+-228.25 x +-129,

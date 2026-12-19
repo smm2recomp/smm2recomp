@@ -91,15 +91,21 @@ int main(void) {
         snprintf(key, sizeof key, "\n%s = ", DROPPED[i]);
         CHECK(!strstr(text, key), "still writes %s", DROPPED[i]);
     }
-    // (newer keys: a v0.8.0 file has no bg_fill - Repeat - and a chosen fill is written by its name)
-    CHECK(g_settings.bg_fill == BGFILL_REPEAT && strstr(text, "\nbg_fill = repeat\n"), "background fill not Repeat by default");
-    g_settings.bg_fill = BGFILL_MIRROR;
-    settings_save();
-    f = fopen(path, "r");
-    n = f ? fread(text, 1, sizeof text - 1, f) : 0;
-    text[n] = 0;
-    if (f) fclose(f);
-    CHECK(strstr(text, "\nbg_fill = mirror\n"), "bg_fill = mirror not written");
+    // (newer keys: a v0.8.0 file has no bg_fill - Zoomed - and a chosen fill is written by its name, so a player's
+    // own Repeat or Mirrored stays)
+    CHECK(g_settings.bg_fill == BGFILL_ZOOM && strstr(text, "\nbg_fill = zoom\n"), "background fill not Zoomed by default");
+    const int kept_fills[] = {BGFILL_MIRROR, BGFILL_REPEAT};
+    for (int i = 0; i < 2; i++) {
+        g_settings.bg_fill = kept_fills[i];
+        settings_save();
+        f = fopen(path, "r");
+        n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+        text[n] = 0;
+        if (f) fclose(f);
+        char want[48];
+        snprintf(want, sizeof want, "\nbg_fill = %s\n", g_bgfill_keys[kept_fills[i]]);
+        CHECK(strstr(text, want), "%s not written", want + 1);
+    }
     CHECK(g_settings.low_area == LOWAREA_SHOW && strstr(text, "\nlow_area = show\n"), "low areas not shown by default");
     g_settings.low_area = LOWAREA_FADE;  // (a player who chose Fade to black keeps it)
     settings_save();

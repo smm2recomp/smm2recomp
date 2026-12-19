@@ -896,8 +896,8 @@ static void band_fade_end(void) {  // (end_pass: enc still open)
 // Background fill (games/smm2/native_view.c widescreen_bg_fill, Screen & Sound > Background fill): the pass marked at
 // the frame's first draw into a reshaped target - a flat 2D background's own pass - is copied when it ends, and the
 // next pass into that target (the course's) starts by drawing the copy back: Zoomed, the Switch's 216-row window of
-// the art scaled to the image's height (the same factor across, centred: the sides are cut); Mirrored, the rows past
-// the window mirrored at its edges (only those rows are drawn). Drawn as that pass's first draw it costs no load /
+// the art scaled to the image's height in whole pixels per art pixel (about the same factor across, centred: the
+// sides are cut); Mirrored, the rows past the window mirrored at its edges (only those rows are drawn). Drawn as that pass's first draw it costs no load /
 // store of the target of its own (a pass of its own cost ~1 ms a frame at 2688x1944 on an M-series Mac); when the
 // next pass is into another target, or clears it, it gets one (bgfill_before). (A blurred mirror was tried: 5 x 5
 // bilinear taps cost ~0.5 ms more and left the art's small sprites as dotted grids; a clean blur needs passes of its
@@ -910,19 +910,30 @@ static const char *bgfill_src =
     "float4 rd(texture2d<float> t, float2 sz, float2 uv) {\n"
     "  uint2 p = uint2(clamp(uv * sz, float2(0), sz - 1.0)); return t.read(p); }\n"
     "float mir(float v, float t, float b) { if (v < t) v = t + (t - v); if (v > b) v = b - (v - b); return clamp(v, t, b); }\n"
-    // u: x the window's top, y its bottom (shares of the height from the top), z the mode; sz: width, height
+    // u: x the window's top, y its bottom (shares of the height from the top), z the mode; v: the view in world
+    // units (left, bottom, width, height); sz: width, height. Zoomed: whole target pixels per world unit (the
+    // art's pixel) - down, the fewest that fill the height with the window; across, the nearest to the same scale
+    // (a reshaped target's pixels aren't square: 3 x 3.2 per unit at the Duo's shape) - and each pixel reads the
+    // centre of its art pixel, so every art pixel is the same whole number of pixels (it was 3 or 4 at 4/3 x).
     "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], constant float4 &u [[buffer(0)]],\n"
-    "                   constant float4 &sz4 [[buffer(1)]]) {\n"
-    "  float2 sz = sz4.xy, uv = in.pos.xy / sz; float tp = u.x, bt = u.y, k = bt - tp; int m = int(u.z);\n"
-    "  if (m == 1) return rd(t, sz, float2(0.5 + (uv.x - 0.5) * k, tp + uv.y * k));\n"
+    "                   constant float4 &sz4 [[buffer(1)]], constant float4 &v [[buffer(2)]]) {\n"
+    "  float2 sz = sz4.xy, uv = in.pos.xy / sz; float tp = u.x, bt = u.y; int m = int(u.z);\n"
+    "  if (m == 1) {\n"
+    "    float2 ppu = sz / v.zw; float ny = ceil(ppu.y / (bt - tp) - 0.001), vt = v.y + v.w;\n"
+    "    float2 n = float2(max(1.0, round(ny * ppu.x / ppu.y)), ny);\n"
+    "    float2 c = float2(v.x + v.z * 0.5, vt - (tp + bt) * 0.5 * v.w);\n"
+    "    float2 w = floor(c + float2(1, -1) * (in.pos.xy - sz * 0.5) / n) + 0.5;\n"
+    "    float2 s = float2(w.x - v.x, vt - w.y) * ppu;\n"
+    "    s.y = clamp(s.y, tp * sz.y + 0.5, bt * sz.y - 0.5);\n"
+    "    return t.read(uint2(clamp(s, float2(0), sz - 1.0))); }\n"
     "  return rd(t, sz, float2(uv.x, mir(uv.y, tp, bt))); }\n";
 static id<MTLTexture> bgfill_tex, bgfill_copy, bgfill_pending;
 static __unsafe_unretained id<MTLRenderCommandEncoder> bgfill_enc;
-static float bgfill_u[4];
+static float bgfill_u[8];
 static id<MTLFunction> bgfill_vf, bgfill_ff;
 static void bgfill_mark(void) {
-    extern bool widescreen_bg_fill(float u[4]);
-    float u[4];
+    extern bool widescreen_bg_fill(float u[8]);
+    float u[8];
     if (!enc || !bgfill_cur || bgfill_pending || !widescreen_bg_fill(u)) return;
     bgfill_enc = enc, bgfill_tex = bgfill_cur;
     memcpy(bgfill_u, u, sizeof u);
@@ -1002,6 +1013,7 @@ static void bgfill_draw(id<MTLRenderCommandEncoder> e, MTLRenderPipelineDescript
     [e setFragmentTexture:bgfill_copy atIndex:0];
     [e setFragmentBytes:bgfill_u length:16 atIndex:0];
     [e setFragmentBytes:sz length:16 atIndex:1];
+    [e setFragmentBytes:bgfill_u + 4 length:16 atIndex:2];
     if (m == 1) {
         [e setScissorRect:(MTLScissorRect){0, 0, W, H}];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
