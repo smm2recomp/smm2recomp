@@ -97,6 +97,19 @@ static int fill_mode(void) {
     int m = forced >= 0 ? forced : g_settings.bg_fill;
     return m >= 0 && m < N_BGFILL ? m : BGFILL_REPEAT;
 }
+// Top of low areas (Screen & Sound, ini low_area; RECOMP_LOW_AREA=fade|show for tests): true, a low-camera area's band
+// is shown, filled as Background fill says, instead of faded - where the renderer can fill it (Metal; the others keep
+// the fade)
+extern bool renderer_bg_fill_supported(void);  // (runtime/nvn/renderer.m; a weak false in runtime/game_hooks.c)
+static bool low_area_shown(void) {
+    static int forced = -2;
+    if (forced == -2) {
+        const char *e = getenv("RECOMP_LOW_AREA");
+        forced = -1;
+        for (int i = 0; e && *e && i < N_LOWAREA; i++) if (!strcmp(e, g_lowarea_keys[i])) forced = i;
+    }
+    return (forced >= 0 ? forced : g_settings.low_area) == LOWAREA_SHOW && renderer_bg_fill_supported();
+}
 
 bool game_native_view_supported(void) { return true; }
 
@@ -269,11 +282,13 @@ void game_view_tick(void) {
             if (vt - vb > LOW_CAMERA_H) band = fminf(1, fmaxf(0, (vt - (ab + LOW_CAMERA_H)) / (vt - vb)));
         }
     }
-    atomic_store(&g_band, band);
+    // (Top of low areas: Show background - no fade; a flat background's band is filled from the line, below)
+    bool low_shown = low && band > 0 && low_area_shown();
+    atomic_store(&g_band, low_shown ? 0 : band);
     {   // (Background fill) The rows past the art: a flat 2D background is drawn for the Switch's 216-row view and
         // wraps, so a taller view shows its other end again [obs: SMW underground / castle / ghost house / forest at
         // 4:3, 2026-12-18]. The Switch's window in our view: at the area's bottom or top when ours is clamped there
-        // (so is the Switch's), else centred. (Not in a low-camera area: its band keeps the fade.)
+        // (so is the Switch's), else centred. In a low-camera area whose band is shown: the band above its line.
         float ft = 0, fb = 1;
         uint64_t V = on && !low && s_flat && H ? ptr_at(H + 0x88) : 0;
         if (V && readable(V + 0xc, 16) && ah > 0) {
@@ -284,11 +299,13 @@ void game_view_tick(void) {
                 ft = fminf(1, fmaxf(0, (vt - (sb + BASE_H)) / (vt - vb))), fb = 1 - fminf(1, fmaxf(0, (sb - vb) / (vt - vb)));
             }
         }
+        if (low_shown) ft = band, fb = 1;
         atomic_store(&g_fill_t, ft), atomic_store(&g_fill_b, fb);
-        atomic_store(&g_fill_ok, on && !low && s_flat && s_play && band == 0 && (ft > 0.001f || fb < 0.999f));
+        atomic_store(&g_fill_ok, on && s_flat && (s_play || s_title) && (low ? low_shown : band == 0) &&
+                                     (ft > 0.001f || fb < 0.999f));
         if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && renderer_present_count() % 50 == 0)
-            LOG("[view] fill window %.3f-%.3f%s%s%s\n", (double)ft, (double)fb, s_flat ? " flat" : "", low ? " low" : "",
-                s_play ? " play" : "");
+            LOG("[view] fill window %.3f-%.3f%s%s%s%s%s\n", (double)ft, (double)fb, s_flat ? " flat" : "", low ? " low" : "",
+                low_shown ? " shown" : "", s_play ? " play" : "", s_title ? " title" : "");
     }
     if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && H && renderer_present_count() % 50 == 0) {  // (tests: the view)
         uint64_t V = ptr_at(H + 0x88);

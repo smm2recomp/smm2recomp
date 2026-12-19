@@ -39,6 +39,7 @@ Settings g_settings = {
 const char *const g_theme_names[N_THEMES] = {"Default", "NES"};
 
 const char *const g_bgfill_keys[N_BGFILL] = {"repeat", "zoom", "mirror"};
+const char *const g_lowarea_keys[N_LOWAREA] = {"fade", "show"};
 // The game's own text languages: its RomFS carries these per region (regionUS/USen|USes|USfr, regionEU/EUen|EUes|...,
 // regionJP/JPja, regionKR/KRkr, regionTW/TWch, regionCN/CNch), and the game picks one from the system language it
 // reads back (runtime/services/am.c), exactly as it does on the console. Codes as the Switch reports them.
@@ -107,6 +108,9 @@ void settings_load(void) {
         else if (!strcmp(key, "bg_fill")) {
             g_settings.bg_fill = BGFILL_REPEAT;
             for (int i = 0; i < N_BGFILL; i++) if (!strcmp(val, g_bgfill_keys[i])) g_settings.bg_fill = i;
+        } else if (!strcmp(key, "low_area")) {
+            g_settings.low_area = LOWAREA_FADE;
+            for (int i = 0; i < N_LOWAREA; i++) if (!strcmp(val, g_lowarea_keys[i])) g_settings.low_area = i;
         }
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
@@ -194,6 +198,7 @@ void settings_save(void) {
     fprintf(f, "touch_in_bars = %d\n", g_settings.touch_in_bars);
     fprintf(f, "native_view = %d\n", g_settings.native_view);
     fprintf(f, "bg_fill = %s\n", g_bgfill_keys[g_settings.bg_fill >= 0 && g_settings.bg_fill < N_BGFILL ? g_settings.bg_fill : 0]);
+    fprintf(f, "low_area = %s\n", g_lowarea_keys[g_settings.low_area == LOWAREA_SHOW ? LOWAREA_SHOW : LOWAREA_FADE]);
     fprintf(f, "volume = %.2f\n", g_settings.volume);
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);

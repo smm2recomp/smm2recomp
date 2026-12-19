@@ -869,8 +869,15 @@ static void tab_screen(void) {
                        "Switch's 16:9 view, so the extra rows Wide view shows above or below them repeat the art. "
                        "Repeat: as the game draws it. Zoomed: the background enlarged to the picture's height (its "
                        "sides cut off a little; it scrolls a bit faster against the course). Mirrored: the art "
-                       "mirrored at its edge. Areas that stop low keep their fade to black; New Super Mario Bros. U and Super Mario 3D "
-                       "World backgrounds aren't changed.");
+                       "mirrored at its edge. Areas that stop low: see Top of low areas. New Super Mario Bros. U and "
+                       "Super Mario 3D World backgrounds aren't changed.");
+            const char *lows[] = {"Fade to black", "Show background"};
+            opt_hint("Wide view: the rows above an area that stops low.");
+            opt_choice("Top of low areas", &g_settings.low_area, lows, N_LOWAREA, LOWAREA_FADE,
+                       "Some areas (and title screens) stop low: on the Switch the view never goes above a line 14 "
+                       "blocks up. Wide view shows the rows above that line. Fade to black: they fade to black. Show "
+                       "background: they show the background, filled as Background fill says (in New Super Mario Bros. "
+                       "U and Super Mario 3D World: as the game draws it).");
         }
     }
     opt_hint("The on-screen controller goes into the bars when they're big enough.");

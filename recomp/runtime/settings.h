@@ -39,6 +39,10 @@ enum { LANG_AUTO = 0, N_LANGUAGES = 12 };
 // drawing), the background zoomed to fill the height, or mirrored at the art's edge
 enum { BGFILL_REPEAT = 0, BGFILL_ZOOM = 1, BGFILL_MIRROR = 2, N_BGFILL = 3 };
 extern const char *const g_bgfill_keys[N_BGFILL];  // the ini's values: "repeat", "zoom", "mirror"
+// Wide view, low-camera areas: the band above the line the Switch's view stops at faded to black (widescreen_band_fade),
+// or shown, filled as Background fill says (games/smm2/native_view.c; a renderer without the fill keeps the fade)
+enum { LOWAREA_FADE = 0, LOWAREA_SHOW = 1, N_LOWAREA = 2 };
+extern const char *const g_lowarea_keys[N_LOWAREA];  // the ini's values: "fade", "show"
 extern const char *const g_language_codes[N_LANGUAGES];  // what the game is told: "ja", "en-US", "es", ...
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ..., "Spanish")
 
@@ -50,6 +54,7 @@ typedef struct {
     bool native_view;    // (experimental, off by default) the game's own view in the screen's shape instead of a 16:9
                          // picture: SMM2's games/smm2/native_view.c (Display tab, ini native_view)
     int bg_fill;         // BGFILL_*: Wide view's rows past a flat 2D background's art (ini bg_fill: repeat / zoom / mirror)
+    int low_area;        // LOWAREA_*: Wide view, the band above a low-camera area's line (ini low_area: fade / show)
     int res_mode;        // RES_MATCH, 1..4 (N x the Switch's 1080p), RES_DYNAMIC, RES_Q75/50/25 (share of the display)
     int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (MetalFX: macOS, FSR 1: Windows)
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window

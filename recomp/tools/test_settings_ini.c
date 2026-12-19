@@ -100,6 +100,14 @@ int main(void) {
     text[n] = 0;
     if (f) fclose(f);
     CHECK(strstr(text, "\nbg_fill = mirror\n"), "bg_fill = mirror not written");
+    CHECK(g_settings.low_area == LOWAREA_FADE && strstr(text, "\nlow_area = fade\n"), "low areas not faded by default");
+    g_settings.low_area = LOWAREA_SHOW;
+    settings_save();
+    f = fopen(path, "r");
+    n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+    text[n] = 0;
+    if (f) fclose(f);
+    CHECK(strstr(text, "\nlow_area = show\n"), "low_area = show not written");
     unlink(path);
     printf(failures ? "FAILURES\n" : "ALL PASS\n");
     return failures != 0;

@@ -927,6 +927,7 @@ static void bgfill_mark(void) {
     bgfill_enc = enc, bgfill_tex = bgfill_cur;
     memcpy(bgfill_u, u, sizeof u);
 }
+bool renderer_bg_fill_supported(void) { return true; }  // (games/smm2/native_view.c: Top of low areas)
 static id<MTLTexture> bgfill_base(id<MTLTexture> t) { return t.parentTexture ? t.parentTexture : t; }
 static void bgfill_end(void *ended) {  // (end_pass: the pass's encoder has just ended) copy what the redraw reads
     if (!bgfill_enc || (__bridge void *)bgfill_enc != ended) return;

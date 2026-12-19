@@ -95,3 +95,22 @@ applies at once (checked: Repeat -> Zoomed -> Mirrored from the menu mid-course,
   ~7 screen pixels at 2752 wide), so pixel widths vary by one screen pixel (7 or 8); hard to see on the iPad.
 - The window is worked out from the Switch's view (bottom / top / centred), not read from the art: art that reaches
   past the Switch's window is cut (zoomed) or replaced (mirrored) all the same.
+
+## Top of low areas (feat/low-area-fill, from integration/ipad-test-9, 2026-12-19)
+Screen & Sound > Top of low areas (shown while Wide view is on): Fade to black (default) / Show background; ini
+low_area = fade|show; RECOMP_LOW_AREA=<same> overrides (tests). Read each frame (checked: Fade -> Show + Mirrored
+from the menu on the SMW forest title, switch_on_title.png).
+- Show background: a low-camera area's band (above the area's bottom + 232) isn't faded; for M1 / M3 / MW its rows
+  are filled as Background fill says, from the line (window = line .. image bottom): Repeat = the game's drawing,
+  Zoomed = the rows below the line stretched to the full height (x1.24 at 4:3), Mirrored = mirrored at the line.
+  NSMBU and 3D World: no fade, the game's own 3D background (fills don't apply; 3D World draws background and course
+  in one pass). Only where the renderer can fill (renderer_bg_fill_supported: Metal; a weak false elsewhere, so
+  Vulkan keeps the fade).
+- Background fill now also applies on the title screen (normal areas too), not only in course play.
+- Shots (4:3, touch shown): SMW forest title SMM2_SEED=9, NSMBU underwater title SMM2_SEED=18, 3D World low course
+  (mkcourse_nv.py 3W .. 120 1), SMW low forest course (MW .. 120 1 normal 9); sheets ~/.switchboard/share/bg-fill/low-area/.
+- Seen: Show + Repeat on SMW shows the art's other end (a canopy lobe hanging at the top of the forest title);
+  Zoomed / Mirrored hide it. No course tiles or objects in the band (none are built above the line). The HUD stays
+  readable over the art (outlined text). NSMBU underwater: coral of the middle layers shows above the ceiling,
+  looks like scenery. 3D World: sky and scenery, fine. The SMB3 desert title (SMM2_SEED=5) logs "low camera" on its
+  first frame, then not (area_size's low flips): it gets the normal-area fill, not the low-area one.
