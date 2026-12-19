@@ -97,7 +97,7 @@ applies at once (checked: Repeat -> Zoomed -> Mirrored from the menu mid-course,
   past the Switch's window is cut (zoomed) or replaced (mirrored) all the same.
 
 ## Top of low areas (feat/low-area-fill, from integration/ipad-test-9, 2026-12-19)
-Screen & Sound > Top of low areas (shown while Wide view is on): Fade to black (default) / Show background; ini
+Screen & Sound > Top of low areas (shown while Wide view is on): Show background (default since 2026-12-19, the owner's pick after build 645) / Fade to black; ini
 low_area = fade|show; RECOMP_LOW_AREA=<same> overrides (tests). Read each frame (checked: Fade -> Show + Mirrored
 from the menu on the SMW forest title, switch_on_title.png).
 - Show background: a low-camera area's band (above the area's bottom + 232) isn't faded; for M1 / M3 / MW its rows
