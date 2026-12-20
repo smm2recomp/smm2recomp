@@ -34,6 +34,8 @@
 // was made in), and the benchmark (RECOMP_BENCH: its numbers are compared across machines). The Course Maker and the
 // menus stay 16:9 for now.
 //
+// 100 Mario's ending (its rescue scene, host-drawn: mods/smm1/flow.c) fills the screen too: native_view_screen_shape.
+//
 // Screen fit: while the native view is showing, Fit / Zoom / Fill don't apply (nothing to fit: the image already
 // has the screen's shape; in a small area the bars stay, no zoom). While the setting is on, the on-screen controls
 // always go over the picture (runtime/ui/touchpad.mm), on the 16:9 screens too: in the bars there, over the picture
@@ -130,6 +132,16 @@ static bool run_locked(void) {
         if (locked) LOG("[view] native view: 16:9 in this run (a recording, replay or benchmark)\n");
     }
     return locked;
+}
+
+// The host-drawn screen that fills a Wide view too, the 100 Mario ending (mods/smm1/flow.c: its rescue scene shows
+// more of its stage, the credits stay SMM1's frame on black): the window's shape (w / h), 0 while the setting is off
+// or the run is kept 16:9. SMM1's other screens (select, map, card) stay 16:9.
+double native_view_screen_shape(void) {
+    if (!setting_on() || run_locked()) return 0;
+    double rw, rh, dw = 0, dh = 0;
+    output_scale_last(&rw, &rh, &dw, &dh);
+    return dw > 0 && dh > 0 ? dw / dh : 0;
 }
 
 // The scene allows the native view: 0 no (and why, for the log), 1 yes. Every course play is allowed, whatever the

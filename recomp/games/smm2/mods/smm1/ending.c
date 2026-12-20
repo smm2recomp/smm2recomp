@@ -45,6 +45,7 @@ struct Ending {
     int reward_tex, reward_at;
     Rescue *rescue;
     Lay *text, *credits;
+    float lw, lh;  // the layout space (ending_set_view)
 };
 
 static int costume_variant(int id) {  // [obs 0x024e8c84]
@@ -53,6 +54,20 @@ static int costume_variant(int id) {  // [obs 0x024e8c84]
     if (id == 6) return 2;            // Toad
     if (id == 3) return 3;            // Bowser
     return 4;
+}
+
+static void balloon_place(Ending *e) {
+    if (e->text && e->rescue) {  // the balloon points at Peach's (Toad's) head [obs: Cemu]
+        float xy[2];
+        rescue_balloon_anchor(e->rescue, xy);
+        lyt_set_pane(e->text->in, "N_All_00", xy, -1);
+    }
+}
+void ending_set_view(Ending *e, float lw, float lh) {
+    if (!e || (lw == e->lw && lh == e->lh)) return;
+    e->lw = lw, e->lh = lh;
+    if (e->rescue) rescue_set_view(e->rescue, lw, lh);
+    balloon_place(e);  // (the camera's end: the balloon stays over her head)
 }
 
 Ending *ending_new(int d, int lives, int n, const struct hundred_credit *c) {
@@ -64,6 +79,7 @@ Ending *ending_new_style(int d, int n, const struct hundred_credit *c, int style
     Ending *e = calloc(1, sizeof *e);
     e->d = d < 0 ? 0 : d > 3 ? 3 : d;
     e->style = style == 4 ? 3 : style < 0 || style > 3 ? 0 : style;  // (SM3DW has no SMM1 scene: NSMBU's, the 3-D one [inf])
+    e->lw = 1280, e->lh = 720;
     e->rescue = rescue_new(e->style, e->d != 0, look);
     e->rescue_len = rescue_length(e->rescue);
     e->text = lay_open("Play_EndingText_00");
@@ -73,11 +89,7 @@ Ending *ending_new_style(int d, int n, const struct hundred_credit *c, int style
         lay_text_from(e->text, "T_ThankYou_00", label);
     }
     e->text_in = rescue_text_in(e->rescue), e->text_out = rescue_text_out(e->rescue);
-    if (e->text && e->rescue) {  // the balloon points at Peach's (Toad's) head [obs: Cemu]
-        float xy[2];
-        rescue_balloon_anchor(e->rescue, xy);
-        lyt_set_pane(e->text->in, "N_All_00", xy, -1);
-    }
+    balloon_place(e);
     static const char *which[4] = {"Nwk_StaffCredit_01", "Nwk_StaffCredit_00", "Nwk_StaffCredit_00", "Nwk_StaffCredit_03"};
     e->credits = lay_open(which[e->d]);
     e->credits_start = e->rescue_len + FADE + FADE;
@@ -197,8 +209,8 @@ void ending_draw(Ending *e, LQuads *out) {
     if (t < e->rescue_len + FADE) {
         rescue_draw(e->rescue, t, out, g_bg);
         if (e->text && t >= e->text_in && t < e->text_out + lay_ticks(e->text, "Out", 1)) lay_draw(e->text, t, out);
-        if (t < FADE) fade_quad(out, 1 - (float)t / FADE);
-        if (t >= e->rescue_len) fade_quad(out, (float)(t - e->rescue_len) / FADE);
+        if (t < FADE) fade_quad_size(out, 1 - (float)t / FADE, e->lw, e->lh);
+        if (t >= e->rescue_len) fade_quad_size(out, (float)(t - e->rescue_len) / FADE, e->lw, e->lh);
         return;
     }
     g_bg[0] = g_bg[1] = g_bg[2] = 0, g_bg[3] = 255;
@@ -219,6 +231,7 @@ void ending_draw(Ending *e, LQuads *out) {
             if (out->n == out->cap) out->cap = out->cap ? out->cap * 2 : 256, out->q = realloc(out->q, sizeof(LQuad) * (size_t)out->cap);
             out->q[out->n++] = q;
         }
+        black_outside(out, e->lw, e->lh);
         return;
     }
     if (e->credits) lay_draw(e->credits, t, out);
@@ -238,8 +251,10 @@ void ending_draw(Ending *e, LQuads *out) {
         lyt_set_pane_scale(e->rows[i]->in, "N_All_00", sc);
         lay_draw(e->rows[i], t, out);
     }
+    // (the roll parks its rows just outside SMM1's frame: a Wide view's screen shows SMM1's frame of it, the rest black)
+    black_outside(out, e->lw, e->lh);
     int cf = t - (e->rescue_len + FADE);
-    if (cf < FADE) fade_quad(out, 1 - (float)cf / FADE);
+    if (cf < FADE) fade_quad_size(out, 1 - (float)cf / FADE, e->lw, e->lh);
 }
 void ending_background(Ending *e, uint8_t rgba[4]) {
     (void)e;

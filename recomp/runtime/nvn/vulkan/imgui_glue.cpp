@@ -1,5 +1,8 @@
 // Dear ImGui's Vulkan backend on our device (start screen and in-game menu; both draw inside the window image's
 // dynamic rendering begun by vk_frame_begin).
+#include <stdlib.h>
+#include <string.h>
+
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
 
@@ -80,23 +83,34 @@ extern "C" uint64_t vk_imgui_texture_rgba(const void *rgba, int w, int h) {
 
 // A streamed RGBA8 image for ImGui (a game's host-drawn screen, runtime/ui/menu.mm game_overlay_draw): made on the
 // first call, its pixels replaced on later ones (on the upload command buffer, which runs before the frame's work
-// after a full barrier). One such image. Returns the ImTextureID.
-extern "C" uint64_t vk_imgui_texture_stream(const void *rgba, int w, int h) {
+// after a full barrier). One such image, kept at the largest size asked for (SMM2's 100 Mario ending fills a Wide
+// view's screen, its other screens are 1280 x 720): a smaller image goes into its top-left corner, *u / *v the share
+// of the texture it covers. A larger one makes it again (the old image is left: a few times a session at most, its
+// sizes only ever grow). Returns the ImTextureID.
+extern "C" uint64_t vk_imgui_texture_stream(const void *rgba, int w, int h, float *u, float *v) {
     static VkImage img;
     static uint64_t id;
     static int iw, ih;
-    if (!id || w != iw || h != ih) {  // (a size change would leak the old image: does not happen)
-        id = vk_imgui_texture_rgba(rgba, w, h);
+    if (!id || w > iw || h > ih) {
+        int nw = w > iw ? w : iw, nh = h > ih ? h : ih;
+        uint8_t *px = (uint8_t *)calloc((size_t)nw * nh, 4);
+        if (!px) return 0;
+        for (int y = 0; y < h; y++) memcpy(px + (size_t)y * nw * 4, (const uint8_t *)rgba + (size_t)y * w * 4, (size_t)w * 4);
+        id = vk_imgui_texture_rgba(px, nw, nh);
+        free(px);
         img = id ? g_last_image : VK_NULL_HANDLE;
-        iw = w, ih = h;
-        return id;
+        iw = id ? nw : 0, ih = id ? nh : 0;
+    } else {
+        VkCommandBuffer cb = vk_upload_cmd();
+        VkSpan s = vk_transient_copy(rgba, (uint64_t)w * h * 4, 16);
+        VkBufferImageCopy rg = {};
+        rg.bufferOffset = s.off;
+        rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        rg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+        vkCmdCopyBufferToImage(cb, s.buf, img, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
     }
-    VkCommandBuffer cb = vk_upload_cmd();
-    VkSpan s = vk_transient_copy(rgba, (uint64_t)w * h * 4, 16);
-    VkBufferImageCopy rg = {};
-    rg.bufferOffset = s.off;
-    rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    rg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
-    vkCmdCopyBufferToImage(cb, s.buf, img, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+    // (a smaller image: half a texel in from its edge, so the filter doesn't reach what lies past it)
+    *u = !iw ? 1 : w < iw ? (w - 0.5f) / iw : 1;
+    *v = !ih ? 1 : h < ih ? (h - 0.5f) / ih : 1;
     return id;
 }
