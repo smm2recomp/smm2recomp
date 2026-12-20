@@ -91,6 +91,7 @@ extern "C" bool launcher_has_settings(void) { return false; }
 #endif
 #include "option_rows.h"
 #include "osk.h"
+#include "setup_rules.h"
 #include "smm1_dump.h"
 
 extern "C" {
@@ -541,13 +542,16 @@ static void *job_thread(void *) {
     g_found.clear();
     pthread_mutex_unlock(&g_lock);
     bool need_files = !game_files_ok(root), need_fonts = !fonts_ok();
-    // chosen files other than those the game was set up from: set it up again
+    // chosen files other than those the game was set up from: set it up again (not from one that is gone: the files
+    // set up before stay, #157 - runtime/setup_rules.h)
     if (!need_files) {
         std::string stamp = setup_stamp();
         for (auto &g : g_cfg.game) {
             std::string esc;  // (as setup.py wrote it: JSON, the path as given)
             for (char c : g) esc += c == '\\' || c == '"' ? std::string("\\") + c : std::string(1, c);
-            if (!stamp.empty() && stamp.find("\"" + esc + "\"") == std::string::npos) need_files = true;
+            bool in_stamp = stamp.find("\"" + esc + "\"") != std::string::npos;
+            if (setup_source_redoes_files(check_game_source(g).ok, in_stamp, stamp.empty())) need_files = true;
+            else if (!in_stamp && !stamp.empty()) LOG("[launcher] %s can't be used: the game files set up before stay\n", g.c_str());
         }
     }
     if ((need_files || need_fonts) && !find_tools(t, why)) {
@@ -563,7 +567,8 @@ static void *job_thread(void *) {
         set_step(0, RUNNING);
         LOG("[launcher] setting up the game files from %zu source(s)\n", g_cfg.game.size());
         std::vector<std::string> a = {t.python, t.setup};
-        for (auto &g : g_cfg.game) a.push_back("--source"), a.push_back(g);
+        for (auto &g : g_cfg.game)  // (one that is gone only gets here beside the files set up before: #157)
+            if (check_game_source(g).ok) a.push_back("--source"), a.push_back(g);
         if (!g_cfg.keys.empty()) a.push_back("--keys"), a.push_back(g_cfg.keys);
         if (!t.hactool.empty()) a.push_back("--hactool"), a.push_back(t.hactool);
         a.push_back("--out"), a.push_back(root);
@@ -1379,9 +1384,17 @@ extern "C" void launcher_run(const char *root) {
             for (auto &g : g_cfg.game) gchecks.push_back(cached_check('g', g, check_game_source));
             Check keys = cached_check('k', g_cfg.keys, check_keys), fw = cached_check('f', g_cfg.firmware, check_firmware),
                   sm = cached_check('s', g_cfg.smm1, check_smm1);
-            bool games_ok = !gchecks.empty();
-            for (auto &c : gchecks) games_ok &= c.ok;
-            bool fonts_needed = !fonts_ok(), can_start = games_ok && (!fonts_needed || (keys.ok && fw.ok));
+            int games_n_ok = 0;
+            for (auto &c : gchecks) games_n_ok += c.ok;
+            bool games_ok = !gchecks.empty() && games_n_ok == (int)gchecks.size();
+            // the game files already set up (a version that builds its game code again, #157: runtime/setup_rules.h)
+            bool files_in_place = cached_check('x', g_root, [](const std::string &r) {
+                                      Check c;
+                                      c.ok = game_files_ok(r);
+                                      return c;
+                                  }).ok;
+            bool games_ready = setup_games_ready((int)gchecks.size(), games_n_ok, files_in_place);
+            bool fonts_needed = !fonts_ok(), can_start = games_ready && (!fonts_needed || (keys.ok && fw.ok));
             bool files_ready = ready_at_start && g_cfg.game.empty() == false;
             if (job == 0) {
                 // ---- 1. the game
@@ -1407,7 +1420,10 @@ extern "C" void launcher_run(const char *root) {
                     ImGui::PopID();
                 }
                 if (remove_at >= 0) g_cfg.game.erase(g_cfg.game.begin() + remove_at), config_save();
-                if (g_cfg.game.empty()) wrapped(WARN, "Nothing chosen yet.");
+                if (files_in_place && !games_ok)  // (#157: the files set up before are used; nothing to choose)
+                    wrapped(GOOD, "Already set up: Super Mario Maker 2 3.0.3 (in the extracted folder). Nothing to choose "
+                                  "unless you want to set it up again from other files.");
+                else if (g_cfg.game.empty()) wrapped(WARN, "Nothing chosen yet.");
                 if (ImGui::Button("Add NSP / XCI...")) {
                     static const SDL_DialogFileFilter f[] = {{"Switch games", "nsp;xci"}, {"All files", "*"}};
                     std::string st = g_cfg.game.empty() ? home_dir() : dialog_start(g_cfg.game.back());
@@ -1529,6 +1545,7 @@ extern "C" void launcher_run(const char *root) {
                     ImGui::TextColored(GOOD, "The game code is ready. Press Play (on a Steam Deck, Gaming Mode is best).");
                 else
                     ImGui::TextColored(GOOD, "%s", files_ready && !fonts_needed ? "Everything is set up."
+                                                   : files_in_place && !games_ok ? "Your game files are already set up: this version builds its game code from them."
                                                    : "Ready to set up: the first time takes a while.");
                 bool uc = g_cfg.update_check;
                 if (ImGui::Checkbox("Check for updates", &uc)) {

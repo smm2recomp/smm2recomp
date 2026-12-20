@@ -727,6 +727,15 @@ test-texpool-slots: build/test_texpool_slots
 	./build/test_texpool_slots
 .PHONY: test-texpool-slots
 
+# The setup screen's game-file rules: the files already set up are enough to build a new version's game code, a chosen
+# source that is gone doesn't set them up again (runtime/setup_rules.h, #157), no game files
+build/test_setup_rules: tools/test_setup_rules.c runtime/setup_rules.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_setup_rules.c
+test-setup-rules: build/test_setup_rules
+	./build/test_setup_rules
+.PHONY: test-setup-rules
+
 # A log line kept to a few: the first ones, then one every 10 s with the count (runtime/log_limit.h, #130), no game files
 build/test_log_limit: tools/test_log_limit.c runtime/log_limit.h
 	@mkdir -p build

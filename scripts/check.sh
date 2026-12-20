@@ -22,7 +22,7 @@ python3 scripts/test_check_package.py -q
 if $recomp; then
   make -s -C "$root/recomp" test-buildsync test-title-letters test-course-preload test-bg-mute test-bind-ini test-settings-ini \
     test-stick-deadzone test-glyph-set test-pad-order test-hundred-unlocks test-hundred-start test-endless-history test-hybrid \
-    test-online-setup test-supply-rules test-course-pack test-build-jobs test-gamebuild-retry test-texpool-slots test-log-limit test-smm1-dump \
+    test-online-setup test-supply-rules test-course-pack test-build-jobs test-setup-rules test-gamebuild-retry test-texpool-slots test-log-limit test-smm1-dump \
     test-guest-call test-bench test-scroll-bounce
 fi
 if $recomp && [ "$(uname -s)" = Darwin ]; then
