@@ -30,13 +30,20 @@
 //   crash below came 60 frames after the walk ended. goal-pole-smb1, -nsmbu and -3dw end with as many goal rows as
 //   their Eden recordings (122, 213, 371 of 372);
 // - the scene mode leaving 7.
-// A pad script's clock counts player updates, so after a clear it may never reach its end (RECOMP_PAD_EXIT). On the
-// title the clear goes back to the title course and its player; here, about 1300 frames after the clear, the game
-// heads back to a Coursebot scene this boot never set up, registers a style's effects again into the full
-// EffectStaticResInstance heap (12 MB, 1259 blocks in use), and a failed allocation for an emitter set
-// (Enm_KoopaClown_Charge in lesson_002) is used as the emitters' array: a write through null (+0x58 in main+0x2beb60,
-// from main+0x2d1520 on a loader thread). That is where NSMBU and 3D World runs crashed before the second rule.
-// RECOMP_BOOT_KEEP=1 goes on anyway. Addresses are SMM2 v3.0.3, offsets in
+// A pad script's clock counts player updates, so after a clear it may never reach its end (RECOMP_PAD_EXIT).
+// RECOMP_BOOT_KEEP=1 goes on anyway: after the clear and its results the course's scene change (cGoalNormalPlay, 24)
+// heads back to the scene the course was entered from, as after a Coursebot play.
+//
+// That scene is the one the game records on a scene change into the course scenes (CourseIn, Course, GameOver) from
+// any other (main+0x2962fbc, written by main+0xe7dbd0; read by the scene change's start main+0x1792070 for reason 24
+// in My Courses' play, mode 7). Coursebot's Play records the Coursebot (scene 2); the title is itself a course scene,
+// so a request from it records nothing and the record still holds the scene before the title: Boot (0). Going back to
+// Boot runs its start-up again (main+0x16a91e0 registers its resident effects a second time, main+0x633950 kind 0),
+// the vfx resource heap has no room for the second copy, and the failed allocation is used as the emitters' array: a
+// write through null at +0x58 (main+0x2beb60 from main+0x2d1520, on a loader thread). So the boot records the
+// Coursebot as Coursebot's Play would (BEFORE_PLAY), and the clear goes back to the Coursebot. Normal play never has
+// Boot there: every way into a course passes through a scene that isn't a course scene (Coursebot, Course World,
+// Story Mode, the lessons), and the Course Maker's test play changes no scene. Addresses are SMM2 v3.0.3, offsets in
 // main.
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +60,8 @@
 #define REQ_PLAY_STATS MAIN_ADDR(0x1790480)
 #define REQ_COURSE MAIN_ADDR(0x1792890)   // (reason, course number, &{...})
 #define REQ_COMMIT MAIN_ADDR(0x1791020)   // (0)
+#define BEFORE_PLAY MAIN_ADDR(0x2962fbc)  // s32: the scene a course goes back to (the last one before the course scenes)
+#define SCENE_COURSEBOT 2                 // CourseRobot (Boot 0, CourseIn 3, Course 4: the title and the courses)
 #define MODE_TITLE 6
 #define MODE_PLAY 7
 #define RETRY_EVERY 90
@@ -141,6 +150,7 @@ static void request(Cpu *c) {
     uint64_t owner = g64(SAVE_MGR), buf = owner ? g64(owner + 0x20) : 0;
     if (buf < GUEST_LO || buf >= GUEST_HI) fail("the save buffer is not set up");
     memcpy((void *)(uintptr_t)(buf + SLOT_COURSE), course, COURSE_BYTES);
+    s32(BEFORE_PLAY, SCENE_COURSEBOT);  // (the scene Coursebot's Play leaves: the course goes back there, not to Boot)
     c->sp -= 0x20;
     uint64_t params = c->sp;
     s64(params, ~0ull), s32(params + 8, ~0u);
