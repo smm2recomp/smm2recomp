@@ -51,4 +51,4 @@ Reporter's log: /tmp/ghlogs/36421938.log (also on the issue): Super Expert, SMM1
   SMM2 Endless p30; DIAG dropped; check.sh passed; committed bb6db287 on fix/145-early-pause-freeze.
 - Not done: no merge/push/reply (needs Adrian). The card-off pit-miss stall in run "ur" (no retry after
   RECOMP_MOD_TEST_PIT's miss, 500 s, unfixed build) was not looked into - may be harness only.
-- Build output kept at /Volumes/SSD/smm-work/pause-145-build (game lib 137 MB + exe); scratch in ~/smm-work/pause-145.
+- Build output removed (rebuild: make -s GAME=smm2 build/smm2/smm2recomp); scratch in ~/smm-work/pause-145.
