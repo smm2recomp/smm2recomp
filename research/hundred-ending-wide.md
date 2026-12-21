@@ -39,6 +39,17 @@ Branch feat/hundred-ending-wide (worktree worktrees/toad-ending, from origin/mai
 - In game: ~/smm-work/toad-ending/scripts/run.sh <tag> <WxH> <secs> RECOMP_NATIVE_VIEW=0/1
   RECOMP_HUNDRED_FLOW_TEST=ending:1:16:0@600 (shots: data/build/<tag>_hs/, the flow's own at walk / text / credits).
 
-## Where I am (2026-12-21 resume)
-- Game build was cut off mid-compile; rebuilding with `make -s -j10 DATA=../research/native-aspect/data all` (plain
-  `make` only builds the gamelib-id stamp). Next: in-game runs at 4:3 / 21:9 / 16:9, Wide view on/off, then check.sh.
+## Status (2026-12-21): done, waiting for review
+- Built the game (`make -s -j10 DATA=../research/native-aspect/data all`; plain `make` only builds the gamelib-id
+  stamp). In-game runs (run.sh, ending:1:16:0@600) at 960x720, 1680x720 and 1280x720 with RECOMP_NATIVE_VIEW=0/1:
+  Wide view off = letter/pillarboxed 16:9 as before; on = the ending fills 4:3 and 21:9; 16:9 on and off give the
+  same walk shot byte for byte.
+- Found and fixed (a294ae5a): at 4:3 a black diagonal line crossed the SMB1 sky during the walk. SMB1's sky is
+  triangles of the ground model over black; a pixel centre exactly on a shared 45-degree edge was dropped by both
+  triangles (lyt_raster.c LQ_TRI). Triangles now also draw pixels on / 1e-4 outside their edges when the result is
+  fully opaque (blended/translucent triangles keep the strict rule, e.g. NSMBU's lit pass). Old vs new
+  test_smm1ui, 6 cases x 3 shapes x 60 frames: SMB3/SMW identical; SMB1 changes only pixels that were black cracks
+  (4 at 16:9, 105 at 21:9, 2457 at 4:3); NSMBU 33-40 pixels off by <= 2 levels. Only rescue.c uses LQ_TRI, so
+  the other 100 Mario screens are untouched.
+- check.sh passed at a294ae5a. Shots: ~/.switchboard/share/hundred-ending-wide_{walk,thank-you,credits}.png.
+- Next: owner review; merge to main is not this helper's call.
