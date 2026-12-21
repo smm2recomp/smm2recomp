@@ -293,7 +293,9 @@ impl Store {
         touch: bool,
     ) -> Result<Batch, StoreError> {
         let hub = self.hub();
-        let tiers = hub.tiered().then(|| (d, hub.dealing_state(), hub.pack_use()));
+        let tiers = hub
+            .tiered()
+            .then(|| (d, hub.dealing_state(), hub.pack_use()));
         let me_there = hub.me();
         let smm1_use = hub.smm1_use();
         let mut g = self.inner.lock().unwrap();

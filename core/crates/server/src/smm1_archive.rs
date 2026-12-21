@@ -216,9 +216,9 @@ impl Pacer {
         {
             return Err(nb - now);
         }
-        Ok(self
-            .last
-            .map_or(Duration::ZERO, |t| (t + self.interval).saturating_duration_since(now)))
+        Ok(self.last.map_or(Duration::ZERO, |t| {
+            (t + self.interval).saturating_duration_since(now)
+        }))
     }
 
     pub fn sent(&mut self, at: Instant) {
@@ -233,9 +233,7 @@ impl Pacer {
             self.not_before = None;
             return Duration::ZERO;
         }
-        self.pause = (self.pause * 2)
-            .max(self.first_pause)
-            .min(self.max_pause);
+        self.pause = (self.pause * 2).max(self.first_pause).min(self.max_pause);
         let p = retry_after.map_or(self.pause, |r| r.max(self.pause).min(self.max_pause));
         self.not_before = Some(at + p);
         p
@@ -630,6 +628,160 @@ pub fn now_s() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// A stand-in for the archive's API in tests (the Python one, `tools/smm1_archive_mock.py`, is
+/// for runs of the game): `/randomLevels` answers with its levels in the asked band, `/level/<id>`
+/// with a level's sub area; `down` makes it answer 503. It counts the requests.
+#[cfg(test)]
+pub mod stub {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    pub struct Stub {
+        pub base: String,
+        pub requests: Arc<AtomicUsize>,
+        pub down: Arc<AtomicBool>,
+        pub paths: Arc<Mutex<Vec<String>>>,
+    }
+
+    /// An SMM1 main area: start and goal grounds, a Goomba; `extra` parts too.
+    pub fn cdt(style: &str, extra: &[(i8, i64, i64)]) -> Vec<u8> {
+        let mut c =
+            mmk_formats::smm1::Course::parse(&vec![0u8; mmk_formats::smm1::CDT_SIZE]).unwrap();
+        c.header.game_style.set(style);
+        c.header.width = 1280;
+        c.header.timer = 300;
+        for e in c.sound_effects.items.iter_mut() {
+            *e = mmk_formats::smm1::course::SoundEffect::from_slice(
+                &mmk_formats::smm1::course::EMPTY_SOUND,
+                0,
+            );
+        }
+        use mmk_formats::record::Record;
+        let obj = |kind: i8, col: i64, row: i64, h: u32| {
+            let mut o = mmk_formats::smm1::CourseObject::from_slice(&[0u8; 0x20], 0);
+            o.x = (160 * col + 80) as u32;
+            o.y = (160 * row + 80) as i16;
+            o.width = 1;
+            o.height = h as _;
+            o.flags = 0x0600_0840;
+            o.child_flags = 0x800;
+            o.r#type = kind;
+            o.child_type = -1;
+            o.link_id = -1;
+            o.effect_index = -1;
+            o
+        };
+        c.objects.items.push(obj(37, 0, 0, 1));
+        c.objects.items.push(obj(26, 70, 0, 1));
+        c.objects.items.push(obj(0, 10, 1, 1));
+        for &(k, x, y) in extra {
+            c.objects.items.push(obj(k, x, y, 1));
+        }
+        c.to_bytes().unwrap()
+    }
+
+    fn b64e(b: &[u8]) -> String {
+        const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for c in b.chunks(3) {
+            let n = (c[0] as u32) << 16
+                | (*c.get(1).unwrap_or(&0) as u32) << 8
+                | *c.get(2).unwrap_or(&0) as u32;
+            for i in 0..4 {
+                if i <= c.len() {
+                    out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    /// Levels: (id, clears, attempts, main area file, sub area file or None).
+    pub fn level(id: u32, clears: u64, attempts: u64, main: &[u8], sub: Option<&[u8]>) -> Value {
+        json!({
+            "levelid": id, "name": format!("Level {id}"), "creator": "someone",
+            "clears": clears, "failures": attempts - clears, "total_attempts": attempts,
+            "clearrate": clears as f64 / attempts as f64, "stars": 3,
+            "uploadTime": "2016-05-01T10:00:00Z", "gamestyle": "M1", "theme": 0,
+            "has_course_file": true, "sub_objcount": if sub.is_some() { 3 } else { 0 },
+            "course_data_ash": b64e(&mmk_formats::ash0::compress_literal(main)),
+            "sub_ash": sub.map(|s| b64e(&mmk_formats::ash0::compress_literal(s))),
+        })
+    }
+
+    pub fn start(levels: Vec<Value>) -> Stub {
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let base = format!("http://{}", server.server_addr());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let down = Arc::new(AtomicBool::new(false));
+        let paths = Arc::new(Mutex::new(Vec::new()));
+        let (r, dn, ps) = (requests.clone(), down.clone(), paths.clone());
+        std::thread::spawn(move || {
+            for req in server.incoming_requests() {
+                r.fetch_add(1, Ordering::SeqCst);
+                let url = req.url().to_string();
+                ps.lock().unwrap().push(url.clone());
+                if dn.load(Ordering::SeqCst) {
+                    let _ =
+                        req.respond(tiny_http::Response::from_string("down").with_status_code(503));
+                    continue;
+                }
+                let q = |k: &str| -> Option<f64> {
+                    url.split(['?', '&'])
+                        .find_map(|p| p.strip_prefix(&format!("{k}=")))
+                        .and_then(|v| v.parse().ok())
+                };
+                let body = if url.starts_with("/randomLevels") {
+                    let (lo, hi) = (
+                        q("minclearrate").unwrap_or(0.0),
+                        q("maxclearrate").unwrap_or(100.0),
+                    );
+                    let n = q("count").unwrap_or(20.0) as usize;
+                    let out: Vec<Value> = levels
+                        .iter()
+                        .filter(|l| {
+                            let rate = 100.0 * l["clears"].as_f64().unwrap()
+                                / l["total_attempts"].as_f64().unwrap();
+                            rate >= lo && rate <= hi
+                        })
+                        .take(n)
+                        .map(|l| {
+                            let mut l = l.clone();
+                            l.as_object_mut().unwrap().remove("sub_ash");
+                            l
+                        })
+                        .collect();
+                    json!(out)
+                } else if let Some(rest) = url.strip_prefix("/level/") {
+                    let id: u64 = rest.split('?').next().unwrap().parse().unwrap_or(0);
+                    match levels.iter().find(|l| l["levelid"].as_u64() == Some(id)) {
+                        Some(l) => {
+                            let mut l = l.clone();
+                            let sub = l["sub_ash"].clone();
+                            l["course_data_sub_ash"] = sub;
+                            json!([l])
+                        }
+                        None => json!({"error": "not found"}),
+                    }
+                } else {
+                    let _ =
+                        req.respond(tiny_http::Response::from_string("{}").with_status_code(404));
+                    continue;
+                };
+                let _ = req.respond(tiny_http::Response::from_string(body.to_string()));
+            }
+        });
+        Stub {
+            base,
+            requests,
+            down,
+            paths,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,15 +819,22 @@ mod tests {
         );
         assert_eq!(p.wait(t), Ok(Duration::ZERO));
         p.sent(t);
-        assert_eq!(p.wait(t + Duration::from_secs(4)), Ok(Duration::from_secs(6)));
+        assert_eq!(
+            p.wait(t + Duration::from_secs(4)),
+            Ok(Duration::from_secs(6))
+        );
         let pauses: Vec<u64> = (0..7)
             .map(|_| p.answered(false, t, None).as_secs())
             .collect();
         assert_eq!(pauses, [15, 30, 60, 120, 240, 480, 600]);
-        assert_eq!(p.wait(t + Duration::from_secs(100)), Err(Duration::from_secs(500)));
+        assert_eq!(
+            p.wait(t + Duration::from_secs(100)),
+            Err(Duration::from_secs(500))
+        );
         // a longer Retry-After wins, within the cap
         assert_eq!(
-            p.answered(false, t, Some(Duration::from_secs(3600))).as_secs(),
+            p.answered(false, t, Some(Duration::from_secs(3600)))
+                .as_secs(),
             600
         );
         p.answered(true, t, None);
@@ -695,7 +854,9 @@ mod tests {
         assert_eq!(m.display_code, smm1_data_id_to_code(4_005_199));
         assert_eq!(m.display_code, "77A9-0000-003D-1D4F");
         assert_eq!(
-            mmk_formats::course_id::smm2_code_to_data_id(&m.code).unwrap().0,
+            mmk_formats::course_id::smm2_code_to_data_id(&m.code)
+                .unwrap()
+                .0,
             m.data_id
         );
         assert_eq!((m.clears, m.attempts), (30, 100));

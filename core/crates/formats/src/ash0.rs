@@ -171,7 +171,7 @@ pub fn compress_literal(data: &[u8]) -> Vec<u8> {
             while self.n != 0 {
                 self.put(0, 1);
             }
-            while self.out.len() % 4 != 0 {
+            while !self.out.len().is_multiple_of(4) {
                 self.out.push(0);
             }
         }
@@ -261,7 +261,7 @@ mod tests {
                     b
                 })
                 .collect();
-            while v.len() % 4 != 0 {
+            while !v.len().is_multiple_of(4) {
                 v.push(0);
             }
             v

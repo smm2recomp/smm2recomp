@@ -549,7 +549,9 @@ pub fn convert_archive(
         )));
     }
     if !out.losses.dropped_ids.is_empty() {
-        return Err(Skip::Parts(out.losses.dropped_ids.keys().copied().collect()));
+        return Err(Skip::Parts(
+            out.losses.dropped_ids.keys().copied().collect(),
+        ));
     }
     if out.losses.weird > 0 {
         return Err(Skip::WeirdMushroom);
@@ -560,7 +562,6 @@ pub fn convert_archive(
         .map_err(|e| Skip::Unreadable(e.to_string()))?;
     Ok((body, out.name, out.losses))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -747,11 +748,17 @@ mod tests {
         let c = smm2::Course::parse(&body).unwrap();
         assert_eq!(c.main.header.object_count, 1);
         // a sub area the archive should have but doesn't
-        assert_eq!(convert_archive(&z, None, true).unwrap_err(), Skip::NoSubArea);
+        assert_eq!(
+            convert_archive(&z, None, true).unwrap_err(),
+            Skip::NoSubArea
+        );
         // a broken file
         let mut broken = raw.clone();
         broken[0x100] ^= 0xFF;
-        assert_eq!(convert_archive(&broken, None, false).unwrap_err(), Skip::Checksum);
+        assert_eq!(
+            convert_archive(&broken, None, false).unwrap_err(),
+            Skip::Checksum
+        );
         assert!(matches!(
             convert_archive(b"ASH0junk-junk-junk", None, false).unwrap_err(),
             Skip::Unreadable(_)
@@ -764,7 +771,10 @@ mod tests {
         };
         assert!(matches!(skip(&|c| c.header.width = 5000), Skip::Size(_)));
         assert_eq!(skip(&|c| c.header.theme = 9), Skip::Theme(9));
-        assert_eq!(skip(&|c| c.objects.items.push(object(51, 20, 2))), Skip::Parts(vec![51]));
+        assert_eq!(
+            skip(&|c| c.objects.items.push(object(51, 20, 2))),
+            Skip::Parts(vec![51])
+        );
         assert_eq!(
             skip(&|c| {
                 c.header.game_style.set("M1");
@@ -774,7 +784,10 @@ mod tests {
             }),
             Skip::WeirdMushroom
         );
-        assert!(matches!(skip(&|c| c.header.game_style.set("3W")), Skip::Style(_)));
+        assert!(matches!(
+            skip(&|c| c.header.game_style.set("3W")),
+            Skip::Style(_)
+        ));
     }
 
     /// The owner's SMM1 built-ins (skipped without the dump; never part of the project): each

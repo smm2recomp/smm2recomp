@@ -149,7 +149,10 @@ impl Smm1Use {
 /// The SMM1 archive's part of the feed string the C side gives (`hy_feed`): `smm1=archive;<feed>`
 /// or `smm1=mix;<feed>` -> (the use, the rest); anything else -> (off, all of it).
 pub fn split_smm1(feed: &str) -> (Smm1Use, &str) {
-    for (p, u) in [("smm1=archive;", Smm1Use::Only), ("smm1=mix;", Smm1Use::Mix)] {
+    for (p, u) in [
+        ("smm1=archive;", Smm1Use::Only),
+        ("smm1=mix;", Smm1Use::Mix),
+    ] {
         if let Some(rest) = feed.strip_prefix(p) {
             return (u, rest);
         }
@@ -1223,6 +1226,159 @@ mod tests {
             (Some("ocw"), Some(true))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The SMM1 archive used alone: its courses are fetched (sub areas only where they have
+    /// parts), converted, kept apart from SMM2's IDs, skipped with a reason when they can't
+    /// convert, dealt in 100 Mario and never in SMM2's Endless; when it goes down the SMM2 courses
+    /// held are dealt and it says so.
+    #[test]
+    fn smm1_archive_courses_deal_in_100_mario() {
+        use crate::smm1_archive::{self, stub};
+        let main = stub::cdt("M1", &[]);
+        let sub = stub::cdt("M1", &[(1, 5, 2)]);
+        let mut levels = Vec::new();
+        for i in 0..14u32 {
+            // easy (90 % cleared); one with a sub area
+            let s = (i == 3).then_some(sub.as_slice());
+            levels.push(stub::level(100 + i, 90, 100, &main, s));
+        }
+        // a part SMM2 lacks, and a broken file
+        levels.push(stub::level(
+            200,
+            95,
+            100,
+            &stub::cdt("M1", &[(51, 20, 2)]),
+            None,
+        ));
+        let mut broken = stub::level(201, 95, 100, &main, None);
+        broken["course_data_ash"] = json!("QVNIMGp1bms=");
+        levels.push(broken);
+        let api = stub::start(levels);
+        let dir = tmp("smm1");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        // two SMM2 courses held already (the fallback), the same band
+        for i in 0..2 {
+            let mut m = bare(Source::TgrCode, 3_000_104 + i);
+            (m.attempts, m.clears) = (100, 90);
+            store.import(&body("M1", 0), m).unwrap();
+        }
+        let mut archive = smm1_archive::Archive::new(&api.base, Some(&dir));
+        archive.pacer.interval = std::time::Duration::ZERO;
+        let cfg = HubConfig {
+            smm1: Smm1Use::Only,
+            ..config(Feed::None)
+        };
+        let opts = Options {
+            prime: false,
+            ..Options::for_feed(None)
+        };
+        assert!(start_with(
+            store.clone(),
+            cfg,
+            Keys::Find(Vec::new()),
+            None,
+            None,
+            Some(archive),
+            opts
+        ));
+        let t = token(&store);
+        let t = Some(t.as_str());
+        // the warm-up finds the stock short and the fetcher fills it
+        call(
+            &store,
+            "POST",
+            "/api/hub/warm?d=easy&ruleset=hundred",
+            t,
+            b"",
+        );
+        let t0 = std::time::Instant::now();
+        while store.hub_stock(Difficulty::Easy).smm1 < 14 && t0.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(store.hub_stock(Difficulty::Easy).smm1, 14);
+        let held = store.held_from(Source::Smm1, 103).unwrap();
+        assert_eq!(held.data_id, smm1_archive::SMM1_BASE + 103);
+        assert_eq!(
+            held.display_code,
+            mmk_formats::course_id::smm1_data_id_to_code(103)
+        );
+        assert!(store.held_from(Source::TgrCode, 103).is_none());
+        // one search, one sub area: 2 requests
+        let paths = api.paths.lock().unwrap().clone();
+        assert_eq!(paths.len(), 2, "{paths:?}");
+        assert!(paths[0].starts_with("/randomLevels?count=20&minclearrate=66&maxclearrate=100"));
+        assert_eq!(paths[1], "/level/103?files=1");
+        let (_, v) = call(&store, "GET", "/api/hub/smm1", t, b"");
+        assert_eq!(v["use"], "archive");
+        assert_eq!(v["stats"]["skipped"]["parts"], 1);
+        assert_eq!(v["stats"]["skipped"]["unreadable"], 1);
+        assert_eq!(v["stats"]["converted"], 14);
+        assert_eq!(v["stats"]["requests_total"], 2);
+        assert!(dir.join(smm1_archive::STATS_FILE).is_file());
+        // 100 Mario deals SMM1 courses; SMM2's Endless never does
+        call(
+            &store,
+            "POST",
+            "/api/endless/easy/start",
+            t,
+            br#"{"ruleset":"hundred"}"#,
+        );
+        let (_, v) = call(
+            &store,
+            "GET",
+            "/api/endless/easy/next?ruleset=hundred",
+            t,
+            b"",
+        );
+        let courses = v["courses"].as_array().unwrap();
+        assert!(!courses.is_empty());
+        assert!(courses.iter().all(|c| c["source"] == "smm1"), "{courses:?}");
+        call(
+            &store,
+            "POST",
+            "/api/endless/normal/start",
+            t,
+            br#"{"ruleset":"smm2"}"#,
+        );
+        let (_, v) = call(
+            &store,
+            "GET",
+            "/api/endless/normal/next?ruleset=smm2",
+            t,
+            b"",
+        );
+        let courses = v["courses"].as_array().unwrap();
+        assert!(courses.iter().all(|c| c["source"] != "smm1"), "{courses:?}");
+        // the archive goes down: it says so
+        api.down.store(true, std::sync::atomic::Ordering::SeqCst);
+        {
+            let mut h = store.hub().smm1_health.lock().unwrap();
+            for _ in 0..3 {
+                h.note(clock_s(), mmk_modes::supply::Answer::Failed);
+            }
+        }
+        let (_, v) = call(&store, "GET", "/api/hub", t, b"");
+        assert_eq!(v["smm1"]["state"], "down");
+        assert_eq!(v["feed_state"], "down", "the state 100 Mario goes by");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_smm1_use_rides_on_the_feed_string() {
+        assert_eq!(
+            split_smm1("smm1=archive;tgrcode"),
+            (Smm1Use::Only, "tgrcode")
+        );
+        assert_eq!(split_smm1("smm1=mix;"), (Smm1Use::Mix, ""));
+        assert_eq!(split_smm1("ocw:https://x"), (Smm1Use::Off, "ocw:https://x"));
+        // SMM1 IDs never land on an SMM2 one
+        let none = |_: u32| None;
+        let mut alias = ALIAS_BASE;
+        assert_eq!(
+            game_id(Source::Smm1, 3_000_004, &none, &mut alias),
+            crate::smm1_archive::SMM1_BASE + 3_000_004
+        );
     }
 
     #[test]
