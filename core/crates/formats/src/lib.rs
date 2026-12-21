@@ -7,6 +7,7 @@
 pub mod aamp;
 pub mod aes_modes;
 pub mod archive;
+pub mod ash0;
 pub mod audio;
 pub mod bc7;
 pub mod bcn;
