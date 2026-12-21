@@ -1379,6 +1379,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Mix: 100 Mario deals SMM1 archive courses and SMM2 courses side by side; the stock is
+    /// short when either half is.
+    #[test]
+    fn smm1_mix_deals_both() {
+        use crate::smm1_archive;
+        let dir = tmp("smm1mix");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        // half the low-water mark of each (10 of 20)
+        for i in 0..10u32 {
+            let mut m = bare(Source::TgrCode, 3_000_200 + i);
+            (m.attempts, m.clears) = (100, 90);
+            store.import(&body("M1", 0), m).unwrap();
+            let level = json!({"name": format!("SMM1 {i}"), "creator": "someone", "clears": 90,
+                "total_attempts": 100, "gamestyle": "M1"});
+            let m = smm1_archive::meta_of(500 + i, &level);
+            store.import(&body("M1", 0), m).unwrap();
+        }
+        let cfg = HubConfig {
+            smm1: Smm1Use::Mix,
+            ..config(Feed::None)
+        };
+        let opts = Options {
+            prime: false,
+            ..Options::for_feed(None)
+        };
+        assert!(start_with(
+            store.clone(),
+            cfg,
+            Keys::Find(Vec::new()),
+            None,
+            None,
+            None,
+            opts
+        ));
+        let stock = store.hub_stock(Difficulty::Easy);
+        assert_eq!((stock.smm1, stock.smm2), (10, 10));
+        assert!(!stock.short(Difficulty::Easy, Smm1Use::Mix));
+        let half_short = crate::endless::Stock {
+            smm1: 0,
+            ..stock
+        };
+        assert!(half_short.short(Difficulty::Easy, Smm1Use::Mix));
+        let t = token(&store);
+        let t = Some(t.as_str());
+        call(
+            &store,
+            "POST",
+            "/api/endless/easy/start",
+            t,
+            br#"{"ruleset":"hundred"}"#,
+        );
+        let (_, v) = call(
+            &store,
+            "GET",
+            "/api/endless/easy/next?count=10&ruleset=hundred",
+            t,
+            b"",
+        );
+        let courses = v["courses"].as_array().unwrap();
+        let smm1 = courses.iter().filter(|c| c["source"] == "smm1").count();
+        assert!(smm1 > 0 && smm1 < courses.len(), "{courses:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_smm1_use_rides_on_the_feed_string() {
         assert_eq!(
