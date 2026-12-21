@@ -59,6 +59,7 @@ pub unsafe extern "C" fn mmk_embed_start(
         .then(|| unsafe { std::slice::from_raw_parts(image, image_len) });
     let config = HubConfig {
         feed,
+        smm1: hub::Smm1Use::Off,
         pack_dir: None,
         pack_use: hub::PackUse::Fallback,
     };
@@ -98,7 +99,8 @@ pub struct MmkEmbedConfig {
     pub dir: *const c_char,
     /// The local account's name.
     pub name: *const c_char,
-    /// `"tgrcode"`, `"ocw:<base>"` or `""` ([`mmk_server::hub::Feed`]).
+    /// `"tgrcode"`, `"ocw:<base>"` or `""` ([`mmk_server::hub::Feed`]), after `smm1=archive;` or
+    /// `smm1=mix;` when the SMM1 archive is used too ([`mmk_server::hub::split_smm1`]).
     pub feed: *const c_char,
     /// The course pack's folder; null: no pack.
     pub pack_dir: *const c_char,
@@ -133,8 +135,10 @@ pub unsafe extern "C" fn mmk_embed_start2(
     let (Some(dir), Some(name)) = (s(c.dir), s(c.name)) else {
         return 0;
     };
-    let feed_name = s(c.feed).unwrap_or_default();
-    let feed = Feed::parse(&feed_name).unwrap_or_else(|| {
+    let whole = s(c.feed).unwrap_or_default();
+    // (`smm1=archive;<feed>` / `smm1=mix;<feed>`: the SMM1 archive too, hy_feed's)
+    let (smm1, feed_name) = hub::split_smm1(&whole);
+    let feed = Feed::parse(feed_name).unwrap_or_else(|| {
         // (never a token in it: hy_feed gives none, so it can be logged)
         eprintln!("[embed-server] feed {feed_name:?}: not one it knows, started with no feed");
         Feed::None
@@ -143,6 +147,7 @@ pub unsafe extern "C" fn mmk_embed_start2(
         .then(|| unsafe { std::slice::from_raw_parts(c.image, c.image_len) });
     let config = HubConfig {
         feed,
+        smm1,
         pack_dir: s(c.pack_dir).filter(|d| !d.is_empty()).map(PathBuf::from),
         pack_use: hub::pack_use_of(&s(c.pack_use).unwrap_or_default()),
     };
@@ -170,6 +175,9 @@ pub struct MmkHubStatus {
     pub feed_state: i32,
     pub service: [u32; 4],
     pub pack: [u32; 4],
+    /// The SMM1 archive's state (`EMBED_FEED_*`; none when it isn't used) and its held courses.
+    pub smm1_state: i32,
+    pub smm1: [u32; 4],
 }
 
 /// The pack's status now; false: no hub with a pack folder in this process (the hub opens it:
@@ -272,11 +280,14 @@ pub unsafe extern "C" fn mmk_hub_status(out: *mut MmkHubStatus) -> bool {
         return false;
     };
     let (state, service, pack) = hub::status(store);
+    let smm1 = hub::smm1_stock(store);
     unsafe {
         *out = MmkHubStatus {
             feed_state: state as i32,
             service,
             pack,
+            smm1_state: store.hub().smm1_state() as i32,
+            smm1,
         };
     }
     true
@@ -368,6 +379,8 @@ mod tests {
             feed_state: -1,
             service: [9; 4],
             pack: [9; 4],
+            smm1_state: -1,
+            smm1: [9; 4],
         };
         assert!(!unsafe { mmk_hub_status(&mut status) }, "no server yet");
         let cfg = MmkEmbedConfig {

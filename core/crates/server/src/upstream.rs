@@ -147,6 +147,60 @@ pub struct Chain {
     pub pack_stock: Arc<Mutex<[Option<usize>; 4]>>,
     /// The feed also gives Course World's lists, thumbnails and Super Worlds (TGRCode's does).
     pub extras: bool,
+    /// The SMM1 archive, when the player chose it for 100 Mario ([`crate::hub::Smm1Use`]).
+    pub smm1: Option<Smm1Lane>,
+}
+
+/// The SMM1 archive's client for the fetcher, its use and state: it paces itself
+/// ([`crate::smm1_archive::Archive`]'s interval and backoff), so its requests don't wait on the
+/// feed's pacing nor the feed's on its.
+pub struct Smm1Lane {
+    pub archive: crate::smm1_archive::Archive,
+    pub use_: crate::hub::Smm1Use,
+    pub health: Arc<Mutex<FeedHealth>>,
+    searched: [Option<Instant>; 4],
+    cooldown: Duration,
+}
+
+impl Smm1Lane {
+    pub fn new(
+        archive: crate::smm1_archive::Archive,
+        use_: crate::hub::Smm1Use,
+        health: Arc<Mutex<FeedHealth>>,
+    ) -> Self {
+        Self {
+            archive,
+            use_,
+            health,
+            searched: [None; 4],
+            cooldown: Duration::from_secs(crate::smm1_archive::COOLDOWN_S),
+        }
+    }
+
+    /// No cooldown between searches (tests).
+    pub fn without_cooldown(mut self) -> Self {
+        self.cooldown = Duration::ZERO;
+        self
+    }
+
+    fn note(&self, answer: Answer) {
+        let mut h = self.health.lock().unwrap();
+        let before = h.state(crate::hub::clock_s());
+        h.note(crate::hub::clock_s(), answer);
+        let after = h.state(crate::hub::clock_s());
+        if after != before {
+            eprintln!(
+                "[smm1] the SMM1 archive is {} (was {}){}",
+                after.name(),
+                before.name(),
+                if after == FeedState::Down {
+                    ": 100 Mario deals SMM2 courses until it answers"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
 }
 
 impl Chain {
@@ -159,6 +213,7 @@ impl Chain {
             health: Arc::new(Mutex::new(FeedHealth::new(true))),
             pack_stock: Default::default(),
             extras: true,
+            smm1: None,
         }
     }
 }
@@ -877,6 +932,8 @@ struct Fetcher {
     pack_stock: Arc<Mutex<[Option<usize>; 4]>>,
     /// The feed's state from its answers to the Endless searches and course files.
     health: Arc<Mutex<FeedHealth>>,
+    /// The SMM1 archive ([`Chain::smm1`]).
+    smm1: Option<Smm1Lane>,
 }
 
 impl Fetcher {
@@ -924,6 +981,7 @@ impl Fetcher {
             pack_use: chain.pack_use,
             pack_stock: chain.pack_stock,
             health: chain.health,
+            smm1: chain.smm1,
         }
     }
 
@@ -1554,6 +1612,119 @@ impl Fetcher {
     /// whatever its band courses still leave short (the pick deals the service's band and widened
     /// courses before the pack's: [`supply::tier`]). Returns how many were imported.
     fn wanted(&mut self, store: &Store, d: Difficulty) -> usize {
+        use crate::hub::Smm1Use;
+        // the SMM1 archive first when the player chose it; used alone, the SMM2 feed and the pack
+        // only while it isn't answering or has given nothing (the fallback)
+        let mut added = 0;
+        match self.smm1.as_ref().map(|l| l.use_) {
+            Some(Smm1Use::Only) => {
+                let got = self.fill_from_smm1(store, d);
+                added += got.unwrap_or(0);
+                let down = self.smm1.as_ref().is_some_and(|l| {
+                    l.health.lock().unwrap().state(crate::hub::clock_s()) == FeedState::Down
+                });
+                if !down && got.is_some_and(|n| n > 0) {
+                    return added;
+                }
+                if !down && !store.hub_stock(d).short(d, Smm1Use::Off) {
+                    return added;
+                }
+            }
+            Some(Smm1Use::Mix) => added += self.fill_from_smm1(store, d).unwrap_or(0),
+            _ => {}
+        }
+        added + self.wanted_smm2(store, d)
+    }
+
+    /// The SMM1 archive searched for `d` (one search per its cooldown; not while it is down,
+    /// until its probe), then the courses not held yet fetched, converted and imported. None: not
+    /// asked.
+    fn fill_from_smm1(&mut self, store: &Store, d: Difficulty) -> Option<usize> {
+        let lane = self.smm1.as_mut()?;
+        if !lane.health.lock().unwrap().may_ask(crate::hub::clock_s()) {
+            return None;
+        }
+        if lane.searched[d.index()].is_some_and(|t| t.elapsed() < lane.cooldown) {
+            return None;
+        }
+        lane.searched[d.index()] = Some(Instant::now());
+        let have = store.hub_stock(d).smm1;
+        // (a few more than short: some won't convert)
+        let want = (supply::low_water(d).saturating_sub(have) * 3 / 2)
+            .clamp(4, crate::smm1_archive::MAX_BATCH);
+        let held = |id: u32| store.held_from(supply::Source::Smm1, id).is_some();
+        let t0 = Instant::now();
+        let found = match lane.archive.search(d, want, &held) {
+            Ok(f) => {
+                lane.note(Answer::Ok {
+                    ms: t0.elapsed().as_millis() as u64,
+                    file: false,
+                });
+                f
+            }
+            Err(e) => {
+                lane.note(match e {
+                    SourceError::Busy(_) => Answer::Busy,
+                    SourceError::Failed(_) => Answer::Failed,
+                });
+                eprintln!(
+                    "[smm1] {}: {e} (100 Mario plays the courses held, SMM2's meanwhile)",
+                    d.name()
+                );
+                return Some(0);
+            }
+        };
+        let mut added = 0;
+        let mut skipped = 0;
+        for f in &found {
+            let t0 = Instant::now();
+            let body = match lane.archive.fetch(f) {
+                Ok(Some(b)) => {
+                    lane.note(Answer::Ok {
+                        ms: t0.elapsed().as_millis() as u64,
+                        file: true,
+                    });
+                    b
+                }
+                Ok(None) => {
+                    skipped += 1;
+                    continue;
+                }
+                Err(e) => {
+                    lane.note(match e {
+                        SourceError::Busy(_) => Answer::Busy,
+                        SourceError::Failed(_) => Answer::Failed,
+                    });
+                    eprintln!("[smm1] {}: {e}", f.meta.display_code);
+                    break;
+                }
+            };
+            match store.import(&body, f.meta.clone()) {
+                Ok(m) => {
+                    added += 1;
+                    eprintln!(
+                        "[smm1] {} {:?} -> {} ({} clears / {} attempts)",
+                        m.display_code(),
+                        m.name,
+                        m.code,
+                        m.clears,
+                        m.attempts
+                    );
+                }
+                Err(e) => eprintln!("[smm1] import {}: {e:?}", f.meta.display_code),
+            }
+        }
+        store.flush_index();
+        eprintln!(
+            "[smm1] {}: {added} new SMM1 courses of {} found ({skipped} skipped)",
+            d.name(),
+            found.len()
+        );
+        Some(added)
+    }
+
+    /// [`Self::wanted`]'s SMM2 part: the feed and the pack in the tier order's turn.
+    fn wanted_smm2(&mut self, store: &Store, d: Difficulty) -> usize {
         let first = self.pack_first(d);
         let mut added = 0;
         if first {
@@ -3130,6 +3301,7 @@ mod chain_tests {
             health: Arc::new(Mutex::new(FeedHealth::new(true))),
             pack_stock: Default::default(),
             extras: false,
+            smm1: None,
         };
         Fetcher::with_chain(
             chain,

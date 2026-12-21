@@ -93,20 +93,50 @@ pub struct Batch {
 /// service's (every source but the pack: the device's own too) and the pack's imported ones.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stock {
+    /// What the player is shown as ready: the service's (with the SMM1 archive used only: the
+    /// archive's; mixed: both).
     pub service: usize,
+    /// The pack's (with the SMM1 archive used only: the service's SMM2 courses too, the fallback).
     pub pack: usize,
+    /// The SMM1 archive's and the SMM2 courses' (the service's), apart.
+    pub smm1: usize,
+    pub smm2: usize,
+}
+
+impl Stock {
+    /// The difficulty is short of courses (the fetcher is asked for more): the stock below the
+    /// low-water mark; with the SMM1 archive only, its courses below it; mixed, either half
+    /// below half of it.
+    pub fn short(&self, d: Difficulty, smm1: crate::hub::Smm1Use) -> bool {
+        use crate::hub::Smm1Use;
+        match smm1 {
+            Smm1Use::Off => supply::short(self.service + self.pack, d),
+            Smm1Use::Only => supply::short(self.smm1, d),
+            Smm1Use::Mix => {
+                let half = supply::low_water(d).div_ceil(2);
+                self.smm1 < half || self.smm2 + self.pack < half
+            }
+        }
+    }
 }
 
 /// A held course as the pick rule sees it; `tiers`: the supply's order (None: plain), `mine`: the
-/// player's own on the service (never drawn).
+/// player's own on the service (never drawn). `smm1`: the SMM1 archive's use and the run's
+/// ruleset: its courses are dealt only in 100 Mario and only while it is used; used alone, the
+/// SMM2 courses come after them (as the pack's do).
 fn candidate(
     m: &Meta,
     banned: &HashSet<u32>,
     tiers: Option<(Difficulty, supply::FeedState, supply::PackUse)>,
     mine: Option<&(Source, String)>,
+    smm1: (crate::hub::Smm1Use, Ruleset),
 ) -> Candidate {
+    use crate::hub::Smm1Use;
     let own_there =
         mine.is_some_and(|(s, pid)| m.source == *s && !pid.is_empty() && m.maker_pid == *pid);
+    let is_smm1 = m.source == Source::Smm1;
+    let smm1_off = is_smm1 && (smm1.0 == Smm1Use::Off || smm1.1 != Ruleset::Hundred);
+    let fallback = smm1 == (Smm1Use::Only, Ruleset::Hundred) && !is_smm1;
     Candidate {
         id: m.code.clone(),
         name: m.name.clone(),
@@ -119,10 +149,14 @@ fn candidate(
         hint: (m.hint >= 0)
             .then(|| Difficulty::from_index(m.hint as usize))
             .flatten(),
-        broken: (m.owner != 0 && banned.contains(&m.owner)) || own_there,
+        broken: (m.owner != 0 && banned.contains(&m.owner)) || own_there || smm1_off,
         source: m.source,
         tiers: tiers.map(|(d, feed, pack_use)| {
-            supply::tiers(m.source == Source::Archive, d, feed, pack_use)
+            if fallback && m.source != Source::Archive {
+                supply::tiers(true, d, feed, supply::PackUse::Fallback)
+            } else {
+                supply::tiers(m.source == Source::Archive, d, feed, pack_use)
+            }
         }),
     }
 }
@@ -259,8 +293,9 @@ impl Store {
         touch: bool,
     ) -> Result<Batch, StoreError> {
         let hub = self.hub();
-        let tiers = hub.tiered().then(|| (d, hub.feed_state(), hub.pack_use()));
+        let tiers = hub.tiered().then(|| (d, hub.dealing_state(), hub.pack_use()));
         let me_there = hub.me();
+        let smm1_use = hub.smm1_use();
         let mut g = self.inner.lock().unwrap();
         let seed = g.next_seed();
         let Inner {
@@ -300,9 +335,10 @@ impl Store {
                 .filter(|a| a.banned)
                 .map(|a| a.id)
                 .collect();
+            let ruleset = rec.status.ruleset;
             let cands: Vec<Candidate> = courses
                 .iter()
-                .map(|m| candidate(m, &banned, tiers, me_there.as_ref()))
+                .map(|m| candidate(m, &banned, tiers, me_there.as_ref(), (smm1_use, ruleset)))
                 .collect();
             let rule: mmk_modes::endless::PickRule = match rec.status.ruleset {
                 Ruleset::Smm2 => pick,
@@ -353,7 +389,15 @@ impl Store {
                 let castles: Vec<Candidate> = courses
                     .iter()
                     .filter(|m| m.theme == CASTLE && !taken.contains(&m.code))
-                    .map(|m| candidate(m, &banned, tiers, me_there.as_ref()))
+                    .map(|m| {
+                        candidate(
+                            m,
+                            &banned,
+                            tiers,
+                            me_there.as_ref(),
+                            (smm1_use, Ruleset::Hundred),
+                        )
+                    })
                     .collect();
                 // (one the player hasn't cleared, if there is one)
                 let not_mine: HashSet<&str> = mine.iter().map(String::as_str).collect();
@@ -389,7 +433,7 @@ impl Store {
         self.save_endless(&g)?;
         drop(g);
         // the bands ran dry, or the stock is below its low-water mark: the fetcher brings more
-        if widened || (refilled && hub.tiered() && supply::short(self.stock_total(d), d)) {
+        if widened || (refilled && hub.tiered() && self.hub_short(d)) {
             self.short_of(d);
         }
         Ok(Batch {
@@ -529,6 +573,8 @@ impl Store {
     /// player has played or been dealt lately: the hub's stock (course-supply.md, "Stock and feed
     /// states").
     pub fn hub_stock(&self, d: Difficulty) -> Stock {
+        use crate::hub::Smm1Use;
+        let smm1_use = self.hub().smm1_use();
         let g = self.inner.lock().unwrap();
         let seen: HashSet<&str> = g
             .played
@@ -554,11 +600,22 @@ impl Store {
             if hundred_fit(&c, d) != Fit::Band {
                 continue;
             }
-            if m.source == Source::Archive {
-                out.pack += 1;
-            } else {
-                out.service += 1;
+            match m.source {
+                Source::Archive => out.pack += 1,
+                Source::Smm1 => out.smm1 += 1,
+                _ => out.smm2 += 1,
             }
+        }
+        match smm1_use {
+            Smm1Use::Off => out.service = out.smm2,
+            Smm1Use::Only => {
+                out.service = out.smm1;
+                out.pack += out.smm2;
+            }
+            Smm1Use::Mix => out.service = out.smm1 + out.smm2,
+        }
+        if smm1_use == Smm1Use::Off {
+            out.smm1 = 0;
         }
         out
     }
@@ -568,13 +625,18 @@ impl Store {
         s.service + s.pack
     }
 
+    /// The hub's stock of `d` is short ([`Stock::short`]).
+    pub fn hub_short(&self, d: Difficulty) -> bool {
+        self.hub_stock(d).short(d, self.hub().smm1_use())
+    }
+
     /// Challenge Modes opened (`POST /api/hub/warm`): the stock of `d` topped up when it is short,
     /// and the player's run of `ruleset` on `d`, if one can go on, has its next batch drawn now
     /// (held courses only), so its first course is there at once. Returns the courses held ahead:
     /// the run's queue, or with no run the stock.
     pub fn hub_warm(&self, who: &str, d: Difficulty, ruleset: Ruleset) -> usize {
         let stock = self.stock_total(d);
-        if supply::short(stock, d) {
+        if self.hub_short(d) {
             self.short_of(d);
         }
         let can_go_on = {

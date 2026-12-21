@@ -75,6 +75,7 @@ pub mod hub;
 pub mod lists;
 pub mod ocw;
 pub mod pack;
+pub mod smm1_archive;
 pub mod smm1_convert;
 pub mod superworlds;
 pub mod upstream;
@@ -988,7 +989,7 @@ impl Store {
     fn evict(&self, g: &mut Inner, source: hub::Source) -> usize {
         if !matches!(
             source,
-            hub::Source::Nextendo | hub::Source::Ocw | hub::Source::Archive
+            hub::Source::Nextendo | hub::Source::Ocw | hub::Source::Archive | hub::Source::Smm1
         ) {
             return 0;
         }

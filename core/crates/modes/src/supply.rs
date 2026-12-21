@@ -25,11 +25,14 @@ pub enum Source {
     /// good in December 2026 (#152) and nothing adds to it any more; kept so a store that holds
     /// such courses reads them back as they are.
     Nextendo,
+    /// The SMM1 archive (Archive Team's 2021 grab of SMM1's course world, through a community
+    /// API: `mmk_server::smm1_archive`), converted to SMM2 courses; opt in (`smm1_courses=`).
+    Smm1,
 }
 
 impl Source {
     /// The name in `index.json`, the HTTP routes and the mod (`"local"`, `"tgrcode"`,
-    /// `"archive"`, `"ocw"`, `"nextendo"`).
+    /// `"archive"`, `"ocw"`, `"nextendo"`, `"smm1"`).
     pub fn name(self) -> &'static str {
         match self {
             Source::Local => "local",
@@ -37,6 +40,7 @@ impl Source {
             Source::Archive => "archive",
             Source::Ocw => "ocw",
             Source::Nextendo => "nextendo",
+            Source::Smm1 => "smm1",
         }
     }
 
@@ -47,6 +51,7 @@ impl Source {
             "archive" => Source::Archive,
             "ocw" => Source::Ocw,
             "nextendo" => Source::Nextendo,
+            "smm1" => Source::Smm1,
             _ => return None,
         })
     }
@@ -291,6 +296,7 @@ mod tests {
             Source::Archive,
             Source::Ocw,
             Source::Nextendo,
+            Source::Smm1,
         ] {
             assert_eq!(Source::from_name(s.name()), Some(s));
         }

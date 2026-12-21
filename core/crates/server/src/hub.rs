@@ -122,10 +122,47 @@ impl Feed {
     }
 }
 
+/// Where 100 Mario's courses come from besides the feed: the SMM1 archive
+/// ([`crate::smm1_archive`]), opted into in smm2mods.ini (`smm1_courses=`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Smm1Use {
+    /// SMM2 courses only (the default; SMM1 courses held from before are not dealt).
+    #[default]
+    Off,
+    /// SMM1 archive courses; the feed's SMM2 courses (and the pack's) only while the archive
+    /// has none to give or isn't answering.
+    Only,
+    /// Both, about half each.
+    Mix,
+}
+
+impl Smm1Use {
+    pub fn name(self) -> &'static str {
+        match self {
+            Smm1Use::Off => "off",
+            Smm1Use::Only => "archive",
+            Smm1Use::Mix => "mix",
+        }
+    }
+}
+
+/// The SMM1 archive's part of the feed string the C side gives (`hy_feed`): `smm1=archive;<feed>`
+/// or `smm1=mix;<feed>` -> (the use, the rest); anything else -> (off, all of it).
+pub fn split_smm1(feed: &str) -> (Smm1Use, &str) {
+    for (p, u) in [("smm1=archive;", Smm1Use::Only), ("smm1=mix;", Smm1Use::Mix)] {
+        if let Some(rest) = feed.strip_prefix(p) {
+            return (u, rest);
+        }
+    }
+    (Smm1Use::Off, feed)
+}
+
 /// What the hub is started with (`MmkEmbedConfig`).
 #[derive(Clone, Debug)]
 pub struct HubConfig {
     pub feed: Feed,
+    /// The SMM1 archive's use (off: none of its requests is ever made).
+    pub smm1: Smm1Use,
     /// The pack's folder (`coursepack`, beside the server's); None: no pack.
     pub pack_dir: Option<std::path::PathBuf>,
     pub pack_use: PackUse,
@@ -146,6 +183,9 @@ pub struct Hub {
     pub config: Option<HubConfig>,
     /// The feed's state (shared with the fetcher).
     pub health: Arc<Mutex<FeedHealth>>,
+    /// The SMM1 archive's state and stats (shared with the fetcher), when it is used.
+    pub smm1_health: Arc<Mutex<FeedHealth>>,
+    pub smm1_stats: Mutex<Option<Arc<Mutex<crate::smm1_archive::Stats>>>>,
     /// The course key table for pushed files (shared with the fetcher).
     pub(crate) decoder: Arc<Mutex<Decoder>>,
     /// The course pack ([`crate::pack::Pack`], as [`crate::pack::start`] attached it to the
@@ -170,8 +210,11 @@ impl Hub {
 
     fn new(config: Option<HubConfig>, keys: Keys, pack: Option<Arc<crate::pack::Pack>>) -> Self {
         let feed = config.as_ref().map_or(Feed::None, |c| c.feed.clone());
+        let smm1 = config.as_ref().map_or(Smm1Use::Off, |c| c.smm1);
         Self {
             health: Arc::new(Mutex::new(FeedHealth::new(feed != Feed::None))),
+            smm1_health: Arc::new(Mutex::new(FeedHealth::new(smm1 != Smm1Use::Off))),
+            smm1_stats: Mutex::new(None),
             decoder: Arc::new(Mutex::new(Decoder::new(keys))),
             pack,
             pack_stock: Default::default(),
@@ -184,6 +227,25 @@ impl Hub {
     /// The feed's state now.
     pub fn feed_state(&self) -> FeedState {
         self.health.lock().unwrap().state(clock_s())
+    }
+
+    /// The SMM1 archive's use.
+    pub fn smm1_use(&self) -> Smm1Use {
+        self.config.as_ref().map_or(Smm1Use::Off, |c| c.smm1)
+    }
+
+    /// The SMM1 archive's state now (None when it isn't used).
+    pub fn smm1_state(&self) -> FeedState {
+        self.smm1_health.lock().unwrap().state(clock_s())
+    }
+
+    /// The state 100 Mario's notices go by: the archive's when it is the only source, else the
+    /// feed's.
+    pub fn dealing_state(&self) -> FeedState {
+        match self.smm1_use() {
+            Smm1Use::Only => self.smm1_state(),
+            _ => self.feed_state(),
+        }
     }
 
     pub fn pack_use(&self) -> PackUse {
@@ -235,7 +297,12 @@ pub fn status(store: &Store) -> (FeedState, [u32; 4], [u32; 4]) {
         service[d.index()] = s.service as u32;
         pack[d.index()] = told[d.index()].unwrap_or(s.pack) as u32;
     }
-    (hub.feed_state(), service, pack)
+    (hub.dealing_state(), service, pack)
+}
+
+/// The SMM1 archive's held, unplayed courses per difficulty (C: `mmk_hub_status` `smm1`).
+pub fn smm1_stock(store: &Store) -> [u32; 4] {
+    Difficulty::ALL.map(|d| store.hub_stock(d).smm1 as u32)
 }
 
 /// Start the hub for `store` (once; false if it has one already): its state, and the fetcher over
@@ -250,7 +317,21 @@ pub fn start(
     pack: Option<Box<dyn upstream::Source>>,
     opts: Options,
 ) -> bool {
+    start_with(store, config, keys, primary, pack, None, opts)
+}
+
+/// [`start`] with the SMM1 archive's client too (when [`HubConfig::smm1`] uses it).
+pub fn start_with(
+    store: Arc<Store>,
+    config: HubConfig,
+    keys: Keys,
+    primary: Option<Box<dyn upstream::Source>>,
+    pack: Option<Box<dyn upstream::Source>>,
+    smm1: Option<crate::smm1_archive::Archive>,
+    opts: Options,
+) -> bool {
     let kind = config.feed.source();
+    let smm1_use = config.smm1;
     let extras = config.feed == Feed::TgrCode;
     let pack_use = config.pack_use;
     // (the pack [`crate::pack::start`] opened and attached for this store: one reader and one
@@ -271,8 +352,13 @@ pub fn start(
         (Some(k), Some(p)) => Some((k, p)),
         _ => None,
     };
-    if primary.is_some() || pack.is_some() {
+    let smm1 = smm1.filter(|_| smm1_use != Smm1Use::Off).map(|a| {
+        *hub.smm1_stats.lock().unwrap() = Some(a.stats());
+        upstream::Smm1Lane::new(a, smm1_use, hub.smm1_health.clone())
+    });
+    if primary.is_some() || pack.is_some() || smm1.is_some() {
         let chain = Chain {
+            smm1,
             primary,
             pack,
             pack_use,
@@ -320,14 +406,30 @@ pub fn start_feed(store: Arc<Store>, config: HubConfig, image: Option<&[u8]>) ->
         let pack = crate::pack::start(&store, dir, config.pack_use);
         Box::new(pack.archive()) as Box<dyn upstream::Source>
     });
+    let smm1 = (config.smm1 != Smm1Use::Off).then(|| {
+        // (tests: MMK_SMM1_TEST_BASE=http://127.0.0.1:<port> - tools/smm1_archive_mock.py, this
+        // machine only)
+        let base = match std::env::var("MMK_SMM1_TEST_BASE") {
+            Ok(t) if is_loopback_base(&t) => {
+                eprintln!("[hub] the SMM1 archive from the test stand-in at {t}");
+                t
+            }
+            _ => crate::smm1_archive::DEFAULT_BASE.to_string(),
+        };
+        eprintln!(
+            "[hub] SMM1 archive courses: {} (a community archive with no published terms; read only)",
+            config.smm1.name()
+        );
+        crate::smm1_archive::Archive::new(&base, Some(store.dir()))
+    });
     let opts = Options::for_feed(config.feed.source());
-    start(store, config, keys, primary, pack, opts)
+    start_with(store, config, keys, primary, pack, smm1, opts)
 }
 
 /// A source the player's native play may push courses of (not the device's own; not Nextendo's,
 /// which shut down for good: #152).
 fn pushed(s: Source) -> bool {
-    !matches!(s, Source::Local | Source::Nextendo)
+    !matches!(s, Source::Local | Source::Nextendo | Source::Smm1)
 }
 
 /// The data ID the game is given for a course of `source` with the source's own `src_id` (the
@@ -345,9 +447,15 @@ pub fn game_id(
     next_alias: &mut u32,
 ) -> u32 {
     let own_range = source == Source::Nextendo && (0x10_0000..OWN_ID_MAX).contains(&src_id);
-    let taken = held(src_id).is_some_and(|h| h != (source, src_id));
+    // (an SMM1 archive course: its level ID in a range of its own, never an SMM2 data ID)
+    let id = if source == Source::Smm1 {
+        crate::smm1_archive::game_data_id(src_id)
+    } else {
+        src_id
+    };
+    let taken = held(id).is_some_and(|h| h != (source, src_id));
     if !own_range && !taken {
-        return src_id;
+        return id;
     }
     // (the next alias no course holds; nothing is refused for a collision)
     loop {
@@ -452,6 +560,7 @@ pub(crate) fn route(
     let ours = matches!(
         (method, parts),
         ("GET", ["api", "hub"])
+            | ("GET", ["api", "hub", "smm1"])
             | ("POST", ["api", "hub", "warm"])
             | ("PUT", ["api", "hub", "me"])
             | ("POST", ["api", "endless", "candidates"])
@@ -478,6 +587,9 @@ pub(crate) fn route(
     }
     let ok = |status: u16, v: Value| (status, "application/json", serde_json::to_vec(&v).unwrap());
     let hub = store.hub();
+    if (method, parts) == ("GET", &["api", "hub", "smm1"][..]) {
+        return Some(ok(200, smm1_json(store)));
+    }
     let difficulty = |name: Option<&str>| name.and_then(Difficulty::from_name);
     Some(match (method, parts) {
         ("GET", ["api", "hub"]) => ok(200, hub_json(store)),
@@ -609,7 +721,29 @@ fn hub_json(store: &Store) -> Value {
         .to_json(),
     };
     json!({ "feed": feed.name(), "feed_state": state.name(), "since": since, "stock": stock,
-            "pack": pack_json })
+            "pack": pack_json, "smm1": {
+                "use": hub.smm1_use().name(),
+                "state": hub.smm1_state().name(),
+            } })
+}
+
+/// `GET /api/hub/smm1`: the SMM1 archive's use, state and stats (requests sent, converted,
+/// skipped and why).
+fn smm1_json(store: &Store) -> Value {
+    let hub = store.hub();
+    let stats = hub
+        .smm1_stats
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|s| s.lock().unwrap().to_json());
+    json!({
+        "use": hub.smm1_use().name(),
+        "state": hub.smm1_state().name(),
+        "source": crate::smm1_archive::DEFAULT_BASE,
+        "terms": "none published (a community archive: read only, a few requests a minute)",
+        "stats": stats,
+    })
 }
 
 /// `/api/pack` and its actions (WP3's; [`route`] has checked the path and the account): the pack
@@ -699,6 +833,7 @@ mod tests {
     fn config(feed: Feed) -> HubConfig {
         HubConfig {
             feed,
+            smm1: Smm1Use::Off,
             pack_dir: None,
             pack_use: PackUse::Fallback,
         }
@@ -745,6 +880,7 @@ mod tests {
         let t = token(&store);
         let cfg = HubConfig {
             feed: Feed::None,
+            smm1: Smm1Use::Off,
             pack_dir: Some(dir.join("coursepack")),
             pack_use: PackUse::Fallback,
         };
