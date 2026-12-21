@@ -895,7 +895,8 @@ static void band_fade_end(void) {  // (end_pass: enc still open)
 
 // Background fill (games/smm2/native_view.c widescreen_bg_fill, Screen & Sound > Background fill): the pass marked at
 // the frame's first draw into a reshaped target - a flat 2D background's own pass - is copied when it ends, and the
-// next pass into that target (the course's) starts by drawing the copy back: Zoomed, the Switch's 216-row window of
+// next pass into that target (the course's) starts by drawing the copy back: Zoomed (only with
+// RECOMP_BG_ZOOM_REDRAW=1 now: the game draws it enlarged itself, games/smm2/native_view.c s_zoom), the Switch's 216-row window of
 // the art scaled to the image's height in whole pixels per art pixel (about the same factor across, centred: the
 // sides are cut); Mirrored, the rows past the window mirrored at its edges (only those rows are drawn). Drawn as that pass's first draw it costs no load /
 // store of the target of its own (a pass of its own cost ~1 ms a frame at 2688x1944 on an M-series Mac); when the

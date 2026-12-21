@@ -870,7 +870,7 @@ static void tab_screen(void) {
                        "Super Mario Bros., Super Mario Bros. 3 and Super Mario World backgrounds are drawn for the "
                        "Switch's 16:9 view, so the extra rows Wide view shows above or below them repeat the art. "
                        "Zoomed (the default): the background enlarged to the picture's height, its pixels kept even (its "
-                       "sides cut off a little; it scrolls a bit faster against the course). Repeat: as the game "
+                       "sides cut off a little; it scrolls as fast as on the Switch). Repeat: as the game "
                        "draws it. Mirrored: the art "
                        "mirrored at its edge. Areas that stop low: see Top of low areas. New Super Mario Bros. U and "
                        "Super Mario 3D World backgrounds aren't changed.");
