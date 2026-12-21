@@ -272,6 +272,8 @@ fixes these:
 - Parts in SMM2's protected start zone (the start ground's 7 columns and the 3 rows above it, semisolids included),
   and parts other than semisolids inside the start ground itself, are removed: up to 4, each at most 2 x 2. If there
   are more, or a pipe, door, linked part or anything bigger is there, the course is skipped.
+- Courses with pipes overlapping pipes are skipped: SMM2's check refuses them unless the "Overlapping pipes (SMM1)"
+  setting is on, which the built-in server can't know.
 - SMM1's `0x40000` bit is cleared on parts where SMM2 never has it. The check refused Bowser and Bowser Jr. with it.
 - The `0x4` bit is cleared on parts SMM2's editor gives one form only. The check refused a Big Mushroom in a pipe
   and Grinders with it.

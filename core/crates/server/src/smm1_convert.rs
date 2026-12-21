@@ -477,6 +477,10 @@ pub enum Skip {
     /// placement check (the download's validity check, v3.0.3 0x7100fcab10) calls such a course
     /// corrupt [obs 2026-12-21: both archive courses with them were refused, "kind 1"].
     StartGround(usize),
+    /// Pipes overlapping pipes (in either area): SMM1 allows them, SMM2's course check refuses
+    /// them [obs 2026-12-21, a live course] unless the "Overlapping pipes (SMM1)" setting is on,
+    /// which the server can't know.
+    OverlappingPipes(usize),
     /// Converted and served, then refused by the game's own course check (the download's,
     /// v3.0.3 0x7100fcab10: "The course data is corrupt"): never fetched again.
     GameRefused,
@@ -495,6 +499,7 @@ impl Skip {
             Skip::Parts(_) => "parts",
             Skip::WeirdMushroom => "weird_mushroom",
             Skip::StartGround(_) => "start_ground",
+            Skip::OverlappingPipes(_) => "overlapping_pipes",
             Skip::GameRefused => "game_refused",
         }
     }
@@ -512,6 +517,7 @@ impl std::fmt::Display for Skip {
             Skip::Parts(ids) => write!(f, "parts SMM2 lacks: {ids:?}"),
             Skip::WeirdMushroom => write!(f, "Weird Mushroom (SMM2 has no high-jump power-up)"),
             Skip::StartGround(n) => write!(f, "{n} parts where SMM2 keeps the start clear"),
+            Skip::OverlappingPipes(n) => write!(f, "{n} pipes overlapping pipes"),
             Skip::GameRefused => write!(f, "the game's course check refused it"),
         }
     }
@@ -591,6 +597,23 @@ fn in_start_zone(course: &smm2::Course) -> Result<Vec<usize>, usize> {
         return Err(found.len());
     }
     Ok(found)
+}
+
+/// Pipes that share a tile with another pipe (riders aside).
+fn overlapping_pipes(area: &smm2::course::Area) -> usize {
+    use mmk_editor::parts;
+    let pipes: Vec<Vec<(i32, i32)>> = area
+        .objects
+        .items
+        .iter()
+        .filter(|o| o.id == 9 && !mmk_editor::rules::is_rider(o))
+        .map(parts::cells)
+        .collect();
+    (0..pipes.len())
+        .filter(|&i| {
+            (0..pipes.len()).any(|j| j != i && pipes[i].iter().any(|c| pipes[j].contains(c)))
+        })
+        .count()
 }
 
 /// Columns the main area moves right when SMM2's wider start ground needs them ([`convert_archive`]).
@@ -681,6 +704,10 @@ pub fn convert_archive(
     }
     if out.losses.in_start_ground > 0 {
         return Err(Skip::StartGround(out.losses.in_start_ground));
+    }
+    let pipes = overlapping_pipes(&out.course.main) + overlapping_pipes(&out.course.sub);
+    if pipes > 0 {
+        return Err(Skip::OverlappingPipes(pipes));
     }
     match in_start_zone(&out.course) {
         Err(n) => return Err(Skip::StartGround(n)),
@@ -978,6 +1005,17 @@ mod tests {
         let ids: Vec<i16> = c.main.objects.items.iter().map(|o| o.id).collect();
         assert_eq!(ids, vec![62, 44]);
         assert!(c.main.objects.items.iter().all(|o| o.flags & 0x40004 == 0));
+        // two pipes on each other: skipped
+        let mut two = m.clone();
+        for _ in 0..2 {
+            let mut pipe = object(9, 30, 4);
+            pipe.height = 2;
+            two.objects.items.push(pipe);
+        }
+        assert_eq!(
+            convert_archive(&two.to_bytes().unwrap(), None, false).unwrap_err(),
+            Skip::OverlappingPipes(2)
+        );
         // a pipe there: skipped
         let mut pipe = object(9, 2, 2);
         pipe.height = 2;
@@ -1030,7 +1068,7 @@ mod tests {
             }
         }
         assert_eq!(ok + skipped, 76);
-        // 69 since semisolids over the start count (2026-12-21; 72 before)
-        assert!(ok >= 68, "{ok} converted");
+        // 65 since semisolids over the start and pipes on pipes count (2026-12-21; 72 before)
+        assert!(ok >= 64, "{ok} converted");
     }
 }
