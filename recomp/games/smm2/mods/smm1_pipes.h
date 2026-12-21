@@ -44,4 +44,16 @@ static inline uint16_t pipe_wall_code(bool smm1, uint16_t code, int pipes_at_pro
     return smm1 && code == PIPE_WALL_CODE && pipes_at_probe >= 2 ? PIPE_MOUTH_CODE : code;
 }
 
+// SMM1's pipe z: the pipes of an area, in the order they were placed (the course's object list), each one step in
+// front of the one before, starting at the lowest z SMM2 gave any of them (SMM2 numbers them by size: a shorter pipe
+// in front of a longer one). z[] holds the pipes' z in placement order and gets SMM1's; a no-op when !smm1.
+#define PIPE_Z_STEP 1.0f
+static inline void pipe_smm1_z(bool smm1, float *z, int n) {
+    if (!smm1 || n <= 0) return;
+    float base = z[0];
+    for (int k = 1; k < n; k++)
+        if (z[k] < base) base = z[k];
+    for (int k = 0; k < n; k++) z[k] = base + PIPE_Z_STEP * k;
+}
+
 #endif
