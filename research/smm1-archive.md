@@ -2,7 +2,7 @@
 
 Job (Adrian, 2026-12-21): opt-in 100 Mario course source "SMM2 courses / SMM1 archive / Mix", off by default.
 Branch feat/smm1-archive-feed, worktree worktrees/smm1-archive. Background: ~/smm-work/smm1-server-findings.md.
-Build dir: CARGO_TARGET_DIR=/Volumes/SSD/smm-work/target-smm1 (remove when done).
+Build dirs: see "Build" at the end (remove when done).
 
 ## Decisions
 - Licences: SMCraft is GPL-3.0, this repo GPL-3.0: the converter is ported with credit.
@@ -37,14 +37,39 @@ Build dir: CARGO_TARGET_DIR=/Volumes/SSD/smm-work/target-smm1 (remove when done)
       10.8 s. Shots: ~/.switchboard/share/smm1-archive/sky-kristall-{card,playing}.png.
       Found on the way: the game's validity check (0x7100fcab10) called courses with parts in SMM2's wider start
       ground corrupt (kind 1) -> fix: main area moved 2 columns right (smm1_convert::moved_right), else skipped.
-- [ ] NEXT: Normal / Expert / Super Expert runs + the SMM1 card (real flow, no FLOW_TEST); note courses that play
-      differently on SMM2 physics; show the SMM1 code (display_code) on the card - the card shows the 9-char game
-      code and a maker name from the game's user list ("sleeper38", not the archive's "Fischihappen"); Mix mode
-      test; docs (recomp/docs mods/online + course-supply); check.sh; maybe 1-2 live end-to-end runs (count requests).
+- [x] 2026-12-21 evening (after the coordinator's "continue"):
+      - Cards: maker names were wrong for every upstream course without a maker ID (all shared one player id, the
+        last noted name won) -> endless.c maker_pid keys them by name. SMM1 card shows the SMM1 code
+        (hundred_credit.code / current_code now 20 chars; shown_code()). SMM2's own card keeps the 9-char game code:
+        the game's entry string (+0x10) holds 10 UTF-16 units (cap logged: 10).
+      - The game refused 5 more converted courses (kind 1). Found what its check (0x7100fcab10; checker at
+        main+0x2b23738: error bits +0x940, problem list +0x948/+0x950, entries are object records, part id at +0x20)
+        lists: parts in SMM2's protected start zone (start brick part 37 listed; = mmk_editor protected(): x 0-6,
+        start_y..+3), Bowser/Bowser Jr with SMM1's 0x40000, a Big Mushroom with 0x4 in a pipe, 39 Grinders with 0x4.
+        Fixes in smm1_convert: start-zone parts removed (<=4, no pipe/door/linked) else Skip::StartGround; 0x40000
+        cleared off USES_ATTR parts; 0x4 cleared on parts with one EditDB form (mmk_editor::parts::forms; editor is
+        now a normal dep of mmk-server). Built-ins test still >= 70/76. endless.c logs the checker's findings on
+        every broken report (log_course_check).
+      - A course the game still refuses: stats.game_refused (persisted), skip reason game_refused, dropped from
+        the cache, never fetched again (endless_report; hub test covers it).
+      - Runs (mock replaying recorded answers, scratch data, muted, hidden): r7 Normal (flow test): every course
+        loads, Evolution of Koopa + kill the dogs cleared; r9 Expert through the REAL SMM1 flow (RECOMP_HUNDRED_AUTO=2)
+        with the SMM1 card: "boo house" card shows 89E6-0000-03BF-7239 + chobson86; マルマルタイムアタック (39 Grinders)
+        now plays; r10 Super Expert (flow test): Münzen Level 2 and Schlos des fliegenden Etwas play; with only 2
+        SE courses in the mock the band widening dealt Easy ones after them (the real archive has plenty).
+      - Mix test (hub.rs smm1_mix_deals_both). Docs: recomp/docs/mods.md "SMM1 courses in 100 Mario",
+        course-supply.md ids table.
+      - Shots in ~/.switchboard/share/smm1-archive/: expert-smm1-card-boo-house.png, super-expert-*.png.
+- Plays differently: autoplay can't judge physics; SMM1 tricks (shell jumps, overlapping pipes) need the SMM1 extras
+  settings or don't work; Weird Mushroom courses are skipped (the Lanky Mario mod could take them later).
+- Ideas left: Weird Mushroom courses via the Lanky Mario mod; a hub converter version so caches made by an older
+  converter are redone (nothing shipped yet, so not needed now).
 - Scratch: /Volumes/SSD/smm-work/smm1-archive/{data,scripts/run.sh,live,build}. run.sh <tag> <secs> [ENV..]
   (INPUT=, SHOT=; mock on :8679 with --levels live/). Reach 100 Mario: INPUT="2500:L:20,2500:R:20,2800:RIGHT:8,
   2900:A:8,3300:DOWN:8,3400:A:8,4600:DOWN:8,4700:RIGHT:8,4800:A:8" + RECOMP_MOD_FLOW_TEST=<d> RECOMP_MOD_AUTOPLAY=jump.
-  The machine is slow under load (menu at ~240 s): give runs 360+ s. SSD is nearly full (3.4 GB): the Rust debug
-  target was deleted after the milestone (cargo test rebuilds it).
-- Build: exe B=/Volumes/SSD/smm-work/smm1-archive/build/smm2 (make ... EMBED_LIB=<SSD target>/aarch64-apple-darwin/
-  release/libmmk_embed.a <B>/smm2recomp); recomp/generated is a symlink to the main checkout's (untracked, don't add)
+  The machine is slow under load (menu at ~240 s): give runs 360+ s. SMM1 flow instead of the flow test:
+  RECOMP_HUNDRED_AUTO=<d> RECOMP_HUNDRED_SMM1_CARD=1 RECOMP_HUNDRED_SHOTS=<dir>. Clear data/server/cache and
+  data/server/smm1 after converter changes (cached courses are not re-converted).
+- Build (moved off the SSD 2026-12-21 when it hit 0): CARGO_TARGET_DIR=~/smm-work/target-smm1 (release embed +
+  tests, debug info off), exe B=~/smm-work/smm1-archive-build/smm2 (make ... EMBED_LIB=<target>/aarch64-apple-darwin/
+  release/libmmk_embed.a <B>/smm2recomp); check.sh target /Volumes/SSD/smm-work/target-smm1-check; recomp/generated is a symlink to the main checkout's (untracked, don't add)
