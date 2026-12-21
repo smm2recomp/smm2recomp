@@ -6,6 +6,7 @@
 #include "../ipc.h"
 #include "../net/netcfg.h"
 #include "../settings.h"
+#include "applet_out.h"
 
 #define AM_NO_MESSAGE MAKE_RESULT(128, 3)
 #define AM_NO_DATA MAKE_RESULT(128, 2)
@@ -144,7 +145,8 @@ static Service *new_am_storage(const void *data, uint64_t size) {
 }
 
 // ------------------------------------------------------------------ library applets
-// ILibraryAppletCreator / ILibraryAppletAccessor: an applet the game launches ends at once, with no output. The error
+// ILibraryAppletCreator / ILibraryAppletAccessor: an applet the game launches ends at once, with no output (the Mii
+// editor, 0x12: "cancelled", runtime/services/applet_out.h, #161). The error
 // applet (0x0E: the system's error dialog) shows its message as a notice over the game (runtime/ui/menu.mm) instead:
 // the game waits for it (Super Mario Bros. 35 froze on the matching screen when its online service refused a login).
 // The error applet's argument [obs: Ryujinx ErrorApplet, MIT]: a common header (type u8, ..., message flag at 6), then
@@ -152,7 +154,12 @@ static Service *new_am_storage(const void *data, uint64_t size) {
 // type 2 (ApplicationErrorArg) error number u32 @8, the dialog message (UTF-8, 0x800) @0x14.
 #define APPLET_ERROR 0x0E
 
-typedef struct { uint32_t id; bool started; } AmApplet;
+typedef struct {
+    uint32_t id;
+    bool started;
+    uint8_t out[MII_EDIT_OUTPUT_SIZE];  // what it leaves on its out channel (applet_end_output), popped once
+    uint32_t out_size;
+} AmApplet;
 
 static void error_notice(const uint8_t *a, uint64_t n) {
     char t[600] = "";
@@ -194,8 +201,17 @@ static void applet_accessor(Service *s, IpcReq *req, IpcResp *resp) {
         }
         break;
     }
-    case 101: case 104: resp->result = AM_NO_DATA; break;                      // PopOutData / PopInteractiveOutData
-    case 105: case 106: resp->copy_handles[resp->ncopy++] = new_event(); break; // Get(Interactive)OutDataEvent
+    case 101:  // PopOutData
+        if (ap->out_size) {
+            ipc_return_object(resp, new_am_storage(ap->out, ap->out_size));
+            ap->out_size = 0;
+        } else {
+            resp->result = AM_NO_DATA;
+        }
+        break;
+    case 104: resp->result = AM_NO_DATA; break;  // PopInteractiveOutData
+    case 105: resp->copy_handles[resp->ncopy++] = ap->out_size ? new_signaled_event() : new_event(); break;  // GetOutDataEvent
+    case 106: resp->copy_handles[resp->ncopy++] = new_event(); break;  // GetInteractiveOutDataEvent
     default: LOG("[am] ILibraryAppletAccessor (applet %#x) cmd %u (ok)\n", ap->id, req->cmd);
     }
 }
@@ -206,7 +222,9 @@ static void library_applet_creator(Service *s, IpcReq *req, IpcResp *resp) {
     case 0: {  // CreateLibraryApplet(applet id, mode)
         AmApplet *ap = calloc(1, sizeof *ap);
         ap->id = IN(uint32_t, 0);
-        LOG("[am] library applet %#x (mode %u): ends at once\n", ap->id, IN(uint32_t, 4));
+        ap->out_size = (uint32_t)applet_end_output(ap->id, ap->out, sizeof ap->out);
+        LOG("[am] library applet %#x (mode %u): ends at once%s\n", ap->id, IN(uint32_t, 4),
+            ap->id == APPLET_MII_EDIT ? ", cancelled" : "");
         ipc_return_object(resp, service_new("ILibraryAppletAccessor", applet_accessor, ap));
         break;
     }

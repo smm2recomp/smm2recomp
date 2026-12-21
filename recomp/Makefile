@@ -735,6 +735,15 @@ test-log-limit: build/test_log_limit
 	./build/test_log_limit
 .PHONY: test-log-limit
 
+# A library applet that ends at once: what it leaves on its out channel (the Mii editor's "cancelled",
+# runtime/services/applet_out.h, #161), no game files
+build/test_applet_out: tools/test_applet_out.c runtime/services/applet_out.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_applet_out.c
+test-applet-out: build/test_applet_out
+	./build/test_applet_out
+.PHONY: test-applet-out
+
 # The setup screen's SMM1 (Wii U) dump check: a decrypted title, or an encrypted disc image (runtime/smm1_dump.h),
 # on temp folders with dummy files, no game files
 build/test_smm1_dump: tools/test_smm1_dump.c runtime/smm1_dump.h
