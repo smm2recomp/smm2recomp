@@ -1023,6 +1023,21 @@ impl Store {
         gone.len()
     }
 
+    /// A cached course the game refused (an SMM1 archive course: [`smm1_archive::Stats::game_refused`])
+    /// leaves the cache, unless a run's queue holds it still (it goes with the cache's cap then).
+    fn drop_cached(&self, g: &mut Inner, code: &str) -> bool {
+        if g.queued().contains(&code) || !g.courses.iter().any(|m| m.code == code && m.cached()) {
+            return false;
+        }
+        g.courses.retain(|m| m.code != code);
+        g.reindex();
+        let _ = fs::remove_file(self.cache_path(code));
+        for entire in [false, true] {
+            let _ = fs::remove_file(self.thumbnail_path(code, entire));
+        }
+        true
+    }
+
     /// Where another source's course is kept: `cache/<code>.z`.
     fn cache_path(&self, code: &str) -> PathBuf {
         self.dir.join(hub::CACHE_DIR).join(format!("{code}.z"))

@@ -1334,6 +1334,21 @@ mod tests {
         let courses = v["courses"].as_array().unwrap();
         assert!(!courses.is_empty());
         assert!(courses.iter().all(|c| c["source"] == "smm1"), "{courses:?}");
+        // the game refuses one: it is never fetched again and leaves the cache
+        let code = courses[0]["code"].as_str().unwrap().to_string();
+        let id = store.get(&code).unwrap().src_id;
+        let (st, _) = call(
+            &store,
+            "POST",
+            "/api/endless/easy/result?ruleset=hundred",
+            t,
+            format!(r#"{{"code":"{code}","result":"broken"}}"#).as_bytes(),
+        );
+        assert_eq!(st, 200);
+        assert!(store.held_from(Source::Smm1, id).is_none());
+        let (_, v) = call(&store, "GET", "/api/hub/smm1", t, b"");
+        assert_eq!(v["stats"]["skipped"]["game_refused"], 1);
+        assert_eq!(v["stats"]["game_refused"], json!([id]));
         call(
             &store,
             "POST",

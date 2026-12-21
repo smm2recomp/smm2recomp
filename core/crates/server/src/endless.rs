@@ -506,6 +506,22 @@ impl Store {
             }
             self.save_index(&g)?;
         }
+        // an SMM1 archive course the game refused: never fetched again, and out of the cache
+        let refused = ix
+            .filter(|_| outcome == Outcome::Broken)
+            .map(|i| &g.courses[i])
+            .filter(|m| m.source == Source::Smm1)
+            .map(|m| (m.src_id, m.name.clone()));
+        if let Some((id, name)) = refused {
+            if let Some(stats) = self.hub().smm1_stats.lock().unwrap().as_ref() {
+                let mut s = stats.lock().unwrap();
+                s.game_refused(id, &name);
+                s.save(&self.dir);
+            }
+            if self.drop_cached(&mut g, &r.code) {
+                self.save_index(&g)?;
+            }
+        }
         if played || outcome == Outcome::Clear || applied.game_over || applied.complete {
             self.save_social(&g)?;
         }

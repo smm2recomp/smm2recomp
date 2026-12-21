@@ -139,10 +139,10 @@ pub struct Losses {
     /// Parts with SMM1's 0x40000 bit where SMM2 never has it: the bit is cleared (SMM2's course
     /// check refuses a Bowser or Bowser Jr. with it [obs 2026-12-21]).
     pub flag_40000: usize,
-    /// Big Mushrooms (the style power-up slot outside SMB1) with SMM1's 0x4 bit, as SMM1 gives
-    /// them in pipes and blocks (SMM2's has no other form: its course check refused one in a
-    /// pipe [obs 2026-12-21]): the bit is cleared.
-    pub big_mushroom_form: usize,
+    /// Parts with SMM1's 0x4 bit that SMM2's editor gives one form only (EditDB): cleared
+    /// (SMM2's course check refused a Big Mushroom in a pipe and Grinders with it
+    /// [obs 2026-12-21]).
+    pub single_form: usize,
     /// Parts in SMM2's protected start zone (the start ground's columns, the three rows above
     /// it), where SMM1 allows them and SMM2's course check refuses the course: removed (a few
     /// small parts; more, or a pipe, door or linked part there, skip the course).
@@ -163,7 +163,7 @@ impl Losses {
             && self.dropped_ids.is_empty()
             && self.ground_below == 0
             && self.over_capacity == 0
-            && self.big_mushroom_form == 0
+            && self.single_form == 0
             && self.start_zone_removed.is_empty()
     }
 
@@ -180,7 +180,7 @@ impl Losses {
             "dropped_ids": self.dropped_ids.iter().map(|(k, v)| (k.to_string(), json!(v)))
                 .collect::<serde_json::Map<_, _>>(),
             "flag_40000": self.flag_40000,
-            "big_mushroom_form": self.big_mushroom_form,
+            "single_form": self.single_form,
             "start_zone_removed": self.start_zone_removed,
             "ground_below": self.ground_below,
             "over_capacity": self.over_capacity,
@@ -441,13 +441,16 @@ fn fix_part(n: &mut CourseObject, style: &str, losses: &mut Losses) {
         n.flags &= !0x40000;
         losses.flag_40000 += 1;
     }
-    if n.id == BIG_MUSHROOM && n.flags & 0x4 != 0 {
-        n.flags &= !0x4;
-        losses.big_mushroom_form += 1;
-    }
-    if n.child_id == BIG_MUSHROOM && n.child_flags & 0x4 != 0 {
-        n.child_flags &= !0x4;
-        losses.big_mushroom_form += 1;
+    // 0x4 on parts SMM2's editor gives a single form (EditDB): SMM2's course check refuses it
+    // [obs 2026-12-21: 39 Grinders, part 68, with 0x4 in an archive course]
+    for (kind, flags) in [
+        (n.id, &mut n.flags),
+        (n.child_id, &mut n.child_flags),
+    ] {
+        if kind >= 0 && *flags & 0x4 != 0 && mmk_editor::parts::forms(kind) < 2 {
+            *flags &= !0x4;
+            losses.single_form += 1;
+        }
     }
 }
 
@@ -477,6 +480,9 @@ pub enum Skip {
     /// placement check (the download's validity check, v3.0.3 0x7100fcab10) calls such a course
     /// corrupt [obs 2026-12-21: both archive courses with them were refused, "kind 1"].
     StartGround(usize),
+    /// Converted and served, then refused by the game's own course check (the download's,
+    /// v3.0.3 0x7100fcab10: "The course data is corrupt"): never fetched again.
+    GameRefused,
 }
 
 impl Skip {
@@ -492,6 +498,7 @@ impl Skip {
             Skip::Parts(_) => "parts",
             Skip::WeirdMushroom => "weird_mushroom",
             Skip::StartGround(_) => "start_ground",
+            Skip::GameRefused => "game_refused",
         }
     }
 }
@@ -508,6 +515,7 @@ impl std::fmt::Display for Skip {
             Skip::Parts(ids) => write!(f, "parts SMM2 lacks: {ids:?}"),
             Skip::WeirdMushroom => write!(f, "Weird Mushroom (SMM2 has no high-jump power-up)"),
             Skip::StartGround(n) => write!(f, "{n} parts where SMM2 keeps the start clear"),
+            Skip::GameRefused => write!(f, "the game's course check refused it"),
         }
     }
 }
@@ -538,9 +546,6 @@ pub fn read_cdt(raw: &[u8]) -> Result<smm1::Course, Skip> {
 pub fn sub_used(sub: Option<&smm1::Course>) -> bool {
     sub.is_some_and(|s| !s.objects.is_empty())
 }
-
-/// SMM1's and SMM2's Big Mushroom.
-const BIG_MUSHROOM: i16 = 44;
 
 /// The most parts [`convert_archive`] removes from SMM2's protected start zone before it skips
 /// the course instead.
@@ -941,7 +946,8 @@ mod tests {
 
     /// What SMM2's course check refuses and SMM1 allows [obs 2026-12-21, archive courses the game
     /// called corrupt]: parts just above the start ground (removed, a few), a Bowser with SMM1's
-    /// 0x40000 bit and a Big Mushroom with 0x4 (the bits cleared); a pipe there skips the course.
+    /// 0x40000 bit and a Big Mushroom with 0x4, a form SMM2 doesn't have (the bits cleared); a
+    /// pipe there skips the course.
     #[test]
     fn what_smm2s_course_check_refuses_is_mended() {
         let mut m = blank_cdt("M3", 1280);
@@ -958,7 +964,7 @@ mod tests {
         m.objects.items.push(big);
         let (body, _, losses) = convert_archive(&m.to_bytes().unwrap(), None, false).unwrap();
         assert_eq!(losses.start_zone_removed, vec![20]);
-        assert_eq!((losses.flag_40000, losses.big_mushroom_form), (1, 1));
+        assert_eq!((losses.flag_40000, losses.single_form), (1, 1));
         let c = smm2::Course::parse(&body).unwrap();
         let ids: Vec<i16> = c.main.objects.items.iter().map(|o| o.id).collect();
         assert_eq!(ids, vec![62, 44]);

@@ -34,7 +34,7 @@
 //! - Cache: converted courses are kept by the store like other sources' (`cache/<code>.z`, at
 //!   most [`crate::hub::CACHE_CAP`]), so a course is fetched once.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -106,6 +106,8 @@ pub struct Stats {
     /// Failures in a row, and the pause they started (seconds).
     pub fails_in_row: u32,
     pub pause_s: u64,
+    /// Level IDs the game refused after conversion ([`Skip::GameRefused`]): never fetched again.
+    pub game_refused: BTreeSet<u32>,
 }
 
 impl Stats {
@@ -122,6 +124,7 @@ impl Stats {
             "last_error": self.last_error,
             "fails_in_row": self.fails_in_row,
             "pause_s": self.pause_s,
+            "game_refused": self.game_refused,
         })
     }
 
@@ -158,6 +161,34 @@ impl Stats {
             last_error: None,
             fails_in_row: 0,
             pause_s: 0,
+            game_refused: v["game_refused"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|i| Some(i.as_u64()? as u32)).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The game refused a converted course (an endless run's "broken" report): it is recorded
+    /// and never fetched again.
+    pub fn game_refused(&mut self, id: u32, name: &str) {
+        if self.game_refused.insert(id) {
+            eprintln!(
+                "[smm1] {} {name:?}: {}",
+                smm1_data_id_to_code(id),
+                Skip::GameRefused
+            );
+            self.skip(id, name, &Skip::GameRefused);
+        }
+    }
+
+    /// The stats into the server's folder (`smm1/stats.json`).
+    pub fn save(&self, dir: &Path) {
+        let path = dir.join(STATS_FILE);
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        let body = serde_json::to_vec_pretty(&self.to_json()).unwrap();
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, body).is_ok() {
+            let _ = std::fs::rename(tmp, path);
         }
     }
 
@@ -302,13 +333,7 @@ impl Archive {
 
     fn save_stats(&self) {
         let Some(dir) = &self.dir else { return };
-        let path = dir.join(STATS_FILE);
-        let _ = std::fs::create_dir_all(path.parent().unwrap());
-        let body = serde_json::to_vec_pretty(&self.stats.lock().unwrap().to_json()).unwrap();
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, body).is_ok() {
-            let _ = std::fs::rename(tmp, path);
-        }
+        self.stats.lock().unwrap().save(dir);
     }
 
     /// One GET, paced. `endpoint`: the stats' name for it. Ok(None): 404.
@@ -439,7 +464,10 @@ impl Archive {
             else {
                 continue;
             };
-            if held(id) || self.refused.contains_key(&id) {
+            if held(id)
+                || self.refused.contains_key(&id)
+                || self.stats.lock().unwrap().game_refused.contains(&id)
+            {
                 continue;
             }
             let name = v["name"].as_str().unwrap_or_default().to_string();
