@@ -145,6 +145,7 @@ Mario run it sees no 109-116, no 79, no 70, no 142, no rating or play result for
 | 1,000,000,000 and up | OCW's uploads (1,000,073,490 seen) |
 | 0xC000_0000 and up (`ALIAS_BASE`) | aliases: a course whose own id can't be used |
 | unknown | Nextendo's, held from before #152 (its codes are not Nintendo-format codes) |
+| 0x8000_0000 + the archive level ID (`smm1_archive::SMM1_BASE`) | the SMM1 archive's (source `smm1`, opt in, `smm1_courses=`; `display_code` its SMM1 code; mods.md "SMM1 courses in 100 Mario") |
 
 Rules (WP2, `hub.rs` `game_id`, `lib.rs` `Store`):
 - Every held course has `Meta.source` (`local`, `tgrcode`, `archive`, `ocw`, `nextendo`), `Meta.src_id` (the source's

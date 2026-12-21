@@ -203,6 +203,101 @@ players get no "now has 100 Mario" notice. `backend=ocw` gets split mode and 100
 (`backend=nextendo` did too until Nextendo Network shut down: it is now read as `ours`, above.) `courses=tgrcode` / `local` get the pack after their courses; `courses=server` is
 unchanged (no pack). Runs kept in `hundred_runs` stay.
 
+### SMM1 courses in 100 Mario: the SMM1 archive (opt in; `core/crates/server/src/smm1_archive.rs`, `smm1_convert.rs`)
+
+100 Mario can play courses from SMM1's own Course World. They come from Archive Team's 2021 archive of the Wii U
+game's servers (about 10.6 million courses), read through **HerobrineTV's community API**
+(`https://api.bobac-analytics.com/smm1`, the SMM1 Level Downloader's). **That API publishes no terms of use.** It is
+one hobbyist's server, so the setting is off by default, its hint says so, and the feed asks for little. The
+built-in server converts each course to an SMM2 course on the device. The converter is ported from SMCraft (GPL-3.0,
+like this project; credited in `smm1_convert.rs`).
+
+**The setting.** Online tab, section 100 MARIO COURSES, row "Courses from" (tag Restart: it applies at the next
+start, because the hub keeps one feed per process). Its hint is "SMM1 archive: courses from a community archive of
+SMM1's Course World, which has no published terms."
+
+| Choice | `smm1_courses=` (env `RECOMP_MOD_SMM1_COURSES`) | 100 Mario's courses |
+|---|---|---|
+| SMM2 courses | `off` (default) | as before: the service's, then the course pack |
+| SMM1 archive | `archive` | SMM1 courses. SMM2 courses are used only while the archive isn't answering, or when it has given none and the stock is short (they rank like the pack's) |
+| Mix | `mix` | about half each; the hub refills whichever half is under half the low-water mark |
+
+The choice reaches the hub on the feed string as a prefix (`smm1=archive;<feed>` or `smm1=mix;<feed>`, added by
+`settings.c` only with `ruleset=hundred`). SMM2's Endless Challenge never gets an SMM1 course, and neither does
+100 Mario with the setting off.
+
+**What is asked for, and how often.**
+- The archive is only ever read. Nothing is uploaded, and no clear, play, star or download is reported back (the
+  API's counting endpoints are never called). Requests carry a generic User-Agent and nothing about the player.
+- When a difficulty runs short, the hub sends one search: `GET /randomLevels?count=20&...`, which returns up to
+  20 courses with their main areas. Then it sends `GET /level/<id>?files=1` only for a course whose sub area has
+  parts.
+- Requests start at least 10 s apart, with at most one search per difficulty every 90 s. A 429, a 5xx, a timeout
+  or no connection starts a pause: 15 s, doubling up to 10 minutes, with nothing sent during it.
+- After three failures in a row the archive counts as down. 100 Mario then deals SMM2 courses, and the menu's
+  notice line says "The SMM1 archive isn't answering, so 100 Mario plays SMM2 courses for now."
+
+**Difficulty.** The hub uses SMM1's own 100 Mario bands by fail rate: Easy 0-34 %, Normal 0-74 %, Expert
+75-95 %, Super Expert 96-100 %. It asks for them as clear rates. A course also needs at least 20 attempts and a
+clear. When a difficulty has too few courses held, the pick's usual band widening applies.
+
+**IDs and codes.** In the store, an SMM1 course has source `smm1`, keyed by its archive level ID. The game sees it
+under data ID `0x8000_0000` + the level ID, so it never lands on an SMM2 ID. Its SMM1 code
+(`XXXX-0000-XXXX-XXXX`, with SMM1's checksum) is shown in these places:
+- SMM1's start card (the "SMM1 course card" setting) and the credits;
+- its description ("SMM1 course 3DC9-0000-0388-744E (from the SMM1 archive)");
+- `display_code` in the server's answers.
+
+SMM2's own course-in card shows the 9-character code of its data ID: the game's string there holds 9 characters,
+not 16. The maker is the archive's creator name, cut to SMM2's 10 characters.
+
+**What converts, and what doesn't.** A course that can't convert is skipped and never fetched again. The skip goes
+to the log (`[smm1] skipped <code> "<name>": <why>`) and is counted in `server/smm1/stats.json`. The same stats are
+in `GET /api/hub/smm1` (requests by endpoint, converted, lossy by kind, skipped by reason, the latest 200 skips).
+
+Courses are skipped for:
+- a game style SMM2 lacks;
+- a theme past 5;
+- an area SMM2 can't size;
+- parts SMM2 lacks (ids 32, 50, 51, 65);
+- a Weird Mushroom (its high jump is what such a course is built around);
+- a sub area the archive doesn't have;
+- an unreadable file.
+
+SMM2's own course check (the download's, v3.0.3 `0x7100fcab10`) refuses some things SMM1 allows. The converter
+fixes these:
+- SMM2's start ground is two columns wider. Where SMM1's columns 5-6 under the start hold parts or a pit, the main
+  area moves two columns right (two tiles more run-up), or the course is skipped when the area is already SMM2's
+  widest.
+- Parts in SMM2's protected start zone (the start ground's 7 columns and the 3 rows above it) are removed, up to 4
+  small ones. If there are more, or a pipe, door or linked part is there, the course is skipped.
+- SMM1's `0x40000` bit is cleared on parts where SMM2 never has it. The check refused Bowser and Bowser Jr. with it.
+- The `0x4` bit is cleared on parts SMM2's editor gives one form only. The check refused a Big Mushroom in a pipe
+  and Grinders with it.
+
+If the game still refuses a converted course ("The course data is corrupt", reported as `broken`), the hub records
+it (`stats.game_refused`, skip reason `game_refused`), drops it from the cache and never fetches it again. The mod
+logs what the check found:
+
+```
+[mod]   the game's course check: bits <its error bits>, <n> placement problems
+[mod]   problem <i>: part <id> ...
+```
+
+**Plays differently.** SMM1 courses run on SMM2's engine and physics. Mario's jumps, shell bounces and some enemy
+behaviour differ a little. Tight SMM1 tricks (mid-air shell jumps, overlapping pipes) may need the matching SMM1
+extras setting, or may not work at all. Kept as SMM1 had it, with the loss recorded:
+- sound effects SMM2 has no counterpart of are dropped (`lossy.effects`);
+- Mystery Mushroom costumes are played as Super Mushrooms.
+
+**Test stand-in.** `tools/smm1_archive_mock.py` (stdlib only) stands in for the API on loopback:
+- `--levels DIR` replays recorded answers, `--builtins DIR` serves SMM1's own built-in courses;
+- `--down` and `--busy-every N` simulate the API failing;
+- `/_mock/stats` reports what was asked.
+
+`MMK_SMM1_TEST_BASE=http://127.0.0.1:<port>` points the built-in server at it (loopback only). The Rust tests use
+their own stand-in (`smm1_archive::stub`); `MMK_SMM1_LIVE_DIR` runs the converter over recorded real answers.
+
 ### Server
 
 Any `mmk server` works (yours, a friend's, a community one):
