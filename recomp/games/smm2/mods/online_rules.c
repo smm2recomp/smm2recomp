@@ -194,3 +194,19 @@ int os_service_writes(int svc, OsWrite out[OS_MAX_WRITES]) {
 int os_service_backend(int svc) {
     return svc == OSV_OCW ? 2 : svc == OSV_TEST_SERVER ? 1 : svc >= 0 && svc < OSV_COUNT ? 0 : -1;
 }
+
+// ---- Network Play (online_rules.h, #159)
+void os_netplay_text(unsigned module, unsigned desc, char *out, size_t cap) {
+    char code[32] = "";
+    if (module) snprintf(code, sizeof code, " (Error %04u-%04u)", module, desc);
+    snprintf(out, cap, "Online multiplayer (Network Play) isn't available: it found other players through Nextendo "
+             "Network, which has shut down. Course World and the Endless Challenge still work online, and co-op works "
+             "locally.%s", code);
+}
+
+bool os_netplay_notice(unsigned module, unsigned desc, bool netplay, int backend, char *out, size_t cap) {
+    if (backend != 0 && backend != 2) return false;  // (local-nex: the test server's own matchmaking)
+    if (module != OS_NETPLAY_MODULE || !(netplay || desc == OS_NETPLAY_DESC)) return false;
+    os_netplay_text(module, desc, out, cap);
+    return true;
+}

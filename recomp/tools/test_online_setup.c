@@ -458,13 +458,50 @@ static void service_row(void) {
     CHECK(!strcmp(ja, joined(b, nb)), "own server: row writes \"%s\", page \"%s\"", ja, joined(b, nb));
 }
 
+// Network Play's error (#159): a plain notice for a NEX error while the game looks for players, and for 2306-0116
+// itself, with ours / ocw; other errors, and local-nex's (a test server that does matchmaking), stay the game's
+static void netplay_notice(void) {
+    static const struct { unsigned module, desc; bool netplay; int backend; bool want; } rows[] = {
+        {2306, 116, false, 2, true},   // #159: OpenCourse World, Co-op / Play with friends
+        {2306, 116, true, 2, true},
+        {2306, 116, false, 0, true},   // our server
+        {2306, 502, true, 0, true},    // another NEX code while Network Play looks for players
+        {2306, 502, false, 2, false},  // ... not looking: a login that failed (the game's own message)
+        {2306, 116, true, 1, false},   // local-nex: the test server's own matchmaking
+        {2306, 116, false, 1, false},
+        {2124, 116, true, 2, false},   // not a NEX error
+        {0, 0, true, 2, false},        // an error without a code
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        char t[400] = "untouched";
+        bool got = os_netplay_notice(rows[i].module, rows[i].desc, rows[i].netplay, rows[i].backend, t, sizeof t);
+        CHECK(got == rows[i].want, "os_netplay_notice(%04u-%04u, netplay %d, backend %d) = %d, want %d", rows[i].module,
+              rows[i].desc, rows[i].netplay, rows[i].backend, got, rows[i].want);
+        if (!got) CHECK(!strcmp(t, "untouched"), "no notice, but out was written: \"%s\"", t);
+        else {
+            char code[16];
+            snprintf(code, sizeof code, "%04u-%04u", rows[i].module, rows[i].desc);
+            CHECK(strstr(t, "isn't available") && strstr(t, "Nextendo Network, which has shut down") &&
+                      strstr(t, "Course World") && strstr(t, "co-op works locally") && strstr(t, code),
+                  "notice \"%s\"", t);
+        }
+    }
+    char t[400];
+    os_netplay_text(0, 0, t, sizeof t);
+    CHECK(strstr(t, "isn't available") && strstr(t, "co-op works locally.") && !strstr(t, "Error"),
+          "the notice without a code: \"%s\"", t);
+    char small[24];
+    CHECK(os_netplay_notice(2306, 116, false, 2, small, sizeof small) && strlen(small) == sizeof small - 1,
+          "a short buffer: cut, terminated");
+}
+
 static const struct { const char *name; void (*fn)(void); } cases[] = {
     {"courses_default", courses_default}, {"page_due", page_due},         {"existing_player", existing_player},
     {"nextendo_gone", nextendo_gone},
     {"choice_writes", choice_writes},     {"keep_writes", keep_writes},   {"later_writes", later_writes},
     {"current", current},                 {"fallback_notice", fallback_notice}, {"tgrcode_hidden", tgrcode_hidden},
     {"ocw_first", ocw_first},          {"card_pick", card_pick},       {"card_writes", card_writes},
-    {"service_row", service_row},
+    {"service_row", service_row},         {"netplay_notice", netplay_notice},
 };
 
 int main(int argc, char **argv) {
