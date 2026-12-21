@@ -38,3 +38,13 @@ Branch fix/156-hidden-side-pipe (worktree worktrees/pipe-156, from origin/main =
   front) for every layout - the builder hook doesn't run there. Likely what the reporter saw. Not fixed: group z comes
   from placement +0x19c via main+0xdbab80 (38 callers); edit-view numbering not found yet (docs/mods.md).
 - Next: check.sh, final commit; report. Follow-up job: the edit view's pipe z.
+
+## Follow-up 2026-12-21: "Course Maker shows SMM1 pipe order" (separate setting, off by default)
+- Finding: main+0xdbab80's third argument (placement +0x19c) is the AREA (0/1), not a z. A part's group z (+0x74) is
+  copied from the part's z (+0x118, after vtable +0xe0) in main+0xf76f20, run for every part placed / moved / loaded,
+  in play and the editor. The edit view never runs the builder's sort hook, so SMM2's numbering shows.
+- Change: hook after main+0xf76f78 (str w10, [x8, #0x74]); with smm1_overlap_pipes AND smm1_edit_pipe_order on, a pipe
+  part's update renumbers all pipe groups of that area by placement order (pipe_smm1_z in smm1_pipes.h, shared with
+  pipes_layer). Setting RECOMP_SMM1_EDIT_PIPE_ORDER / smm1_edit_pipe_order; Mods tab item in settings.c.
+- Test: make test-smm1-pipes (test_order). Runs: scripts/batch3.sh <tag> <layout> <off|on|both> (on = pipes only).
+- WIP commit 98f97a97; make gen done; next: make all, runs (down, down-b, side: on vs both), docs, check.sh, commit.
