@@ -19,6 +19,10 @@ pen 2 and walk into the Mystery Mushroom as Super Mario (a costume, through the 
 taunt: the appeal pose and sound), jump into pen 3 and take the second (another costume: SMM1 draws one at each
 pickup), then jump into pen 4 and stand, where the Koopa's hit takes the costume off. RECOMP_COSTUME_TRY presses the
 overlay menu's "Mystery Mushroom costume now" at a presented frame (e.g. while standing in pen 3).
+--quest N also installs the course as Story Mode's Course/quest_NNN.szs (the job whose CourseNo is N, course number
+0xB7 + N: RECOMP_BOOT_KIND=54, cQuestMenuToNormalPlay, with RECOMP_BOOT_SLOT=<0xB7 + N in decimal> plays it as a Story
+job), and --boot <file> writes it as RECOMP_BOOT_COURSE's course.dat (the default reason 4 plays it as My Courses' play):
+the same course in Story Mode and out of it, for the costumes' Story Mode rule (#160).
 --variant subarea: a warp pipe facing left at tiles 12-13 of the main area and the same of the sub-area (warp id 1), for
 a player in costume (RECOMP_COSTUME) who walks right into it, comes out in the sub-area, and walks back in.
 """
@@ -26,7 +30,9 @@ a player in costume (RECOMP_COSTUME) who walks right into it, comes out in the s
 from __future__ import annotations
 
 import argparse
+import struct
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -125,6 +131,8 @@ def main() -> int:
                     help="pickups (the course above); hit: pen 1 holds a Koopa walking to the start, for a player in "
                          "costume from the start (RECOMP_COSTUME) who holds Up (the taunt), then waits for its hit; "
                          "subarea: a pipe to the sub-area and back, for a player in costume")
+    ap.add_argument("--quest", type=int, help="also install it as Course/quest_NNN.szs (Story Mode's CourseNo N)")
+    ap.add_argument("--boot", type=Path, help="also write it as RECOMP_BOOT_COURSE's file (header + decrypted body)")
     args = ap.parse_args()
 
     names = ["title_course_data_%02d" % n for n in range(10)]
@@ -141,6 +149,15 @@ def main() -> int:
         w = oead.SarcWriter.from_sarc(sarc)
         w.files[name + ".bcd"] = crypto.encrypt_bcd(body, table, iv=bytes(16), random_state=(1, 2, 3, 4))
         (out / (name + ".szs")).write_bytes(oead.yaz0.compress(w.write()[1]))
+    if args.quest is not None:
+        name = "quest_%03d" % args.quest
+        sarc = oead.Sarc(oead.yaz0.decompress((args.romfs / "Course" / (name + ".szs")).read_bytes()))
+        w = oead.SarcWriter.from_sarc(sarc)
+        w.files[name + ".bcd"] = crypto.encrypt_bcd(body, table, iv=bytes(16), random_state=(1, 2, 3, 4))
+        (out / (name + ".szs")).write_bytes(oead.yaz0.compress(w.write()[1]))
+        print(f"{args.out}: also as {name}.szs (RECOMP_BOOT_KIND=54 RECOMP_BOOT_SLOT={0xB7 + args.quest})")
+    if args.boot:  # (the .bcd header: version 1, 0x10, the body's CRC32, "SCDL"; tools/bench_course.py course_file)
+        args.boot.write_bytes(struct.pack("<IHHI4s", 1, 0x10, 0, zlib.crc32(body), b"SCDL") + body)
     (args.out / "costume.pad").write_text(PAD[args.variant])
     print(f"{args.out}: the test course as the ten title courses, and costume.pad")
     return 0

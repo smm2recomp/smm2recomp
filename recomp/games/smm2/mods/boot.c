@@ -6,7 +6,8 @@
 //                               +0xc), as smm2-hooks' tools/directboot_cfg.py boot_bin_from_bcd writes it
 //   RECOMP_BOOT_SLOT=<n>        the Coursebot slot the request names (default 0); play reads no course data from it
 //   RECOMP_BOOT_KIND=<n>        the scene change's reason (default 4, cMyCourseToNormalPlay; 3 cRoboToEdit: the
-//                               Course Maker)
+//                               Course Maker; 54 cQuestMenuToNormalPlay: a Story Mode job, with RECOMP_BOOT_SLOT the
+//                               course number 0xB7 + CourseNo, Course/quest_NNN.szs from the RomFS, not the file)
 //   RECOMP_BOOT_SETTLE=<n>      frames of title before the first request (default 150)
 //   RECOMP_BOOT_KEEP=1          keep running once the course has ended (by default the run ends there)
 //
@@ -64,6 +65,8 @@
 #define SCENE_COURSEBOT 2                 // CourseRobot (Boot 0, CourseIn 3, Course 4: the title and the courses)
 #define MODE_TITLE 6
 #define MODE_PLAY 7
+#define KIND_QUEST 54                     // cQuestMenuToNormalPlay: the course is played as a Story job, mode 0x10
+#define MODE_QUEST 0x10                   // (0x11 a job retried more than twice; research/specs/story-mode.md §3.1)
 #define RETRY_EVERY 90
 #define MAX_TRIES 8
 
@@ -177,7 +180,8 @@ void boot_game_tick(Cpu *c) {
     const uint64_t now = renderer_present_count();
     const bool still = last_update && now - last_update > ENDED_AFTER;
     const bool standing = cleared && last_change && now - last_change > STANDING_AFTER;
-    if (state == IN_COURSE && last_update && (still || standing || mode != MODE_PLAY) && !getenv("RECOMP_BOOT_KEEP")) {
+    const uint32_t play = kind == KIND_QUEST ? MODE_QUEST : MODE_PLAY;
+    if (state == IN_COURSE && last_update && (still || standing || mode != play) && !getenv("RECOMP_BOOT_KEEP")) {
         LOG("[boot] the course ended (%s): the run ends with it\n", still ? "no player update for 120 frames"
             : standing ? "cleared, the player still for 30 frames" : "a scene change");
         extern void bench_exit(const char *why);  // (runtime/bench.c: a benchmark's run leaves through exit())
@@ -191,7 +195,7 @@ void boot_game_tick(Cpu *c) {
         _exit(0);
     }
     if (state != WAITING) return;
-    if ((mode == MODE_PLAY || (kind == 3 && mode == 1)) && tries) {  // (kind 3: the Course Maker is scene mode 1)
+    if ((mode == play || (kind == 3 && mode == 1)) && tries) {  // (kind 3: the Course Maker is scene mode 1)
         state = IN_COURSE;
         LOG("[boot] in Coursebot play after %u frames of title and %u tries\n", title_frames, tries);
         return;

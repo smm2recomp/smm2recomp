@@ -44,6 +44,8 @@
 //     keep records) and with a power-up the Mystery Mushroom doesn't take (anything but small, Super and Fire).
 //   - The SMM1 title letters' M (title_letters/letters.c): on the title, its Mystery Mushroom gives Wario's costume
 //     (costume_pickup_gives), as SMM1's title M did.
+//   - Story Mode (#160): left alone whatever the setting (costume_rules.h): its jobs are made for SMM2's items (job 51
+//     needs the Big Mushroom to break hard blocks), so there the Big Mushroom stays itself and no costume is worn.
 // Settings: costumes=1 in smm2mods.ini (or RECOMP_MOD_COSTUMES=1) turns it on (models generated at the next start);
 // costume_item=big|super. Tests: RECOMP_COSTUME=<res> wears that costume from each course's start and gives it at each
 // pickup; RECOMP_COSTUME_TRY=<frame>:<res> presses "Mystery Mushroom costume now" with that costume at that presented
@@ -54,6 +56,7 @@
 #include <strings.h>
 #include <time.h>
 
+#include "costume_rules.h"
 #include "mod.h"
 
 int costume_count(void);
@@ -262,6 +265,14 @@ bool smb1_course(void) {
     uint64_t g = g64(STYLE_PTR);
     return g && g64(g + 0x30) && g32(g64(g + 0x30) + 0x1c) == 0;
 }
+// A Story Mode job (costume_rules.h, from the course's play info: *(this + 0x30), as for the style). Its jobs are made
+// for SMM2's own items (job 51 needs the Big Mushroom to break hard blocks for its coins, #160), so there the mod
+// leaves the course alone whatever the setting: no costume model, the Big Mushroom stays the Big Mushroom, no costume
+// worn and none from "Mystery Mushroom costume now".
+static bool story_course(void) {
+    uint64_t g = g64(STYLE_PTR), pi = g ? g64(g + 0x30) : 0;
+    return pi && costume_story_play(g32(pi + 0x10), g32(pi + 0x14));
+}
 
 // ---------------------------------------------------------------- the costume models' textures
 // A group: the 25 textures of one loaded costume model (the builder's slot 12), their texels one after another as the
@@ -435,6 +446,16 @@ const char *costume_worn(void) { return g_p[0].wear; }
 int costume_model_swaps(uint64_t holder, uint32_t style, uint32_t character, PmSwap *out) {
     (void)holder, (void)character;
     if (!costumes_on() || style != 0) return 0;
+    if (g_debug > 0) {
+        uint64_t g = g64(STYLE_PTR), pi = g ? g64(g + 0x30) : 0;
+        LOG("[costume] builder: play mode %u sub %#x%s\n", pi ? g32(pi + 0x10) : 0, pi ? g32(pi + 0x14) : 0,
+            story_course() ? " (Story Mode)" : "");
+    }
+    if (story_course()) {  // (Story Mode: the game's own slot 12; the next course of another kind draws again)
+        if (g_course[0]) LOG("[costume] a Story Mode course: no costumes, the Big Mushroom stays itself\n");
+        g_course[0] = 0;
+        return 0;
+    }
     static uint64_t drawn_at;
     uint64_t now = renderer_present_count();
     if (!g_course[0] || now - drawn_at > 30) {  // (a new course: its holders are built within a frame or two)
@@ -584,6 +605,10 @@ void costume_player_frame(Cpu *c, uint64_t player) {
     g_costume_last_update = renderer_present_count();
     if (!costumes_on()) return;
     costume_test_frame();
+    if (story_course()) {  // (a costume still worn from the course before comes off: its goal / down sounds too)
+        for (int k = 0; k < 4; k++) g_p[k].wear[0] = 0, g_p[k].taunt = g_p[k].losing = g_p[k].lost = 0;
+        return;
+    }
     if (!g_course[0] || !smb1_course()) return;
     int i = player_index(player);
     if (i < 0) return;
@@ -620,7 +645,8 @@ bool costume_after(Cpu *c, uint64_t addr) {
         uint32_t form = g32(player + P_FORM), want = g32(target);
         if (g_debug > 0) LOG("[costume] change request: player %#llx form %u -> %u\n", (unsigned long long)player, form, want);
         int i = player_index(player);
-        if (!costumes_on() || !g_course[0] || !smb1_course() || i < 0 || form > 2 || want != (uint32_t)g_item) {
+        if (i < 0 || !costume_pickup_dresses(costumes_on(), g_course[0], smb1_course(), story_course(), form, want,
+                                             (uint32_t)g_item)) {
             g_giving = NULL;
             return true;
         }
@@ -735,7 +761,8 @@ static void fill_choices(void) {
 }
 
 bool costume_now_available(void) {
-    if (!costumes_on() || !g_nchoices || !g_course[0] || !smb1_course() || bridge_endless_course()) return false;
+    if (!costumes_on() || !g_nchoices || !g_course[0] || !smb1_course() || bridge_endless_course() || story_course())
+        return false;
     if (renderer_present_count() - g_costume_last_update > 30) return false;  // (no course being played)
     uint64_t pm = g64(PLAYERS), p = pm ? g64(pm + 0x28) : 0;
     return p && g_p[0].player == p && g32(p + P_FORM) <= 2;  // (small, Super or Fire: as the Mystery Mushroom)
@@ -745,6 +772,7 @@ static const char *costume_now_why(void) {
     if (!costumes_on()) return "Turn on costumes";
     if (renderer_present_count() - g_costume_last_update > 30) return "Only in a course";
     if (bridge_endless_course()) return "Not in runs";
+    if (story_course()) return "Not in Story Mode";
     if (!smb1_course()) return "SMB1 courses only";
     if (!g_nchoices) return "No costumes in SMM1 files";
     if (!g_course[0]) return "No costume model";

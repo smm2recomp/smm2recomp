@@ -686,6 +686,15 @@ test-hundred-unlocks: build/test_hundred_unlocks
 	./build/test_hundred_unlocks
 .PHONY: test-hundred-unlocks
 
+# Mystery Mushroom costumes: where they apply, Story Mode left alone (#160) (games/smm2/mods/costume_rules.h), no game
+# files
+build/test_costume_rules: tools/test_costume_rules.c games/smm2/mods/costume_rules.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_costume_rules.c
+test-costume-rules: build/test_costume_rules
+	./build/test_costume_rules
+.PHONY: test-costume-rules
+
 # The run side's New Game / Continue on SMM2's hidden Endless menu: each try taken after a touch (no focus shown), the
 # give-up, and the flow opening again after it (games/smm2/mods/hundred_start.h), no game files
 build/test_hundred_start: tools/test_hundred_start.c games/smm2/mods/hundred_start.h
