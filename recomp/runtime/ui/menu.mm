@@ -42,6 +42,7 @@ void controls_order_draw(ImFont *big);  // (its Controller order page; big: the 
 #include "../input_bind.h"
 extern "C" {
 #include "../nvn/shader_ahead.h"
+#include "../hle/rumble.h"
 }
 extern "C" const char *menu_clipboard(void);  // (below: the system clipboard's text)
 #include "../paths.h"
@@ -344,6 +345,7 @@ void menu_apply_window_requests(void *win) {
     }
     // (Controls > Controller order: the controllers change players on this thread)
     input_pad_order_tick(g_open.load());
+    rumble_tick();  // (the game's vibration to the controllers: runtime/hle/rumble.c)
     static bool text_input;
 #if (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE) || defined(__ANDROID__)
     // (iOS, Android: text input brings up the system keyboard - only for a text field or the name entry, not the whole
@@ -1091,6 +1093,7 @@ static void tab_advanced(void) {
 }
 
 #include "../hle/stick_deadzone.h"
+#include "../hle/rumble_mix.h"
 extern "C" bool input_preview_stick(int player, int right, int32_t *x, int32_t *y);  // runtime/hle/input.c
 
 // Controls > Sticks (#98): one of the sticks of the controller of the player picked above (controls_player, #100),
@@ -1185,6 +1188,21 @@ static void tab_about(void) {
     ImGui::SameLine(0, 48 * (ImGui::GetFontSize() / 34));
     stick_preview("Right stick", 1, g_settings.stick_deadzone_r);
     hint("Cross: the stick. Dot: what the game gets. Circle: the dead zone.");
+    opt_section("Rumble");
+    opt_hint("The controller vibrates when the game does.");
+    if (opt_toggle("Rumble", &g_settings.rumble, true,
+                   "The game's vibration (a Switch controller's HD rumble) on your controllers' motors, for every "
+                   "player. Controllers without rumble, the keyboard and touch don't vibrate.")) {
+        settings_save();
+    }
+    {
+        static const char *const names[RUMBLE_STRENGTHS] = {"Low", "Medium", "High"};
+        if (!g_settings.rumble) opt_disable_next();
+        opt_hint("How strongly the controllers vibrate.");
+        if (opt_choice("Rumble strength", &g_settings.rumble_strength, names, RUMBLE_STRENGTHS, 1,
+                       "How strongly the controllers vibrate. Low suits a controller with strong motors.", false))
+            settings_save();
+    }
     opt_section("This menu");
 #ifdef MENU_MOBILE
     hint("Open or close it: the menu button at the top right, a controller's Home button, or Minus + Plus together. "

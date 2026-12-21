@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../runtime/settings.h"
@@ -49,7 +50,17 @@ static const char *const DROPPED[] = {"aspect", "inv_keys", "move_360", "blur_re
                                       "cheat_ammo", "cheat_rupees", "cheat_hookshot", "no_buff_drops", "diff_damage",
                                       "diff_ohko", "diff_hero", "tunic", "hearts", "rando_seed"};
 
-int main(void) {
+// --rumble <strength>: the file (LARECOMP_SETTINGS) has Rumble off at that strength
+static int rumble_readback(int want) {
+    g_settings.rumble = true;
+    g_settings.rumble_strength = 0;
+    settings_load();
+    return !g_settings.rumble && g_settings.rumble_strength == want ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--rumble")) return rumble_readback(atoi(argv[2]));
+    const char *argv0 = argv[0];
     char path[] = "/tmp/test_settings_ini_XXXXXX";
     int fd = mkstemp(path);
     if (fd < 0) return 2;
@@ -114,6 +125,34 @@ int main(void) {
     text[n] = 0;
     if (f) fclose(f);
     CHECK(strstr(text, "\nlow_area = fade\n"), "low_area = fade not written");
+    // Controls > Rumble (#158): a v0.8.0 file has neither key - on, Medium - and a player's own choice comes back
+    CHECK(g_settings.rumble && g_settings.rumble_strength == 1 && strstr(text, "\nrumble = 1\n") &&
+          strstr(text, "\nrumble_strength = medium\n"), "rumble not on at Medium by default");
+    g_settings.rumble = false;
+    g_settings.rumble_strength = 2;
+    settings_save();
+    f = fopen(path, "r");
+    n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+    text[n] = 0;
+    if (f) fclose(f);
+    CHECK(strstr(text, "\nrumble = 0\n") && strstr(text, "\nrumble_strength = high\n"), "rumble off / High not written");
+    // (read back by a fresh run of this program, main's --rumble: settings_load reads the file once a process)
+    for (int k = 0; k < 2; k++) {
+        if (k) {  // (a strength it doesn't know: Medium)
+            f = fopen(path, "a");
+            if (f) { fputs("rumble_strength = loud\n", f); fclose(f); }
+        }
+        fflush(stdout);
+        pid_t pid = fork();
+        if (pid == 0) {
+            execl(argv0, argv0, "--rumble", k ? "1" : "2", (char *)NULL);
+            _exit(3);
+        }
+        int st = 1;
+        waitpid(pid, &st, 0);
+        CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+              k ? "an unknown rumble strength not read as Medium" : "rumble off / High not read back");
+    }
     unlink(path);
     printf(failures ? "FAILURES\n" : "ALL PASS\n");
     return failures != 0;

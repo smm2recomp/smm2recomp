@@ -36,6 +36,8 @@ Settings g_settings = {
     .diff_damage = 1.0f,
     .upscaler = UPSCALE_SHARP,  // (MetalFX on macOS, AMD FSR 1 on Windows)
     .frame_gen = FRAMEGEN_OFF,
+    .rumble = true,         // (#158: on, at Medium - the game only vibrates for impacts and the like, as on a Switch)
+    .rumble_strength = 1,
 };
 
 const char *const g_theme_names[N_THEMES] = {"Default", "NES"};
@@ -176,6 +178,9 @@ void settings_load(void) {
             int n = atoi(val);
             g_settings.stick_deadzone_r = n < 0 ? 0 : n > 30 ? 30 : n;
         }
+        else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
+        else if (!strcmp(key, "rumble_strength"))
+            g_settings.rumble_strength = !strcmp(val, "low") ? 0 : !strcmp(val, "high") ? 2 : 1;
         else bind_settings_load(key, val);  // bind_pad_* / bind_key_*: runtime/hle/bindings.c
     }
     fclose(f);
@@ -228,6 +233,9 @@ void settings_save(void) {
     fprintf(f, "pads_from_p2 = %d\n", g_settings.pads_from_p2);
     fprintf(f, "stick_deadzone_l = %d\n", g_settings.stick_deadzone_l);
     fprintf(f, "stick_deadzone_r = %d\n", g_settings.stick_deadzone_r);
+    static const char *const strengths[] = {"low", "medium", "high"};
+    fprintf(f, "rumble = %d\nrumble_strength = %s\n", g_settings.rumble,
+            strengths[g_settings.rumble_strength >= 0 && g_settings.rumble_strength < 3 ? g_settings.rumble_strength : 1]);
 #ifdef GAME_LA_SETTINGS
     fprintf(f, "move_360 = %d\nblur_removal = %d\nhide_hero_icon = %d\n", g_settings.move_360, g_settings.blur_removal,
             g_settings.hide_hero_icon);

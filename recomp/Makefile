@@ -662,6 +662,14 @@ test-stick-deadzone: build/test_stick_deadzone
 	./build/test_stick_deadzone
 .PHONY: test-stick-deadzone
 
+# Controls > Rumble: the game's vibration values to a controller's two motors (runtime/hle/rumble_mix.h), no game files
+build/test_rumble_mix: tools/test_rumble_mix.c runtime/hle/rumble_mix.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_rumble_mix.c -lm
+test-rumble-mix: build/test_rumble_mix
+	./build/test_rumble_mix
+.PHONY: test-rumble-mix
+
 # The name entry's character set for the console's fonts (runtime/ui/glyph_set.h), no game files
 build/test_glyph_set: tools/test_glyph_set.c runtime/ui/glyph_set.h
 	@mkdir -p build
