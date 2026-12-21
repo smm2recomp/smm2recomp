@@ -82,6 +82,11 @@ static _Atomic float g_fill_t, g_fill_b = 1;  // (the Switch's 216-row window in
 static _Atomic bool g_fill_ok;                // (a flat 2D background in course play, not a low-camera area)
 static _Atomic float g_fill_v[4];              // (the view in world units then: left, bottom, width, height)
 static bool s_flat;                           // (area_size: the course's style draws a flat 2D background)
+// Background fill Zoomed, where the 2D background is drawn (game_view_tick sets it, the background camera's hooks in
+// native_view_after read it; both on the game's thread): on, the area's bottom, the orthographic half sizes (world
+// units: whole target pixels per art pixel) and how far the background's camera moves per unit the view moves
+static struct { bool on; float ab, half_w, half_h, kx, ky; } s_zoom;
+static _Atomic bool g_zoom_cam;  // (s_zoom.on, for the renderers: no Zoomed redraw then)
 static bool s_play, s_title;  // (scene_allows: the scene is course play or test play / the title)
 
 static int env_int(const char *k, int def) { const char *e = getenv(k); return e && *e ? atoi(e) : def; }
@@ -308,8 +313,25 @@ void game_view_tick(void) {
         }
         if (low_shown) ft = band, fb = 1;
         atomic_store(&g_fill_t, ft), atomic_store(&g_fill_b, fb);
-        atomic_store(&g_fill_ok, on && s_flat && (s_play || s_title) && (low ? low_shown : band == 0) &&
-                                     (ft > 0.001f || fb < 0.999f));
+        bool fill_ok = on && s_flat && (s_play || s_title) && (low ? low_shown : band == 0) && (ft > 0.001f || fb < 0.999f);
+        atomic_store(&g_fill_ok, fill_ok);
+        // Zoomed: the background is drawn enlarged where it is drawn - its orthographic projection shrunk to whole
+        // target pixels per art pixel, the fewest that fill the image's height with the Switch's 216 rows (across:
+        // the nearest to the same scale) - and its camera moves that much slower than the view, so on the screen it
+        // scrolls as with Wide view off (the course is the same size on the screen; the art is bigger). Its camera
+        // is pinned to the Switch's at the area's bottom (left: the course's start), so the art's rows past its own
+        // 216 never show: at the bottom the Switch's window, above it less than the Switch's camera climbs. Only
+        // where the renderer draws Background fill (Metal): Vulkan keeps Repeat.
+        s_zoom.on = false;
+        if (fill_ok && fill_mode() == BGFILL_ZOOM && renderer_bg_fill_supported() && !env_int("RECOMP_BG_ZOOM_REDRAW", 0) &&
+            h > BASE_H + 1 && rw > 0 && rh > 0) {
+            float ny = ceilf((float)rh / BASE_H - 0.001f), ppx = (float)rw / w, ppy = (float)rh / h;
+            float nx = fmaxf(1, roundf(ny * ppx / ppy));
+            s_zoom.on = true, s_zoom.ab = ab;
+            s_zoom.half_w = (float)rw / (2 * nx), s_zoom.half_h = (float)rh / (2 * ny);
+            s_zoom.kx = ppx / nx, s_zoom.ky = ppy / ny;
+        }
+        atomic_store(&g_zoom_cam, s_zoom.on);
         if (env_int("RECOMP_NATIVE_VIEW_LOG", 0) > 1 && renderer_present_count() % 50 == 0)
             LOG("[view] fill window %.3f-%.3f%s%s%s%s%s\n", (double)ft, (double)fb, s_flat ? " flat" : "", low ? " low" : "",
                 low_shown ? " shown" : "", s_play ? " play" : "", s_title ? " title" : "");
@@ -403,37 +425,27 @@ void native_view_after(Cpu *c, uint64_t addr) {
         return;
     }
     switch (off) {
-    case 0x132fb54: {  // EXPERIMENT: the 2D background camera's position (x22: the background manager)
-        uint64_t L = c->x[22];
-        if (!readable(L + 0x190, 0x14)) break;
+    case 0x132fb54: {  // the 2D background's camera, just stored (x22: the background manager; Background fill Zoomed)
+        // x = the view's centre (SMW: 192 + (centre - 192) / 2), y = its centre + the vertical area's offset + shake.
+        // Moved to where the Switch's would be at the course's start / the area's bottom, plus the view's distance
+        // from there times k: the enlarged art then moves on the screen as the Switch's does (s_zoom, game_view_tick)
+        uint64_t L = c->x[22], V = ptr_at(ptr_at(CAMERAS) + 0x88);
+        if (!s_zoom.on || !readable(L + 0x190, 0x14) || !readable(L + 0x2c8, 4) || !V || !readable(V + 0xc, 16)) break;
+        float vl = f32_at(V + 0xc), vb = f32_at(V + 0x10), vr = f32_at(V + 0x14), vt = f32_at(V + 0x18);
+        float s = g32(L + 0x2c8) == 2 ? 0.5f : 1.0f, cx = (vl + vr) * 0.5f, cy = (vb + vt) * 0.5f;
         float x = f32_at(L + 0x190), y = f32_at(L + 0x194);
-        static float kx = -1, ky, px, py;
-        if (kx < 0) {
-            const char *e;
-            kx = (e = getenv("ZS_KX")) ? (float)atof(e) : 1, ky = (e = getenv("ZS_KY")) ? (float)atof(e) : 1;
-            px = (e = getenv("ZS_PX")) ? (float)atof(e) : 0, py = (e = getenv("ZS_PY")) ? (float)atof(e) : 0;
-        }
-        float nx = px + (x - px) * kx, ny = py + (y - py) * ky;
+        float nx = x - s * (cx - BASE_W * 0.5f) * (1 - s_zoom.kx);
+        float ny = y - cy + s_zoom.ab + BASE_H * 0.5f + (vb - s_zoom.ab) * s_zoom.ky;
         f32_put(L + 0x190, nx), f32_put(L + 0x19c, nx), f32_put(L + 0x194, ny), f32_put(L + 0x1a0, ny);
-        if (env_int("ZS_LOG", 0)) {
-            uint64_t V = ptr_at(ptr_at(CAMERAS) + 0x88);
-            LOG("[zs] f %llu dv %g,%g -> %g,%g view %g,%g\n", (unsigned long long)renderer_present_count(), (double)x,
-                (double)y, (double)nx, (double)ny, V ? (double)f32_at(V + 0xc) : 0.0, V ? (double)f32_at(V + 0x10) : 0.0);
-        }
+        if (env_int("RECOMP_BG_ZOOM_LOG", 0))
+            LOG("[zoom] f %llu cam %g,%g -> %g,%g view %g,%g-%g,%g\n", (unsigned long long)renderer_present_count(),
+                (double)x, (double)y, (double)nx, (double)ny, (double)vl, (double)vb, (double)vr, (double)vt);
         break;
     }
-    case 0x132fc28: {  // EXPERIMENT: the 2D background's ortho (s0 top, s1 bottom, s2 left, s3 right)
-        static float zx = -1, zy;
-        if (zx < 0) {
-            const char *e;
-            zx = (e = getenv("ZS_NX")) ? (float)atof(e) : 1, zy = (e = getenv("ZS_NY")) ? (float)atof(e) : 1;
-        }
-        put_s(c, 0, get_s(c, 0) / zy), put_s(c, 1, get_s(c, 1) / zy);
-        put_s(c, 2, get_s(c, 2) / zx), put_s(c, 3, get_s(c, 3) / zx);
-        static int once;
-        if (!once++) LOG("[zs] ortho %g %g %g %g\n", (double)get_s(c, 0), (double)get_s(c, 1), (double)get_s(c, 2), (double)get_s(c, 3));
+    case 0x132fc28:  // its orthographic projection (s0 top, s1 bottom, s2 left, s3 right: the view's half sizes)
+        if (!s_zoom.on) break;
+        put_s(c, 0, s_zoom.half_h), put_s(c, 1, -s_zoom.half_h), put_s(c, 2, -s_zoom.half_w), put_s(c, 3, s_zoom.half_w);
         break;
-    }
     case 0x192f1a0:    // sub sp: the screen fade's Out (x0: the fade controller; the circle's hole at +0x294)
     case 0x192f5a0: {  // sub sp: its In (the hole at +0x2a0; called every frame of the In)
         // The game places the hole in layout px over the whole image: x = (Mario - the view's centre) * 1280 / w
@@ -505,6 +517,7 @@ bool widescreen_bg_fill(float u[8]) {
     static uint64_t done = ~0ull;
     int m = fill_mode();
     if (m == BGFILL_REPEAT || !atomic_load(&g_on) || !atomic_load(&g_fill_ok)) return false;
+    if (m == BGFILL_ZOOM && atomic_load(&g_zoom_cam)) return false;  // (drawn enlarged by the game: s_zoom)
     uint64_t f = renderer_present_count();
     if (f == done) return false;
     done = f;

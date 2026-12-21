@@ -18,3 +18,13 @@ RESUME NOTE (keep updated)
     y = view centre y + vertical-area offset (L+0x2d4 set: 2688 - area top or -area bottom) + shake (+0xa0/+0xa4
     of *(main+0x2a72330)+0x28). Stored eye +0x190/+0x194 (z 10000), target +0x19c/+0x1a0 (z 9999).
   - Ortho at L+0x1b8 from the field's +0x178..+0x184 (top, bottom, left, right = view half sizes).
+
+## Status 2026-12-21 (resumed)
+- Implemented (native_view.c): s_zoom set in game_view_tick when fill_ok && Zoomed && renderer_bg_fill_supported()
+  (Metal) && h > 216: ny = ceil(rh / 216) target px per art px (rw, rh: output_scale_last = the reshaped 1920x1080
+  target), nx = round(ny * ppx / ppy); ortho hook sets half sizes rw/(2nx), rh/(2ny); camera hook moves the bg camera
+  to x' = x - s (cx - 192)(1 - kx), y' = y - cy + ab + 108 + (vb - ab) ky with k = ppu / n (s = 0.5 SMW). The renderer's
+  Zoomed redraw is skipped then (g_zoom_cam). RECOMP_BG_ZOOM_REDRAW=1 = old redraw; RECOMP_BG_ZOOM_LOG=1 logs.
+- zrun.sh fixed: `$f:shot` was a zsh :s modifier (bad substitution, leaked a slot); now ${f}, and a trap frees the slot.
+- numpy/PIL venv: /Volumes/SSD/smm-work/zoomed-scroll/venv/bin/python. tools/series.py sums consecutive-shot shifts.
+- NEXT: measure off vs new (t9_m3, n0_mw, t9_m1 at 4:3 = WIN 1376x1032), then vertical (st* courses), 21:9, low areas.
