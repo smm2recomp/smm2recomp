@@ -21,7 +21,13 @@ Build dirs: see "Build" at the end (remove when done).
 - Findings: /randomLevels exists (array, main area course_data_ash ~1.5-3.5 KB b64); /level answers an OBJECT, not an
   array; sub_objcount is null for an empty sub area (checked: 9554826's sub file has 0 parts) and a number otherwise;
   all 20 main areas converted (losses: SMM1-only sound effects, start widened, Mystery Mushrooms).
-- TOTAL live so far: 6
+- 2026-12-21 22:58 live run "live1" (game, Easy, real API, fresh cache): 28 requests (5 randomLevels, 23 level),
+  57 converted, 26 skipped start_ground, 1 parts, 5 refused by the game (start brick, doors, Thwomps, Bowser).
+- 2026-12-21 23:25: 1 request by hand (curl, same UA): /level/3458295?files=1 (Waluigi 1-5, to diagnose a refusal;
+  answer kept in /Volumes/SSD/smm-work/smm1-archive/live2).
+- 2026-12-21 23:50 live run "live2run" (after the start-zone fixes): 22 requests (6 randomLevels, 16 level),
+  59 converted, 38 start_ground skips, 2 refused (pipes on pipes -> now skipped; a Lakitu with 0x10000, kind 0x8).
+- TOTAL live: 6 + 28 + 1 + 22 = 57 requests, all read-only, none failed.
 
 ## Status
 - [x] worktree, ASH0 decoder (formats/src/ash0.rs), sound_effects port
@@ -60,6 +66,12 @@ Build dirs: see "Build" at the end (remove when done).
       - Mix test (hub.rs smm1_mix_deals_both). Docs: recomp/docs/mods.md "SMM1 courses in 100 Mario",
         course-supply.md ids table.
       - Shots in ~/.switchboard/share/smm1-archive/: expert-smm1-card-boo-house.png, super-expert-*.png.
+- [x] Later fixes: semisolids over the start and non-semisolid parts in the start ground count (built-ins 69/76);
+      only parts <= 2x2 are removed; pipes on pipes skip (built-ins 65/76; SMM2 refuses them unless the SMM1 extras
+      "Overlapping pipes" is on). Open: a Lakitu with 0x10000 (kind 0x8), Thwomps/Bowsers with kind 0x40/0x2, doors
+      kind 0x4 near the start - refused ones go to game_refused (the window is answered, next course). The check's
+      problem entries: x,y px (tile centres) at +0, +4; w,h tiles at +0xc, +0x10; the problem kind at +0x18 (0x4000 the
+      cell query found an overlap, FUN_7100fcd230 via FUN_7100fcf140); part id at +0x20; the other part at +0x28.
 - Plays differently: autoplay can't judge physics; SMM1 tricks (shell jumps, overlapping pipes) need the SMM1 extras
   settings or don't work; Weird Mushroom courses are skipped (the Lanky Mario mod could take them later).
 - Ideas left: Weird Mushroom courses via the Lanky Mario mod; a hub converter version so caches made by an older
@@ -72,4 +84,5 @@ Build dirs: see "Build" at the end (remove when done).
   data/server/smm1 after converter changes (cached courses are not re-converted).
 - Build (moved off the SSD 2026-12-21 when it hit 0): CARGO_TARGET_DIR=~/smm-work/target-smm1 (release embed +
   tests, debug info off), exe B=~/smm-work/smm1-archive-build/smm2 (make ... EMBED_LIB=<target>/aarch64-apple-darwin/
-  release/libmmk_embed.a <B>/smm2recomp); check.sh target /Volumes/SSD/smm-work/target-smm1-check; recomp/generated is a symlink to the main checkout's (untracked, don't add)
+  release/libmmk_embed.a <B>/smm2recomp); check.sh target /Volumes/SSD/smm-work/target-smm1-check. All build output removed at the end (2026-12-21);
+  rebuild as above. Ghidra copy for the checker RE was at /Volumes/SSD/smm-work/smm1-archive/ghidra (removed).; recomp/generated is a symlink to the main checkout's (untracked, don't add)
