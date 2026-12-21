@@ -45,3 +45,5 @@ RESUME NOTE (keep updated)
 - Vulkan: kept on Repeat (renderer_bg_fill_supported() gate). This route needs nothing from the renderer (sizes from
   output_scale_last), so Vulkan would only need that gate lifted for Zoomed + a test on Windows/Linux.
 - Shots to share: shots/off43_t9_m3_900.png, shots/znew43_t9_m3_900.png, zcur43_t9_m3_900.png (old redraw).
+- DONE 2026-12-21: commit ccdf8235, check.sh passed. build/smm2 removed (generated/ kept on the SSD: rebuild with
+  `make all` only, no gen needed). Comparison sheet: ~/.switchboard/share/zoomed-scroll-4x3.png. Not merged/pushed.
