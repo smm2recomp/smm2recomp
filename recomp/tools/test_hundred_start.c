@@ -146,6 +146,33 @@ int main(void) {
     CHECK(!hs_leave_drops(0, true, true));
     CHECK(!hs_leave_drops(-1, true, false));
     CHECK(!hs_leave_drops(2, false, false));
+    // #145: Start right as a course begins under SMM1's card. The Endless play state as the game has it [obs
+    // 0x7101bb9460]: the machine counts the state's frames (+0x244) after each exec call; the exec resets its step
+    // (+0x280) on the frame count 0; step 0 goes to 2 in the same call, step 2 to 3 the next frame and on into step
+    // 3, which takes Start (the pause: the world stop, then the pause state); steps above 3 do nothing. The previous
+    // state leaves step 4. Start comes from frame 1 of the play on (on frame 0 the game itself has no step 3 yet).
+    for (int held = 0; held < 300; held += 37)
+        for (int start_at = 1; start_at < 120; start_at += 7)
+            for (int fixed = 0; fixed < 2; fixed++) {
+                uint32_t frames = 0, step = 4;
+                bool world_stop = false, paused = false;
+                for (int f = 0; f < held + 200 && !paused; f++) {
+                    bool exec = f >= held;  // (held frames: the bridge doesn't call the exec)
+                    if (exec && f == held && fixed) frames = hs_play_frames_on_release(held > 0, frames);
+                    if (exec) {
+                        if (frames == 0) step = 0;
+                        if (step == 0 || step == 1) step = 2;
+                        else if (step == 2) step = 3;
+                        if (step == 3 && f - held == start_at) world_stop = true, paused = true;
+                        else if (step > 3 && f - held == start_at) world_stop = true;  // (the press's own part)
+                    }
+                    frames++;
+                }
+                if (fixed || held == 0) CHECK(paused);   // the pause opens however long the course was held
+                else CHECK(!paused && world_stop);      // (the bug, as the model has it: stopped, never paused)
+            }
+    CHECK(hs_play_frames_on_release(true, 331) == 0);
+    CHECK(hs_play_frames_on_release(false, 5) == 5);
     if (failures) {
         printf("%d failure(s)\n", failures);
         return 1;
