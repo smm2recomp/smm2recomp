@@ -52,7 +52,19 @@ static volatile bool g_backend_logged_in;
 #else
 #define MENU_HINT "open the menu (F1), Online"
 #endif
-bool game_online_error(char *msg, size_t cap) {  // (runtime/game_hooks.c: the game shows an error)
+// Network Play asked the enl session for a match (a matchmaking command, 3..7, posted to cLogIn: enl_login) since the
+// last error the game showed: an error now is Network Play's (#159: with OpenCourse World or our server it can't find
+// players - Nextendo Network, which it used, has shut down - and the game showed a bare 2306-0116).
+static volatile bool g_netplay_asked;
+
+bool game_online_error(uint32_t module, uint32_t desc, char *msg, size_t cap) {  // (runtime/game_hooks.c: the game shows an error)
+    bool netplay = g_netplay_asked;
+    g_netplay_asked = false;
+    if (os_netplay_notice(module, desc, netplay, mod_hy_backend(), msg, cap)) {
+        MLOG("Network Play's error %04u-%04u (%s): the notice instead\n", module, desc,
+             netplay ? "after a match was asked for" : "its code");
+        return true;
+    }
     if (!mod_hybrid() || g_backend_logged_in) return false;  // (hybrid: local-nex with course_world=mod)
     if (!net_backend_fall_back("its login failed")) return false;
     snprintf(msg, cap, "Couldn't log in to the online test server, so Network Play is off until the next start. Course "
@@ -91,9 +103,18 @@ static void enl_login_ready(Cpu *c) {
 }
 
 // cLogIn, the logged-in state: +0xe4 is the command the game posted (1 log in: done; 0 log out; 0xf: log out and
-// stop). Matchmaking commands (3..7, online multiplayer) are not available: they are dropped.
+// stop). Matchmaking commands (3..7, online multiplayer) are not available: they are dropped, with a notice that says
+// so (#159: the game itself would show "Searching for a room..." for good). With every backend a matchmaking command
+// is noted first (g_netplay_asked), so the error the search ends in is told as Network Play's (game_online_error).
 static void enl_login(Cpu *c) {
     uint64_t self = c->x[0];
+    int32_t posted = (int32_t)g32(self + 0xe4);
+    if (posted >= 3 && posted <= 7 && !g_netplay_asked) {
+        g_netplay_asked = true;
+        MLOG("enl command %d: Network Play asks for a match\n", posted);
+    } else if (posted == 0 || posted == 0xf) {
+        g_netplay_asked = false;  // (a log out: the session's next error is no longer the search's)
+    }
     if (!mod_answers_login()) {
         guest_call_orig(c, ENL_LOGIN);
         if (g8(self + 0x19) && !g_backend_logged_in) {
@@ -110,6 +131,14 @@ static void enl_login(Cpu *c) {
     case 0xf: change_state(c, self + 0x30, ENL_ST_LOGOUT); break;
     case -1: break;
     default:
+        if (cmd >= 3 && cmd <= 7) {  // (a match asked for: nothing answers it, the game would search for good, #159)
+            char t[400];
+            os_netplay_text(0, 0, t, sizeof t);
+            g_netplay_asked = false;  // (said: no error follows)
+            LOG("[mod] notice: %s\n", t);
+            extern void menu_notice(const char *text, double seconds);
+            menu_notice(t, 15);
+        }
         MLOG("enl command %d done\n", cmd);
         s32(self + 0xe4, 0xffffffffu);
     }

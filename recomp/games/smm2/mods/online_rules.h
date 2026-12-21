@@ -149,3 +149,21 @@ int os_service_list(int backend_setting, const char *courses, bool courses_set, 
 int os_service_writes(int svc, OsWrite out[OS_MAX_WRITES]);
 // the backend setting a service stands for (0 ours, 1 local-nex, 2 ocw; -1 none): the old "Online backend" row's value
 int os_service_backend(int svc);
+
+// ---- Network Play (online multiplayer: Co-op, Versus, Play with friends; #159). It found other players through
+// Nextendo Network, which shut down for good (#152); OpenCourse World and our server serve courses only. The game's
+// own client then fails the search and shows the system's error dialog with a bare code (2306-0116 with OpenCourse
+// World: am.c's error applet). Instead the notice says what happened and what still works.
+// module, desc: the error's code as the dialog shows it (2306, 116), 0 for an error without one; netplay: the game
+// asked its online session for a match since the last error (online.c: an enl matchmaking command); backend: the
+// NetBackend in effect (0 ours, 1 local-nex, 2 ocw).
+// True (and the notice in out) for a NEX error (module 2306) while Network Play is looking for players, and for
+// 2306-0116 itself (Network Play's code, #159) - with ours or ocw only: local-nex is a developer's test server that
+// does matchmaking (tools/nex_test_server), its errors stay the game's. False (out untouched) otherwise.
+#define OS_NETPLAY_MODULE 2306
+#define OS_NETPLAY_DESC 116
+bool os_netplay_notice(unsigned module, unsigned desc, bool netplay, int backend, char *out, size_t cap);
+// The notice's text; with a code (module not 0) it ends with it. With our server (the mod answers the enl session) a
+// match asked for gets no error at all - the game would show "Searching for a room..." for good - so online.c shows
+// this, without a code, as the request comes (the game's flow unchanged: B goes back as before).
+void os_netplay_text(unsigned module, unsigned desc, char *out, size_t cap);

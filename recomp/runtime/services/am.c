@@ -156,8 +156,10 @@ typedef struct { uint32_t id; bool started; } AmApplet;
 
 static void error_notice(const uint8_t *a, uint64_t n) {
     char t[600] = "";
+    uint32_t module = 0, desc = 0;  // (the code as the dialog shows it, e.g. 2306-0116; 0 for none)
     if (n >= 20 && a[0] == 0) {
-        uint32_t module = *(const uint32_t *)(a + 8), desc = *(const uint32_t *)(a + 12), res = *(const uint32_t *)(a + 16);
+        uint32_t res = *(const uint32_t *)(a + 16);
+        module = *(const uint32_t *)(a + 8), desc = *(const uint32_t *)(a + 12);
         if (!a[6]) module = (res & 0x1FF) + 2000, desc = (res >> 9) & 0x3FFF;
         snprintf(t, sizeof t, "The game reports error %04u-%04u.", module, desc);
     } else if (n >= 0x14 + 1 && a[0] == 2) {
@@ -169,9 +171,9 @@ static void error_notice(const uint8_t *a, uint64_t n) {
     }
     LOG("[am] error applet: %s\n", t);
     extern void menu_notice(const char *text, double seconds);
-    extern bool game_online_error(char *msg, size_t cap);  // runtime/game_hooks.c
+    extern bool game_online_error(uint32_t module, uint32_t desc, char *msg, size_t cap);  // runtime/game_hooks.c
     char own[400];
-    if (game_online_error(own, sizeof own)) { menu_notice(own, 15); return; }
+    if (game_online_error(module, desc, own, sizeof own)) { LOG("[am] error applet, the notice instead: %s\n", own); menu_notice(own, 15); return; }
     char full[900];
     snprintf(full, sizeof full, "%s If it's an online error: check that you're online, and that your online service "
              "answers (menu, Online, Choose a service).", t);

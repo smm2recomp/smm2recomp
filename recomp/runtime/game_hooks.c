@@ -20,9 +20,13 @@ WEAK void romfs_file_read_hook(const char *path) { (void)path; }
 // folders of files a game's mods generate, laid over the RomFS (and over RECOMP_MOD_DIR's: runtime/mods.c)
 WEAK const char *game_romfs_overlay(void) { return NULL; }
 WEAK int game_gamebanana_id(void) { return 0; }  // (runtime/gamebanana.h: none, no GameBanana list)
-// The game is showing an error (runtime/services/am.c): a game's mod may say what it means for the player instead
-// (msg, true), e.g. that an online backend's login failed and what still works. None by default.
-WEAK bool game_online_error(char *msg, size_t cap) { (void)msg, (void)cap; return false; }
+// The game is showing an error (runtime/services/am.c; module, desc: its code as the dialog shows it, e.g. 2306-0116,
+// 0 for none): a game's mod may say what it means for the player instead (msg, true), e.g. that an online backend's
+// login failed and what still works. None by default.
+WEAK bool game_online_error(uint32_t module, uint32_t desc, char *msg, size_t cap) {
+    (void)module, (void)desc, (void)msg, (void)cap;
+    return false;
+}
 
 // ---- a game's mod settings (the overlay menu's Mods tab, runtime/ui/menu.mm): on/off toggles; none by default. An
 // entry with value NULL starts a section titled by its label ({"Online", NULL, NULL, false}); the rest are switches.
