@@ -36,6 +36,14 @@ HOOK_POINTS = {
     # (h - 216) * 0.7 (measured: no strip at the top, no gap at the bottom). Two copies of the code (the layer loop's two paths).
     0x132fddc: (0xBD40110C, '3D camera: the background\'s height (the view\'s bottom)'),
     0x133008c: (0xBD40110C, '3D camera: the background\'s height (the view\'s bottom), second path'),
+    # The same update, the 2D styles' path (SMB1, SMB3, SMW: the background manager *(main+0x2a8d580), x22): its
+    # camera's position, x = the view's centre (SMW: 192 + (centre - 192) / 2) and y = the view's centre plus the
+    # vertical area's offset, stored to +0x190 / +0x194 (eye) and +0x19c / +0x1a0 (target). After the last store the
+    # host can move them (Background fill: Zoomed).
+    0x132fb54: (0xB901A6C8, '2D background: the camera\'s position'),
+    # Its orthographic projection (+0x1b8): top, bottom, left, right loaded into s0..s3 from the play field's
+    # (+0x178..+0x184, the view's half sizes) just before the call that sets it. The host can shrink it (Zoomed).
+    0x132fc28: (0xBD418663, '2D background: the orthographic projection'),
     # Five more perspective cameras with a 16:9 aspect (movk w8, stored to +0xb8 of x19, then its dirty flag +0x10)
     # in main+0x1626xxx..0x162cxxx. The host gives them the view's shape too (see native_view.c for what they are).
     0x1626f30: (0x72A7FC68, 'perspective camera A: aspect 16:9'),

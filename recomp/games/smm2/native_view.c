@@ -403,6 +403,37 @@ void native_view_after(Cpu *c, uint64_t addr) {
         return;
     }
     switch (off) {
+    case 0x132fb54: {  // EXPERIMENT: the 2D background camera's position (x22: the background manager)
+        uint64_t L = c->x[22];
+        if (!readable(L + 0x190, 0x14)) break;
+        float x = f32_at(L + 0x190), y = f32_at(L + 0x194);
+        static float kx = -1, ky, px, py;
+        if (kx < 0) {
+            const char *e;
+            kx = (e = getenv("ZS_KX")) ? (float)atof(e) : 1, ky = (e = getenv("ZS_KY")) ? (float)atof(e) : 1;
+            px = (e = getenv("ZS_PX")) ? (float)atof(e) : 0, py = (e = getenv("ZS_PY")) ? (float)atof(e) : 0;
+        }
+        float nx = px + (x - px) * kx, ny = py + (y - py) * ky;
+        f32_put(L + 0x190, nx), f32_put(L + 0x19c, nx), f32_put(L + 0x194, ny), f32_put(L + 0x1a0, ny);
+        if (env_int("ZS_LOG", 0)) {
+            uint64_t V = ptr_at(ptr_at(CAMERAS) + 0x88);
+            LOG("[zs] f %llu dv %g,%g -> %g,%g view %g,%g\n", (unsigned long long)renderer_present_count(), (double)x,
+                (double)y, (double)nx, (double)ny, V ? (double)f32_at(V + 0xc) : 0.0, V ? (double)f32_at(V + 0x10) : 0.0);
+        }
+        break;
+    }
+    case 0x132fc28: {  // EXPERIMENT: the 2D background's ortho (s0 top, s1 bottom, s2 left, s3 right)
+        static float zx = -1, zy;
+        if (zx < 0) {
+            const char *e;
+            zx = (e = getenv("ZS_NX")) ? (float)atof(e) : 1, zy = (e = getenv("ZS_NY")) ? (float)atof(e) : 1;
+        }
+        put_s(c, 0, get_s(c, 0) / zy), put_s(c, 1, get_s(c, 1) / zy);
+        put_s(c, 2, get_s(c, 2) / zx), put_s(c, 3, get_s(c, 3) / zx);
+        static int once;
+        if (!once++) LOG("[zs] ortho %g %g %g %g\n", (double)get_s(c, 0), (double)get_s(c, 1), (double)get_s(c, 2), (double)get_s(c, 3));
+        break;
+    }
     case 0x192f1a0:    // sub sp: the screen fade's Out (x0: the fade controller; the circle's hole at +0x294)
     case 0x192f5a0: {  // sub sp: its In (the hole at +0x2a0; called every frame of the In)
         // The game places the hole in layout px over the whole image: x = (Mario - the view's centre) * 1280 / w
