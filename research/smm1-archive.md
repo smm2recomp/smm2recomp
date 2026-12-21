@@ -30,6 +30,21 @@ Build dir: CARGO_TARGET_DIR=/Volumes/SSD/smm-work/target-smm1 (remove when done)
       and pick), GET /api/hub/smm1, Rust stub test (hub.rs smm1_archive_courses_deal_in_100_mario)
 - [x] C: smm1_courses= (settings.c, mod.h), supply_rules sr_smm1_*, course_pack.c game_course_source*, Online tab row
       "100 Mario courses" (mods_page.mm), notices; tools/smm1_archive_mock.py
-- [ ] game run on the Mac with the mock (recorded live answers) -> milestone; then each difficulty + SMM1 card, docs
+- [x] MILESTONE 2026-12-21 21:27: first SMM1 archive course end to end on the Mac. Run r2 (scratch data, muted,
+      hidden, slot taken/freed): the built-in hub's feed asked the local mock (tools/smm1_archive_mock.py replaying the
+      6 recorded LIVE answers: real archive course files) -> converted -> served -> 100 Mario Easy (RECOMP_MOD_FLOW_TEST=0,
+      autoplay) played "Sky Kristall" (3DC9-0000-0388-744E, NSMBU airship; start moved 2 columns) and CLEARED it in
+      10.8 s. Shots: ~/.switchboard/share/smm1-archive/sky-kristall-{card,playing}.png.
+      Found on the way: the game's validity check (0x7100fcab10) called courses with parts in SMM2's wider start
+      ground corrupt (kind 1) -> fix: main area moved 2 columns right (smm1_convert::moved_right), else skipped.
+- [ ] NEXT: Normal / Expert / Super Expert runs + the SMM1 card (real flow, no FLOW_TEST); note courses that play
+      differently on SMM2 physics; show the SMM1 code (display_code) on the card - the card shows the 9-char game
+      code and a maker name from the game's user list ("sleeper38", not the archive's "Fischihappen"); Mix mode
+      test; docs (recomp/docs mods/online + course-supply); check.sh; maybe 1-2 live end-to-end runs (count requests).
+- Scratch: /Volumes/SSD/smm-work/smm1-archive/{data,scripts/run.sh,live,build}. run.sh <tag> <secs> [ENV..]
+  (INPUT=, SHOT=; mock on :8679 with --levels live/). Reach 100 Mario: INPUT="2500:L:20,2500:R:20,2800:RIGHT:8,
+  2900:A:8,3300:DOWN:8,3400:A:8,4600:DOWN:8,4700:RIGHT:8,4800:A:8" + RECOMP_MOD_FLOW_TEST=<d> RECOMP_MOD_AUTOPLAY=jump.
+  The machine is slow under load (menu at ~240 s): give runs 360+ s. SSD is nearly full (3.4 GB): the Rust debug
+  target was deleted after the milestone (cargo test rebuilds it).
 - Build: exe B=/Volumes/SSD/smm-work/smm1-archive/build/smm2 (make ... EMBED_LIB=<SSD target>/aarch64-apple-darwin/
   release/libmmk_embed.a <B>/smm2recomp); recomp/generated is a symlink to the main checkout's (untracked, don't add)
