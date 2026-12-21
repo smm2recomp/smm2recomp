@@ -4,6 +4,7 @@
 #include "../hle.h"
 #include "../ipc.h"
 #include "../settings.h"
+#include "../hle/rumble.h"
 
 static uint32_t new_event_handle(void) {
     uint32_t w, r;
@@ -24,6 +25,15 @@ static void applet_resource(Service *s, IpcReq *req, IpcResp *resp) {
     }
 }
 
+// SendVibrationValues: its handles (u32 each) and VibrationValues (4 floats each) as two pointer (X) buffers.
+static void send_vibration_values(IpcReq *req) {
+    IpcBuf *h = in_buf(req, 0), *v = in_buf(req, 1);
+    if (!h || !v) return;
+    uint64_t n = h->size / 4 < v->size / 16 ? h->size / 4 : v->size / 16;
+    for (uint64_t i = 0; i < n; i++)
+        rumble_submit(((const uint32_t *)(uintptr_t)h->addr)[i], (const float *)(uintptr_t)(v->addr + i * 16));
+}
+
 SERVICE("hid", hid) {
     (void)s;
     switch (req->cmd) {
@@ -32,7 +42,11 @@ SERVICE("hid", hid) {
     case 101: OUT(uint32_t, 0) = 0x1F; resp_size(resp, 4); break;  // GetSupportedNpadStyleSet
     case 121: OUT(int64_t, 0) = 0; resp_size(resp, 8); break;      // GetNpadJoyHoldType
     case 129: OUT(int64_t, 0) = 0; resp_size(resp, 8); break;      // GetNpadHandheldActivationMode
-    case 201: case 202: case 203: case 206: case 207: case 208: case 209: break;  // vibration
+    // vibration: SendVibrationValue (handle, VibrationValue, aruid) and SendVibrationValues go to the controllers
+    // (runtime/hle/rumble.c); the rest (GetActualVibrationValue, the GameCube ERM commands, PermitVibration...) as before
+    case 201: if (req->data_size >= 0x14) rumble_submit(IN(uint32_t, 0), (const float *)(req->data + 4)); break;
+    case 206: send_vibration_values(req); break;
+    case 202: case 203: case 207: case 208: case 209: break;
     case 200: memset(resp->data, 0, 0x10); OUT(uint32_t, 0) = 1; resp_size(resp, 0x10); break;
     default: break;  // Activate*/Set*: accept
     }
