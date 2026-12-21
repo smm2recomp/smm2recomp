@@ -44,6 +44,9 @@ typedef struct {
     int course_pack;     // RECOMP_MOD_COURSE_PACK / course_pack=: the offline course pack's size, as the SIZE ring's
                          // index (supply_rules.h sr_pack_sizes; 0 none, the default; 0.7.20, course_pack.c)
     int course_pack_use; // course_pack_use=: 0 "fallback" (When needed, the default), 1 "never"
+    int smm1_courses;    // RECOMP_MOD_SMM1_COURSES / smm1_courses=: 100 Mario's courses - 0 off (SMM2 courses, the
+                         // default), 1 archive (the SMM1 archive's, converted; SMM2's as the fallback), 2 mix
+                         // (supply_rules.h sr_smm1_use; core/crates/server/src/smm1_archive.rs)
     char split_notice[8];  // split_notice=shown: "Challenge Modes now has SMM1's 100 Mario Challenge too." was shown
 } ModSettings;
 extern ModSettings g_mod;
@@ -55,6 +58,7 @@ bool mod_settings_loaded(void); // ... it has run in this process (the game has 
 void mod_settings_note(const char *key, const char *val);
 void mod_server_ready(void);    // before the first request: with courses=tgrcode / local, start the built-in server
 const char *mod_builtin_feed(void);  // ... the courses it started with ("tgrcode", "local"; "" not started)
+int mod_builtin_smm1(void);          // ... and the SMM1 archive's use it started with (smm1_courses=; -1 not started)
 bool mod_courses_used(void);    // a request has gone to the course source this session
 bool mod_server_named(void);    // server= is set (a course server of the player's own)
 bool mod_switch_courses(const char *courses, const char *server, const char *token);  // now (true) or at the next app

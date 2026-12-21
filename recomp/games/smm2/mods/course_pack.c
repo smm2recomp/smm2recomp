@@ -244,6 +244,10 @@ bool game_course_pack(GameCoursePack *out) {
         int b = (int)net_backend_setting();
         HyMode m = hy_mode_split(b, g_mod.hundred, g_mod.course_world, g_mod.courses_set, false);
         feed = hy_feed(b, m, g_mod.courses, "https://opencourse.world", feedbuf, sizeof feedbuf);
+        if (feed && mod_builtin_smm1() > 0) {  // (the SMM1 archive in front: its name when it deals alone)
+            static char withsmm1[320];
+            feed = sr_smm1_feed(mod_builtin_smm1(), feed, withsmm1, sizeof withsmm1);
+        }
     }
     unsigned ready = 0, pack = 0;
     for (int d = 0; d < 4; d++) ready += g_hs.service[d], pack += g_hs.pack[d];
@@ -271,6 +275,49 @@ bool game_course_pack(GameCoursePack *out) {
     out->note = g_note;
     pthread_mutex_unlock(&g_lock);
     return true;
+}
+
+// ---- 100 Mario's course source: SMM2 courses / the SMM1 archive / Mix (smm1_courses=; supply_rules.h SR_SMM1_*). The
+// hub takes it when it starts (one per process: settings.c start_builtin_server), so a change waits for the next start.
+bool game_course_source(GameCourseSource *out) {
+    static const char *const choices[] = SR_SMM1_CHOICES;
+    static char status[160], status_desc[600];
+    mod_settings_load();
+    pthread_mutex_lock(&g_lock);
+    refresh(false);
+    out->choices = choices, out->nchoices = 3, out->use = g_mod.smm1_courses;
+    out->hint = SR_SMM1_HINT, out->desc = SR_SMM1_DESC;
+    int running = mod_builtin_smm1();
+    status_desc[0] = 0;
+    if (running >= 0 && running != g_mod.smm1_courses)
+        snprintf(status, sizeof status, "From the next start"),
+            snprintf(status_desc, sizeof status_desc, "The course server built into the app runs with the choice it "
+                     "started with: this one takes effect when the game starts again.");
+    else if (!g_mod.smm1_courses || !g_have_hs || running < 0) status[0] = 0;
+    else if (g_hs.smm1_state == EMBED_FEED_DOWN)
+        snprintf(status, sizeof status, "Not answering: SMM2 courses for now"),
+            snprintf(status_desc, sizeof status_desc, "The SMM1 archive isn't answering. 100 Mario deals SMM2 courses "
+                     "(your service's, the course pack's, the ones on this device) and the game asks the archive again "
+                     "later, less often each time it fails.");
+    else {
+        unsigned n = g_hs.smm1[0] + g_hs.smm1[1] + g_hs.smm1[2] + g_hs.smm1[3];
+        snprintf(status, sizeof status, "SMM1 archive: %u ready", n);
+        snprintf(status_desc, sizeof status_desc, "SMM1 courses converted and kept on this device, not played yet: "
+                 "Easy %u, Normal %u, Expert %u, Super Expert %u. More are fetched a few at a time as runs use them.",
+                 g_hs.smm1[0], g_hs.smm1[1], g_hs.smm1[2], g_hs.smm1[3]);
+    }
+    out->status = status, out->status_desc = status_desc;
+    pthread_mutex_unlock(&g_lock);
+    return true;
+}
+
+void game_course_source_set(int use) {
+    if (use < 0 || use > 2) return;
+    mod_settings_load();
+    if (use == g_mod.smm1_courses) return;
+    g_mod.smm1_courses = use;
+    mod_ini_set("smm1_courses", sr_smm1_use_value(use));
+    LOG("[mod] 100 Mario courses: %s (from the next start)\n", sr_smm1_use_value(use));
 }
 
 void game_course_pack_set(int size, int use) {
@@ -356,7 +403,7 @@ void game_course_pack_delete(void) {
 
 // ---- the watch: every 2 s while the app runs. A pack chosen goes on downloading after a restart (the hub started);
 // the hub told the size chosen once; the notices on a change of state. now_ms: the clock (tests).
-static int g_last_pack = -1, g_last_feed = -1;
+static int g_last_pack = -1, g_last_feed = -1, g_last_smm1 = -1;
 static uint64_t g_started_ms;
 
 void course_pack_tick(uint64_t t) {
@@ -408,11 +455,17 @@ void course_pack_tick(uint64_t t) {
         int b = (int)net_backend();
         HyMode m = hy_mode_split(b, g_mod.hundred, g_mod.course_world, g_mod.courses_set, false);
         const char *f = hy_feed(b, m, g_mod.courses, "https://opencourse.world", buf, sizeof buf);
+        char withsmm1[320];
+        if (f && mod_builtin_smm1() > 0) f = sr_smm1_feed(mod_builtin_smm1(), f, withsmm1, sizeof withsmm1);
         unsigned packed = 0;
         for (int d = 0; d < 4; d++) packed += g_hs.pack[d];
         if (f && *f) sr_down_notice(f, packed && g_mod.course_pack_use == 0, text, sizeof text);
     }
-    g_last_pack = pack, g_last_feed = feed;
+    // mixed: the archive down has its own notice (alone, the feed's state above is the archive's)
+    int smm1 = g_have_hs && mod_builtin_smm1() == 2 ? g_hs.smm1_state : -1;
+    if (!text[0] && g_last_smm1 >= 0 && g_last_smm1 != EMBED_FEED_DOWN && smm1 == EMBED_FEED_DOWN)
+        snprintf(text, sizeof text, "The SMM1 archive isn't answering, so 100 Mario plays SMM2 courses for now.");
+    g_last_pack = pack, g_last_feed = feed, g_last_smm1 = smm1;
     // once: 100 Mario is new on this service (split mode), for a player who has it on
     bool split = !text[0] && t - g_started_ms >= 20000 &&
                  sr_split_notice_due(mod_challenge(), g_mod.ruleset, g_mod.split_notice);
@@ -474,7 +527,7 @@ void course_pack_reset(void) {  // (tools/test_course_pack.c: each case from a n
     memset(&g_ps, 0, sizeof g_ps), memset(&g_hs, 0, sizeof g_hs), g_have_ps = g_have_hs = false;
     g_bg_paused = g_user_paused = g_reconciled = false, g_hub_backend = -1;
     g_refused = 0, g_start_wanted = g_resume_wanted = false;
-    g_last_pack = g_last_feed = -1, g_started_ms = 0;
+    g_last_pack = g_last_feed = g_last_smm1 = -1, g_started_ms = 0;
 }
 #endif
 

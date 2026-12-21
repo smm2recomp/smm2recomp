@@ -14,7 +14,7 @@
 //!   &minclears=1&minattempts=20&hascoursefile=1` (one request, up to 20 courses with their main
 //!   area's course file; an API without it: `GET /searchRandomLevels/<random entry>?...`, one
 //!   course a request), then `GET /level/<id>?files=1` only for a course whose sub area has parts
-//!   (its sub area's file). At least [`INTERVAL_S`] from one request's start to the next (at most
+//!   (its sub area's file; the API's `sub_objcount` is null for an empty one). At least [`INTERVAL_S`] from one request's start to the next (at most
 //!   6 a minute, against the API's own limit of 100 a minute; in normal play a few a minute while
 //!   the stock fills, then none). A 429, a 5xx, a timeout or no connection starts a pause that
 //!   doubles each time in a row ([`FIRST_PAUSE_S`] up to [`MAX_PAUSE_S`]): nothing is sent during
@@ -184,6 +184,15 @@ pub struct Found {
     pub meta: Meta,
     main: Vec<u8>,
     sub_expected: bool,
+}
+
+/// Parts of a main area that can lead to its sub area (pipes, 9; vines, 64 - as parts or in a
+/// block): none, and the sub area can't be reached, so it isn't fetched.
+pub fn sub_links(main: &mmk_formats::smm1::Course) -> usize {
+    main.objects
+        .iter()
+        .filter(|o| matches!(o.r#type, 9 | 64) || o.child_type == 64)
+        .count()
 }
 
 /// The pacing and pause, apart from the HTTP so the tests can drive the clock.
@@ -441,12 +450,24 @@ impl Archive {
                     continue;
                 }
             };
-            let sub_expected = v["sub_objcount"].as_u64().is_none_or(|n| n > 0);
             // (the main area alone first: most skips show there, before the sub area's request)
-            if let Err(why) = smm1_convert::convert_archive(&main, None, false) {
-                self.refuse(id, &name, &why);
-                continue;
-            }
+            let m = match smm1_convert::convert_archive(&main, None, false)
+                .and_then(|_| smm1_convert::read_cdt(&main))
+            {
+                Ok(m) => m,
+                Err(why) => {
+                    self.refuse(id, &name, &why);
+                    continue;
+                }
+            };
+            // the sub area is fetched only when it has parts: the API's `sub_objcount` (null for an empty
+            // one, seen live 2026-12-21: a null course's sub file had 0 parts); without the field, when
+            // the main area has a pipe or a vine to it
+            let sub_expected = match v.get("sub_objcount") {
+                Some(Value::Number(n)) => n.as_u64().is_some_and(|n| n > 0),
+                Some(Value::Null) => false,
+                _ => sub_links(&m) > 0,
+            };
             out.push(Found {
                 level_id: id,
                 meta: meta_of(id, v),
@@ -705,7 +726,7 @@ pub mod stub {
             "clears": clears, "failures": attempts - clears, "total_attempts": attempts,
             "clearrate": clears as f64 / attempts as f64, "stars": 3,
             "uploadTime": "2016-05-01T10:00:00Z", "gamestyle": "M1", "theme": 0,
-            "has_course_file": true, "sub_objcount": if sub.is_some() { 3 } else { 0 },
+            "has_course_file": true, "sub_objcount": if sub.is_some() { json!(3) } else { Value::Null },
             "course_data_ash": b64e(&mmk_formats::ash0::compress_literal(main)),
             "sub_ash": sub.map(|s| b64e(&mmk_formats::ash0::compress_literal(s))),
         })
@@ -861,6 +882,46 @@ mod tests {
         );
         assert_eq!((m.clears, m.attempts), (30, 100));
         assert_eq!(m.uploaded, 1_473_601_500);
+    }
+
+    /// Answers recorded from the real API (`MMK_SMM1_LIVE_DIR`: *.json; skipped without it; never
+    /// part of the project): every level converts or is skipped with a reason.
+    #[test]
+    fn recorded_answers_convert() {
+        let Some(dir) = std::env::var_os("MMK_SMM1_LIVE_DIR") else {
+            eprintln!("MMK_SMM1_LIVE_DIR not set; skipping");
+            return;
+        };
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        files.sort();
+        for p in files.iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
+            let levels = parse_levels(&std::fs::read(p).unwrap());
+            for v in &levels {
+                let id = v["levelid"].as_u64().unwrap_or(0) as u32;
+                let Some(main) = v["course_data_ash"].as_str().and_then(b64) else {
+                    eprintln!("{id}: no main area");
+                    continue;
+                };
+                let sub = v["course_data_sub_ash"].as_str().and_then(b64);
+                let m = smm1_convert::read_cdt(&main);
+                let links = m.as_ref().map_or(0, |c| sub_links(c));
+                let sub_objects = sub
+                    .as_deref()
+                    .map(|b| smm1_convert::read_cdt(b).map(|c| c.objects.len()));
+                let r = smm1_convert::convert_archive(&main, sub.as_deref(), false);
+                eprintln!(
+                    "{} {id} {:?} sub_objcount {:?} sub file {} ({sub_objects:?} parts) links {links}: {}",
+                    p.file_name().unwrap().to_string_lossy(),
+                    v["name"].as_str().unwrap_or_default(),
+                    v["sub_objcount"],
+                    sub.as_ref().map_or(0, Vec::len),
+                    match r {
+                        Ok((b, _, l)) => format!("ok {} bytes, losses {}", b.len(), l.to_json()),
+                        Err(e) => format!("SKIP {e}"),
+                    }
+                );
+            }
+        }
     }
 
     #[test]

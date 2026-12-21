@@ -71,6 +71,8 @@ typedef struct {
     int32_t feed_state;         // EMBED_FEED_*
     uint32_t service[4];        // held, unplayed courses ready per difficulty from the service (and the device's own)
     uint32_t pack[4];           // ... from the pack (counted, not imported)
+    int32_t smm1_state;         // the SMM1 archive's EMBED_FEED_* (NONE: not used; smm1_courses=)
+    uint32_t smm1[4];           // ... its converted courses held, unplayed, per difficulty
 } EmbedHubStatus;
 bool embed_hub_status(EmbedHubStatus *out);
 

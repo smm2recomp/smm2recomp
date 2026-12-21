@@ -31,6 +31,9 @@
 //   RECOMP_MOD_COURSE_PACK=<n>   course_pack=<n>    the offline course pack (0.7.20, course_pack.c): none (default)
 //                                                   or a number of courses (1000, 5000, 10000, 25000, 50000)
 //                                course_pack_use=<u> fallback ("When needed", default) or never
+//   RECOMP_MOD_SMM1_COURSES=<u>  smm1_courses=<u>   100 Mario's courses: off (SMM2 courses, default), archive (the SMM1
+//                                                   archive's, converted on this device; supply_rules.h SR_SMM1_DESC)
+//                                                   or mix (about half each). With the built-in server only
 //                                split_notice=shown "Challenge Modes now has SMM1's 100 Mario Challenge too." was shown
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +70,7 @@ static void set(const char *key, const char *val) {
     else if (!strcmp(key, "challenge")) g_mod.challenge_service = !strcmp(val, "service");
     else if (!strcmp(key, "course_pack")) g_mod.course_pack = sr_pack_size_index(val);
     else if (!strcmp(key, "course_pack_use")) g_mod.course_pack_use = sr_pack_use(val);
+    else if (!strcmp(key, "smm1_courses")) g_mod.smm1_courses = sr_smm1_use(val);
     else if (!strcmp(key, "split_notice")) snprintf(g_mod.split_notice, sizeof g_mod.split_notice, "%s", val);
 }
 
@@ -108,7 +112,7 @@ void mod_settings_load(void) {
         {"RECOMP_MOD_RULESET", "ruleset"},  {"RECOMP_MOD_TIMEOUT_MS", "timeout_ms"}, {"RECOMP_MOD_LOG", "log"},
         {"RECOMP_MOD_COURSES", "courses"},  {"RECOMP_MOD_COURSE_WORLD", "course_world"},
         {"RECOMP_MOD_PRELOAD", "preload"},  {"RECOMP_MOD_CHALLENGE", "challenge"},
-        {"RECOMP_MOD_COURSE_PACK", "course_pack"},
+        {"RECOMP_MOD_COURSE_PACK", "course_pack"}, {"RECOMP_MOD_SMM1_COURSES", "smm1_courses"},
     };
     for (size_t i = 0; i < sizeof envs / sizeof *envs; i++)
         if (getenv(envs[i].env)) set(envs[i].key, getenv(envs[i].env));
@@ -158,6 +162,9 @@ void mod_settings_load(void) {
     if (g_mod.course_pack)
         LOG("[mod] course pack: %s courses, use %s\n", sr_pack_size_value(g_mod.course_pack),
             sr_pack_use_value(g_mod.course_pack_use));
+    if (g_mod.smm1_courses)
+        LOG("[mod] 100 Mario courses: %s (the SMM1 archive, through a community API with no published terms)\n",
+            g_mod.smm1_courses == 1 ? "SMM1 archive" : "mix of SMM2 and the SMM1 archive");
     course_pack_settings_loaded();  // (course_pack.c: its watch - the download goes on after a restart)
 }
 
@@ -176,6 +183,8 @@ void mod_settings_note(const char *key, const char *val) {
 #include "../../../runtime/net/embed_server.h"
 
 static char builtin_feed[160];     // the feed the built-in server started with ("" none yet; "local" for no feed)
+static int builtin_smm1 = -1;      // ... and the SMM1 archive's use (smm1_courses=; -1 not started)
+int mod_builtin_smm1(void) { return builtin_smm1; }
 static char builtin_url[64], builtin_token[160];  // ... where it answers, its local account's token
 static volatile bool courses_used;  // a request has gone to the course source this session
 const char *mod_builtin_feed(void) { return builtin_feed; }
@@ -199,13 +208,18 @@ static void start_builtin_server(void) {
     const char *name = getenv("RECOMP_USER_NAME") ? getenv("RECOMP_USER_NAME") : "Player";
     HyMode m = mode();
     if (!builtin_feed_for(m, feed, sizeof feed)) return;
+    // (the SMM1 archive in front of the feed when the player chose it: the hub's split_smm1)
+    char hub_feed[200];
+    int smm1 = g_mod.ruleset[0] && !strcmp(g_mod.ruleset, "hundred") ? g_mod.smm1_courses : 0;
+    sr_smm1_feed(smm1, feed, hub_feed, sizeof hub_feed);
     // (the course pack's folder always: its rows configure it through this hub; its use as the player set it)
-    EmbedServerConfig cfg = {.dir = "server", .name = name, .feed = feed, .pack_dir = "coursepack",
+    EmbedServerConfig cfg = {.dir = "server", .name = name, .feed = hub_feed, .pack_dir = "coursepack",
                              .pack_use = sr_pack_use_value(g_mod.course_pack_use)};
     if (embed_server_start2(&cfg, url, sizeof url, token, sizeof token)) {
         snprintf(g_mod.server, sizeof g_mod.server, "%s", url);
         snprintf(g_mod.token, sizeof g_mod.token, "%s", token);
         snprintf(builtin_feed, sizeof builtin_feed, "%s", feed[0] ? feed : "local");
+        builtin_smm1 = smm1;
         snprintf(builtin_url, sizeof builtin_url, "%s", url);
         snprintf(builtin_token, sizeof builtin_token, "%s", token);
         // (the feed may name OCW's domain and address: not secret, but nothing of the account either)
@@ -213,6 +227,7 @@ static void start_builtin_server(void) {
             !strcmp(feed, "tgrcode") ? "courses from TGRCode" : !feed[0] ? "this device's own courses" :
             "courses from OpenCourse World",
             m.part ? ": SMM1's 100 Mario Challenge" : "");
+        if (smm1) LOG("[mod] 100 Mario: %s (the SMM1 archive, converted on this device)\n", sr_smm1_use_value(smm1));
     } else if (m.part) {
         // (no library in this build, or it couldn't start: the split's 100 Mario part goes away for the session and
         // Challenge Modes is all the service's, as before 0.7.20; nothing of 100 Mario may go to the service)

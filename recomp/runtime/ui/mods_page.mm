@@ -558,6 +558,20 @@ static int service_rows(int service, bool advanced, GameModRow *out, int room) {
     return m;
 }
 
+// 100 Mario's course source (runtime/game_rows.h GameCourseSource; owner 2026-12-21: opt in, SMM2 courses by default):
+// on the Online tab above the offline pack, since it is where 100 Mario's courses come from.
+static void course_source_rows(void) {
+    GameCourseSource c;
+    if (!game_course_source(&c) || c.nchoices <= 0) return;
+    opt_section("100 Mario courses");
+    int use = c.use;
+    opt_tag("Restart");
+    opt_hint(c.hint);
+    if (opt_choice("Courses from", &use, c.choices, c.nchoices, 0, c.desc, false) && use != c.use)
+        game_course_source_set(use);
+    if (c.status && c.status[0]) opt_action(c.status, "", c.status_desc ? c.status_desc : "", false);
+}
+
 void online_page(void) {
     GameOnlineSetup s;
     if (game_online_setup(&s) && s.nservices > 0) {
@@ -602,6 +616,7 @@ void online_page(void) {
     } else if (online_rows_available()) {
         online_rows();  // (a game without the service page: the backend row alone)
     }
+    course_source_rows();
     course_pack_rows(false);
     launcher_update_rows();
 }

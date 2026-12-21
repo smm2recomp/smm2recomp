@@ -69,6 +69,7 @@ static const char *ini_get(const char *key) {
 }
 void mod_server_ready(void) { n_ready_calls++; if (hub_startable) hub_up = true; }
 const char *mod_builtin_feed(void) { return hub_up ? "local" : ""; }
+int mod_builtin_smm1(void) { return hub_up ? 0 : -1; }
 int mod_challenge(void) { return challenge; }
 bool course_notice(const char *text) {
     if (n_notices < 8) snprintf(notices[n_notices++], sizeof notices[0], "%s", text);

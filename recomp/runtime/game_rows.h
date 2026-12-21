@@ -134,6 +134,19 @@ void game_course_pack_set(int size, int use);   // SIZE / USE IT changed (saved 
 void game_course_pack_download(bool start);     // DOWNLOAD (true) / CANCEL DOWNLOAD (false)
 void game_course_pack_delete(void);             // DELETE: the first press arms, the second deletes
 
+// ---- 100 Mario's course source (the Online tab's "100 MARIO COURSES", runtime/ui/mods_page.mm): SMM2 courses (the
+// default), the SMM1 archive, or a mix of both (SMM2: smm1_courses= in smm2mods.ini, games/smm2/mods/course_pack.c).
+// runtime/game_hooks.c: none, no row. UI thread; answers from state the game keeps.
+typedef struct {
+    const char *const *choices;  // the ring's names
+    int nchoices, use;           // ... how many, and the one chosen
+    const char *hint, *desc;     // the line under the row, and its description
+    const char *status;          // what it does now ("SMM1 archive: 37 ready", "From the next start", ""), and why
+    const char *status_desc;
+} GameCourseSource;
+bool game_course_source(GameCourseSource *out);  // false: the game has no such choice (no row)
+void game_course_source_set(int use);            // chosen (saved at once; takes effect when the game starts again)
+
 // ---- The setup screen's "Online and settings" card (owner, 2026-12-08: the online service and the main settings
 // chosen before the first start; runtime/ui/launcher.mm draws it). A game's own code fills it in
 // (games/smm2/mods/setup_card.c); runtime/game_hooks.c: none, no card. Its state is the game's: the launcher changes

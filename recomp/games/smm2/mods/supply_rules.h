@@ -44,6 +44,28 @@ void sr_pack_size_label(int index, unsigned bytes_per_course, char *out, size_t 
 // course_pack_use=: "never" -> 1; anything else (absent, "fallback") -> 0, "When needed" (OWNER_DECISIONS 2: no
 // "Always").
 int sr_pack_use(const char *ini);
+
+// ---- The SMM1 archive as 100 Mario's course source (smm1_courses=; off by default). The archive is Archive Team's
+// 2021 grab of SMM1's Course World, read through HerobrineTV's community API (api.bobac-analytics.com/smm1), which
+// publishes no terms: read only, a few requests a minute, nothing sent back (core/crates/server/src/smm1_archive.rs).
+// smm1_courses= -> 0 "off", 1 "archive", 2 "mix" (anything else: off), and back
+int sr_smm1_use(const char *ini);
+const char *sr_smm1_use_value(int use);
+// The hub's feed string with the archive's use in front ("smm1=archive;<feed>", "smm1=mix;<feed>"; off: the feed as it
+// is), into out
+const char *sr_smm1_feed(int use, const char *feed, char *out, size_t cap);
+// The row's words: its choices, and the hint that says where the courses come from and that the archive has no terms
+#define SR_SMM1_CHOICES {"SMM2 courses", "SMM1 archive", "Mix"}
+#define SR_SMM1_HINT "SMM1 archive: courses from a community archive of SMM1's Course World, which has no published terms."
+#define SR_SMM1_DESC                                                                                                   \
+    "Where 100 Mario's courses come from. SMM2 courses: as before (your service, the course pack). SMM1 archive: "     \
+    "SMM1 courses from Archive Team's 2021 archive of SMM1's Course World, picked by their clear rates in SMM1 and "   \
+    "converted to SMM2 courses on this device; SMM2 courses only when the archive isn't answering. Mix: about half "   \
+    "each.\n\nThe archive is read through HerobrineTV's community API (api.bobac-analytics.com), which has no "      \
+    "published terms: the game asks it for a few courses a minute at most, reads only, and never sends anything "     \
+    "back (no clears, no stats). SMM1 courses play on SMM2's engine, so a few play differently; ones that can't "     \
+    "convert are skipped. The course converter is from SMCraft. SMM2's Endless Challenge always keeps your "          \
+    "service's courses."
 const char *sr_pack_use_value(int use);  // 0 "fallback", 1 "never"
 
 // The COURSE PACK row's value (EMBED_PACK_*): "None", "Not downloaded yet", "Downloading 42%", "Paused at 42%",

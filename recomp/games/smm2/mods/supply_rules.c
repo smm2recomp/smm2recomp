@@ -52,6 +52,20 @@ void sr_pack_size_label(int index, unsigned bytes_per_course, char *out, size_t 
 
 int sr_pack_use(const char *ini) { return ini && !strcmp(ini, "never") ? 1 : 0; }
 
+int sr_smm1_use(const char *ini) {
+    if (ini && !strcmp(ini, "archive")) return 1;
+    if (ini && !strcmp(ini, "mix")) return 2;
+    return 0;
+}
+
+const char *sr_smm1_use_value(int use) { return use == 1 ? "archive" : use == 2 ? "mix" : "off"; }
+
+const char *sr_smm1_feed(int use, const char *feed, char *out, size_t cap) {
+    if (use == 1 || use == 2) snprintf(out, cap, "smm1=%s;%s", sr_smm1_use_value(use), feed ? feed : "");
+    else snprintf(out, cap, "%s", feed ? feed : "");
+    return out;
+}
+
 const char *sr_pack_use_value(int use) { return use == 1 ? "never" : "fallback"; }
 
 int sr_pack_percent(unsigned have, unsigned want) {
@@ -96,6 +110,8 @@ void sr_refused_status(const char *status, unsigned refused, char *out, size_t c
 }
 
 const char *sr_feed_name(const char *feed) {
+    if (feed && !strncmp(feed, "smm1=archive;", 13)) return "The SMM1 archive";
+    if (feed && !strncmp(feed, "smm1=mix;", 9)) feed += 9;  // (mixed: the service's name; the archive has its notice)
     if (!feed || !*feed) return "This device";
     if (!strncmp(feed, "ocw:", 4) || !strcmp(feed, "ocw")) return "OpenCourse World";
     if (!strcmp(feed, "tgrcode")) return "TGRCode";
@@ -123,6 +139,10 @@ bool sr_notice_due(uint64_t now_s, uint64_t *last_s) {
 
 void sr_down_notice(const char *feed, bool pack, char *out, size_t cap) {
     const char *name = sr_feed_name(feed);
+    if (feed && !strncmp(feed, "smm1=archive;", 13)) {
+        snprintf(out, cap, "The SMM1 archive isn't answering, so 100 Mario plays SMM2 courses for now.");
+        return;
+    }
     if (pack) snprintf(out, cap, "%s isn't answering, so 100 Mario plays courses from your course pack.", name);
     else snprintf(out, cap, "%s isn't answering, so 100 Mario plays the courses already on this device.", name);
 }
