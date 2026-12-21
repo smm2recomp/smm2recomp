@@ -247,7 +247,7 @@ typedef struct {
 #define LQ_WRAP_S1 4
 #define LQ_WRAP_T1 6
 #define LQ_LINEAR (1u << 8)
-#define LQ_TRI (1u << 9)  // a triangle: corners TL, TR, BL (BR = TR + BL - TL); only the half s + t < 1 is drawn
+#define LQ_TRI (1u << 9)  // a triangle: corners TL, TR, BL (BR = TR + BL - TL); only the half s + t <= 1 is drawn
 // a font sheet texel (one channel: 0 clear, 1/2 border, 1 fill): colour mix(black, white, 2a - 1), alpha 2a (the
 // border in the black colour), or with LQ_FONT_NOBORDER alpha 2a - 1 (the text box's invisible-border flag)
 #define LQ_FONT (1u << 10)

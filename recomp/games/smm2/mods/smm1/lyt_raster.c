@@ -127,6 +127,11 @@ static inline float fac(int f, const float s[4], const float d[4], int c) {
     }
 }
 
+// A triangle keeps the pixels on its edges (a hair outside too): a model's triangles share their edges, and a pixel
+// centre exactly on a shared edge (a 45-degree one passes through a whole row of them) was left out by both - a line
+// of the backdrop through SMB1's sky in the ending's taller Wide view. Those pixels are drawn only where they come out
+// fully opaque (twice is then the same as once); a see-through or blended triangle keeps the strict rule.
+#define TRI_EPS 1e-4f
 static void raster_quad(const LQuad *q, const Job *j) {
     float P[4][2];
     for (int i = 0; i < 4; i++) {
@@ -203,14 +208,15 @@ static void raster_quad(const LQuad *q, const Job *j) {
         if (fast) {  // one texture, affine coordinates, flat colour, source over: incremental, integer where it can
             float u = au + bu * s + cu * t, v = av + bv * s + cv * t, dudx = bu * dsdx + cu * dtdx, dvdx = bv * dsdx + cv * dtdx;
             for (int x = x0 + i0; x < x0 + i1; x++, s += dsdx, t += dtdx, u += dudx, v += dvdx, row += 4) {
-                if (s < 0 || s >= 1 || t < 0 || t >= 1 || (tri && s + t >= 1)) continue;
+                if (tri ? s < -TRI_EPS || t < -TRI_EPS || s + t > 1 + TRI_EPS : s < 0 || s >= 1 || t < 0 || t >= 1) continue;
+                bool edge = tri && (s < 0 || t < 0 || s + t >= 1);  // (just outside: drawn only fully opaque)
                 float tx[4];
                 if (t0 && minify) sample_ss(t0, u, v, ws0, wt0, duv, tx);
                 else if (t0) sample(t0, u, v, ws0, wt0, lin, tx);
                 else tx[0] = tx[1] = tx[2] = tx[3] = 1;
                 if (font) font_texel(tx, fl);
                 float sa = (blk[3] + dw[3] * tx[3]) * col[0][3];
-                if (sa <= 0.5f / 255) continue;
+                if (sa <= 0.5f / 255 || (edge && sa < 1)) continue;
                 if (sa > 1) sa = 1;
                 float sc[3] = {(blk[0] + dw[0] * tx[0]) * col[0][0], (blk[1] + dw[1] * tx[1]) * col[0][1], (blk[2] + dw[2] * tx[2]) * col[0][2]};
                 over(row, sc, sa);
@@ -218,7 +224,8 @@ static void raster_quad(const LQuad *q, const Job *j) {
             continue;
         }
         for (int x = x0 + i0; x < x0 + i1; x++, s += dsdx, t += dtdx, row += 4) {
-            if (s < 0 || s >= 1 || t < 0 || t >= 1 || (tri && s + t >= 1)) continue;
+            if (tri ? s < -TRI_EPS || t < -TRI_EPS || s + t > 1 + TRI_EPS : s < 0 || s >= 1 || t < 0 || t >= 1) continue;
+            bool edge = tri && (s < 0 || t < 0 || s + t >= 1);  // (just outside: drawn only fully opaque)
             float a0 = (1 - s) * (1 - t), a1 = s * (1 - t), a2 = (1 - s) * t, a3 = s * t;
             float tx[4] = {1, 1, 1, 1};
             if (!untextured) {
@@ -243,10 +250,11 @@ static void raster_quad(const LQuad *q, const Job *j) {
             }
             if (normal) {  // source over: the common case
                 float sa = src[3] < 0 ? 0 : src[3] > 1 ? 1 : src[3];
-                if (sa <= 0.5f / 255) continue;
+                if (sa <= 0.5f / 255 || (edge && sa < 1)) continue;
                 over(row, src, sa);
                 continue;
             }
+            if (edge) continue;
             float dst[4] = {g_dec[row[0]], g_dec[row[1]], g_dec[row[2]], row[3] * k}, o[4];
             if (op == 0) {
                 memcpy(o, src, sizeof o);
