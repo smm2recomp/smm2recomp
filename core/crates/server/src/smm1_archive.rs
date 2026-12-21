@@ -528,6 +528,7 @@ impl Archive {
                 note("effects", !losses.effects.is_empty());
                 note("mystery_mushrooms", losses.costumes > 0);
                 note("start_widened", losses.start_widened);
+                note("start_moved", losses.start_moved);
                 note("ground_below", losses.ground_below > 0);
                 Some(body)
             }
@@ -892,9 +893,16 @@ mod tests {
             eprintln!("MMK_SMM1_LIVE_DIR not set; skipping");
             return;
         };
-        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         files.sort();
-        for p in files.iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
+        for p in files
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        {
             let levels = parse_levels(&std::fs::read(p).unwrap());
             for v in &levels {
                 let id = v["levelid"].as_u64().unwrap_or(0) as u32;

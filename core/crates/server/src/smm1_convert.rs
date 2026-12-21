@@ -125,6 +125,9 @@ pub struct Losses {
     pub effects: Vec<(usize, u8, u8, u8, u8)>,
     /// Columns 5–6 under the start were not all ground (SMM2's start ground covers them).
     pub start_widened: bool,
+    /// The main area was moved two columns right for SMM2's wider start ground (this repo's
+    /// [`convert_archive`], not SMCraft's converter).
+    pub start_moved: bool,
     /// Parts standing in SMM2's wider start ground (they stay where they were).
     pub in_start_ground: usize,
     /// Mystery Mushroom costumes (SMB1's style power-up slot), played as Super Mushrooms.
@@ -159,6 +162,7 @@ impl Losses {
                 "area": a, "type": t, "variation": v, "x": x, "y": y,
             })).collect::<Vec<_>>(),
             "start_widened": self.start_widened,
+            "start_moved": self.start_moved,
             "in_start_ground": self.in_start_ground,
             "costumes": self.costumes,
             "weird_mushrooms": self.weird,
@@ -447,6 +451,10 @@ pub enum Skip {
     /// The Weird Mushroom (SMB1 style): its high jump is what such a course is built around, and
     /// SMM2 plays it as a Super Mushroom.
     WeirdMushroom,
+    /// Parts in the two columns SMM2's start ground adds (5-6, under the start): SMM2's own
+    /// placement check (the download's validity check, v3.0.3 0x7100fcab10) calls such a course
+    /// corrupt [obs 2026-12-21: both archive courses with them were refused, "kind 1"].
+    StartGround(usize),
 }
 
 impl Skip {
@@ -461,6 +469,7 @@ impl Skip {
             Skip::NoSubArea => "no_sub_area",
             Skip::Parts(_) => "parts",
             Skip::WeirdMushroom => "weird_mushroom",
+            Skip::StartGround(_) => "start_ground",
         }
     }
 }
@@ -476,6 +485,7 @@ impl std::fmt::Display for Skip {
             Skip::NoSubArea => write!(f, "its sub area is not in the archive"),
             Skip::Parts(ids) => write!(f, "parts SMM2 lacks: {ids:?}"),
             Skip::WeirdMushroom => write!(f, "Weird Mushroom (SMM2 has no high-jump power-up)"),
+            Skip::StartGround(n) => write!(f, "{n} parts where SMM2's wider start ground goes"),
         }
     }
 }
@@ -505,6 +515,30 @@ pub fn read_cdt(raw: &[u8]) -> Result<smm1::Course, Skip> {
 /// taken as "used"): the caller fetches the sub area only when the archive says it has parts.
 pub fn sub_used(sub: Option<&smm1::Course>) -> bool {
     sub.is_some_and(|s| !s.objects.is_empty())
+}
+
+/// Columns the main area moves right when SMM2's wider start ground needs them ([`convert_archive`]).
+pub const START_MOVE_COLUMNS: u32 = 2;
+
+/// The main area with everything two columns further right and two columns wider (None: it is
+/// SMM2's widest already).
+pub fn moved_right(m: &smm1::Course) -> Option<smm1::Course> {
+    let add = START_MOVE_COLUMNS * 16;
+    if m.header.width + add > MAX_WIDTH {
+        return None;
+    }
+    let mut c = m.clone();
+    c.header.width += add;
+    for o in c.objects.items.iter_mut() {
+        o.x = o.x.saturating_add(START_MOVE_COLUMNS * 160);
+    }
+    for e in c.sound_effects.items.iter_mut() {
+        if e.is_empty() || (e.x == 0xFF && e.y == 0xFF) {
+            continue;
+        }
+        e.x = e.x.saturating_add(START_MOVE_COLUMNS as u8);
+    }
+    Some(c)
 }
 
 /// An archive course (main and sub area files, ASH0 or plain) -> the plain SMM2 course body
@@ -541,7 +575,20 @@ pub fn convert_archive(
             return Err(Skip::Size(format!("sub area {w} px wide")));
         }
     }
-    let out = convert(&m, s.as_ref()).map_err(Skip::Unreadable)?;
+    let mut out = convert(&m, s.as_ref()).map_err(Skip::Unreadable)?;
+    // SMM2's start ground is two columns wider: where SMM1's columns 5-6 under the start weren't
+    // all ground, or held parts, the main area moves two columns right (SMM1's own start ground is
+    // then under them, as in SMM1; two tiles more run-up), when the area has room for it
+    if (out.losses.start_widened || out.losses.in_start_ground > 0)
+        && let Some(moved) = moved_right(&m)
+    {
+        let again = convert(&moved, s.as_ref()).map_err(Skip::Unreadable)?;
+        if again.losses.in_start_ground == 0 {
+            out = again;
+            out.losses.start_widened = false;
+            out.losses.start_moved = true;
+        }
+    }
     if out.losses.over_capacity > 0 {
         return Err(Skip::Size(format!(
             "{} parts over SMM2's capacity",
@@ -555,6 +602,9 @@ pub fn convert_archive(
     }
     if out.losses.weird > 0 {
         return Err(Skip::WeirdMushroom);
+    }
+    if out.losses.in_start_ground > 0 {
+        return Err(Skip::StartGround(out.losses.in_start_ground));
     }
     let body = out
         .course
@@ -788,6 +838,33 @@ mod tests {
             skip(&|c| c.header.game_style.set("3W")),
             Skip::Style(_)
         ));
+    }
+
+    /// A part where SMM2's start ground goes, or a pit there: the main area moves two columns
+    /// right, so the start ground fits and nothing else changes.
+    #[test]
+    fn the_main_area_moves_right_for_the_wider_start_ground() {
+        let mut m = blank_cdt("M3", 1280);
+        let mut start = object(START_GROUND, 0, 0);
+        start.height = 2;
+        m.objects.items.push(start);
+        m.objects.items.push(object(GOAL_GROUND, 70, 0));
+        m.objects.items.push(object(0, 5, 1)); // a Goomba in column 5, under the start's height
+        let mut fx = m.sound_effects.items[0].clone();
+        (fx.r#type, fx.variation, fx.x, fx.y) = (0, 0, 10, 3);
+        m.sound_effects.items[0] = fx;
+        let (body, _, losses) = convert_archive(&m.to_bytes().unwrap(), None, false).unwrap();
+        assert!(losses.start_moved && !losses.start_widened && losses.in_start_ground == 0);
+        let c = smm2::Course::parse(&body).unwrap();
+        assert_eq!(c.main.header.boundary_right, 1280 + 32);
+        assert_eq!(c.main.objects.items[0].x, 160 * 7 + 80);
+        assert_eq!(c.main.sound_effects.items[0].x, 12);
+        // the widest area has no room: skipped
+        m.header.width = MAX_WIDTH;
+        assert_eq!(
+            convert_archive(&m.to_bytes().unwrap(), None, false).unwrap_err(),
+            Skip::StartGround(1)
+        );
     }
 
     /// The owner's SMM1 built-ins (skipped without the dump; never part of the project): each
