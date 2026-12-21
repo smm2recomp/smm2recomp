@@ -212,13 +212,6 @@ static void hidden_start_frame(void) {
     if (g32(ci + CI_MAIN) == 0xb && heap_ptr(card) && g32(card + PAGE_STATE) == 5 && g32(card + PAGE_STATE + 4) >= 1)
         s32(card + PAGE_STATE, 6);
 }
-void quick_retry_describe(char *o, size_t n) {  // DIAG
-    uint64_t pg = g_page > 1 ? g_page : 0, m = g64(SCENE_MGR);
-    snprintf(o, n, "fade page state %u out %u in %u; mgr cur %u req %u prev %u phase %u",
-             pg ? g32(pg + PAGE_STATE) : 99, pg ? g32(pg + PAGE_OUT_TYPE) : 99, pg ? g32(pg + PAGE_IN_TYPE) : 99,
-             heap_ptr(m) ? g32(m + 0x338) : 99, heap_ptr(m) ? g32(m + 0x33c) : 99, heap_ptr(m) ? g32(m + 0x340) : 99,
-             heap_ptr(m) ? g32(m + MGR_PHASE) : 99);
-}
 // (bridge.c, from a hook with a Cpu, before a course start under SMM1's card: the fade page for the writes above)
 void quick_retry_find_fade_page(Cpu *c) { find_page(c); }
 

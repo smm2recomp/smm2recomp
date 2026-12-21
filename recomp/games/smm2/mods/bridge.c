@@ -250,9 +250,9 @@ static volatile uint32_t course_in_runs, course_in_posts;  // its exec since the
 // Return key, a real key event through the host input path and the flow's capture, as a player's) at each course
 // start / retry, <when> = s<n>: n frames after the start request, p<n>: n frames after the course's first play frame
 // (one entry per start, the last one again after). The pause is closed again with Start 180 frames later; the log
-// says when each press went in.
+// says when each press went in, whether SMM2's pause opened and whether the course plays again after it.
 static volatile uint64_t first_play_at;  // (the course's first play frame since the last start request)
-static volatile uint64_t n_play_exec, n_pause_exec;  // DIAG
+static volatile uint64_t pause_seen_at;  // (pause_exec's last frame)
 static void early_pause_test(uint64_t now) {
     static const char *spec;
     static bool read;
@@ -260,10 +260,11 @@ static void early_pause_test(uint64_t now) {
     if (!spec || !*spec) return;
     extern void input_test_key(const char *name, bool down);  // runtime/hle/input.c
     static uint64_t for_start, pressed_at;
-    static int n, step;  // (step: 0 waiting, 1 Start held, 2 Start up, 3 the close held, 4 done)
+    static int n, step;  // (step: 0 waiting, 1 Start held, 2 Start up, 3 the close held, 4 closed, 5 done)
+    static bool told;
     uint64_t s = started_since;
     if (s && s != for_start) for_start = s, step = 0, n++;
-    if (!for_start || step >= 4) return;
+    if (!for_start || step >= 5) return;
     char buf[256];
     snprintf(buf, sizeof buf, "%s", spec);
     char *tok = strtok(buf, ","), *last = tok;
@@ -279,15 +280,15 @@ static void early_pause_test(uint64_t now) {
     } else if (step == 1 && now - pressed_at >= 8) input_test_key("Return", false), step = 2;
     else if (step == 2 && now - pressed_at >= 180) input_test_key("Return", true), step = 3, LOG("[mod] early pause test: Start again (close)\n");
     else if (step == 3 && now - pressed_at >= 188) input_test_key("Return", false), step = 4;
-    if (step >= 1 && step < 4 && (now - pressed_at) % 10 == 0) {  // DIAG
-        extern void quick_retry_describe(char *o, size_t n);
-        char q[200];
-        quick_retry_describe(q, sizeof q);
-        uint64_t pf = g64(MAIN_ADDR(0x2a37ed8));
-        LOG("[mod] DIAG +%llu: scene %#llx state %u +0x244 %u, flags330 %#x, play %llu pause %llu, %s\n",
-            (unsigned long long)(now - pressed_at), (unsigned long long)g_scene, g_scene ? g32(g_scene + 0x280) : 0,
-            g_scene ? g32(g_scene + 0x244) : 0, pf ? g32(pf + 0x330) : 0, (unsigned long long)n_play_exec,
-            (unsigned long long)n_pause_exec, q);
+    if (step == 1) told = false;
+    if (step == 2 && !told && now - pressed_at >= 60)
+        told = true, LOG("[mod] early pause test: 60 frames after Start: %s\n", pause_seen_at > pressed_at ? "the pause is open" : "NO pause");
+    if (step == 4 && now - pressed_at >= 300) {
+        uint64_t pf = g64(MAIN_ADDR(0x2a37ed8));  // (PAUSE_FLAGS below: +0x330 bit 0, the pause's world stop)
+        bool stopped = pf && (g32(pf + 0x330) & 1);
+        step = 5, LOG("[mod] early pause test: 2 s after the close: %s\n",
+                      endless_play_at > pressed_at + 240 && pause_seen_at < pressed_at + 240 && !stopped
+                          ? "the course plays" : stopped ? "NOT playing (the world stopped)" : "NOT playing");
     }
 }
 
@@ -882,7 +883,7 @@ static void vcall(Cpu *c, uint64_t obj, uint32_t slot) {
 
 static void pause_exec(Cpu *c) {
     uint64_t s = c->x[0];
-    n_pause_exec++;
+    pause_seen_at = renderer_present_count();
     // (owner, 2026-10-19: SMM2's own pause during a run; its Save & Quit suspends the run. The SMM1 pause below only
     // with RECOMP_MOD_SMM1_PAUSE=1.)
     static int smm1_pause = -1;
@@ -1033,7 +1034,6 @@ static bool course_held(void) {
 
 static void play_exec(Cpu *c) {
     g_scene = c->x[0];
-    n_play_exec++;
     test_pit();
     if (course_held()) return;
     if (course_waiting) {

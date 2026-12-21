@@ -20,6 +20,29 @@ Reporter's log: /tmp/ghlogs/36421938.log (also on the issue): Super Expert, SMM1
 - Test hook (WIP): RECOMP_MOD_TEST_EARLY_PAUSE=s<n>|p<n>[,...]: Return key n frames after the start request / first
   play frame, closed again 180 frames later; DIAG lines (to drop before commit).
 
+## Runs (scratch, 1280x720, ~35 fps: GPU shared)
+- Harness: run.sh needs RECOMP_HUNDRED_SELECT_KEYS=1:220:A (Continue on the select) and RECOMP_HUNDRED_SMM1_CARD=1
+  (the card is OFF by default in the harness; without it there is no hold and no bug). RECOMP_MOD_TEST_NO145=1 (temp)
+  = unfixed.
+- u600 (card off, unfixed, Start p600): no hold, step 3, pause opened and closed. OK.
+- ur (card off, unfixed, Start p30 + RECOMP_MOD_TEST_PIT=400): no hold, pause OK; after the pit miss nothing more
+  happened for 500 s (no retry logged) - harness/miss path, not looked into.
+- e3 (prev helper, card on, unfixed, p30): held 8 s, released +0x244 379 step 4, Start -> flags330 1, no pause = bug.
+
+- f0 (card on, FIXED, p0 = first play frame): held 10.7 s, released; +0 step 2 / +0x244 1 (entry ran), pause state
+  ran (SMM2's PAUSE MENU shot), closed, the course plays on (timer ticking, full draws). Shots in
+  ~/.switchboard/share/pause-145/.
+- f60 (card on, FIXED, p60): held, released, step 3, the pause opened and closed.
+- f120 (card on, FIXED, p120 = 2 s): held, released, pause opened and closed.
+- fs300 (card on, FIXED, Start 300 frames after the start request = under the card, still held): that Start is
+  ignored (no pause, harmless); the second Start 1.6 s after the release opened SMM2's pause normally.
+- u600c (card on, UNFIXED, Start p600 = 10 s in): held, then "NO pause" too: with the hold the unfixed play state
+  never takes Start for that whole course. The reporter's "waiting helps" = courses that weren't held (card done
+  before the course loaded: card off, or a slow load) - the card-off runs never hold.
+- e30 (SMM2 Endless, ruleset smm2, p30): no hold path; pause opened, course plays after (unaffected).
+- Removed the DIAG lines; the test hook now logs "60 frames after Start: the pause is open | NO pause" and
+  "2 s after the close: the course plays | NOT playing" (pause_exec stamps pause_seen_at).
+
 ## Status
 - [x] note written, WIP reviewed
 - [ ] repro unfixed (p30 = e3.log, done by previous helper); check "waiting avoids it"
