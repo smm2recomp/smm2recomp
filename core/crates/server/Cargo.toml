@@ -21,7 +21,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # the hub's cache of other sources' courses (cache/<code>.z, src/lib.rs) and the course pack's
 # zlib courses (src/pack.rs)
 flate2.workspace = true
+# the SMM1 archive's converter (src/smm1_convert.rs): SMM2's protected start zone
+mmk-editor = { path = "../editor" }
 
 [dev-dependencies]
-mmk-editor = { path = "../editor" }
 mmk-sim = { path = "../sim" }

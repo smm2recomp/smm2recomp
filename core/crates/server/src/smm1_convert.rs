@@ -136,8 +136,17 @@ pub struct Losses {
     pub weird: usize,
     /// SMM1-only ids dropped (32, 50, 51, 65).
     pub dropped_ids: BTreeMap<i8, usize>,
-    /// Parts with SMM1's 0x40000 bit where SMM2 never has it (kept; informational).
+    /// Parts with SMM1's 0x40000 bit where SMM2 never has it: the bit is cleared (SMM2's course
+    /// check refuses a Bowser or Bowser Jr. with it [obs 2026-12-21]).
     pub flag_40000: usize,
+    /// Big Mushrooms (the style power-up slot outside SMB1) with SMM1's 0x4 bit, as SMM1 gives
+    /// them in pipes and blocks (SMM2's has no other form: its course check refused one in a
+    /// pipe [obs 2026-12-21]): the bit is cleared.
+    pub big_mushroom_form: usize,
+    /// Parts in SMM2's protected start zone (the start ground's columns, the three rows above
+    /// it), where SMM1 allows them and SMM2's course check refuses the course: removed (a few
+    /// small parts; more, or a pipe, door or linked part there, skip the course).
+    pub start_zone_removed: Vec<i16>,
     /// Ground below the area's bottom (y < 0), dropped.
     pub ground_below: usize,
     /// Objects beyond SMM2's capacity, dropped.
@@ -154,6 +163,8 @@ impl Losses {
             && self.dropped_ids.is_empty()
             && self.ground_below == 0
             && self.over_capacity == 0
+            && self.big_mushroom_form == 0
+            && self.start_zone_removed.is_empty()
     }
 
     pub fn to_json(&self) -> Value {
@@ -169,6 +180,8 @@ impl Losses {
             "dropped_ids": self.dropped_ids.iter().map(|(k, v)| (k.to_string(), json!(v)))
                 .collect::<serde_json::Map<_, _>>(),
             "flag_40000": self.flag_40000,
+            "big_mushroom_form": self.big_mushroom_form,
+            "start_zone_removed": self.start_zone_removed,
             "ground_below": self.ground_below,
             "over_capacity": self.over_capacity,
             // always: SMM2 course data has no place for them
@@ -425,7 +438,16 @@ fn fix_part(n: &mut CourseObject, style: &str, losses: &mut Losses) {
     // (pipes, doors, semisolids, mushroom platforms, conveyors)
     const USES_ATTR: [i16; 5] = [9, 55, 16, 14, 53];
     if n.flags & 0x40000 != 0 && !USES_ATTR.contains(&n.id) {
+        n.flags &= !0x40000;
         losses.flag_40000 += 1;
+    }
+    if n.id == BIG_MUSHROOM && n.flags & 0x4 != 0 {
+        n.flags &= !0x4;
+        losses.big_mushroom_form += 1;
+    }
+    if n.child_id == BIG_MUSHROOM && n.child_flags & 0x4 != 0 {
+        n.child_flags &= !0x4;
+        losses.big_mushroom_form += 1;
     }
 }
 
@@ -485,7 +507,7 @@ impl std::fmt::Display for Skip {
             Skip::NoSubArea => write!(f, "its sub area is not in the archive"),
             Skip::Parts(ids) => write!(f, "parts SMM2 lacks: {ids:?}"),
             Skip::WeirdMushroom => write!(f, "Weird Mushroom (SMM2 has no high-jump power-up)"),
-            Skip::StartGround(n) => write!(f, "{n} parts where SMM2's wider start ground goes"),
+            Skip::StartGround(n) => write!(f, "{n} parts where SMM2 keeps the start clear"),
         }
     }
 }
@@ -515,6 +537,46 @@ pub fn read_cdt(raw: &[u8]) -> Result<smm1::Course, Skip> {
 /// taken as "used"): the caller fetches the sub area only when the archive says it has parts.
 pub fn sub_used(sub: Option<&smm1::Course>) -> bool {
     sub.is_some_and(|s| !s.objects.is_empty())
+}
+
+/// SMM1's and SMM2's Big Mushroom.
+const BIG_MUSHROOM: i16 = 44;
+
+/// The most parts [`convert_archive`] removes from SMM2's protected start zone before it skips
+/// the course instead.
+pub const START_ZONE_MAX_REMOVED: usize = 4;
+
+/// The main area's parts in SMM2's protected start and goal zones (`mmk_editor`'s rule, which
+/// matched every refusal of the game's course check seen [obs 2026-12-21: the check lists the
+/// start brick, part 37, as the problem]): their indexes, or the count when one of them can't
+/// go (a pipe, door or anything linked: riders or warps depend on it).
+fn in_start_zone(course: &smm2::Course) -> Result<Vec<usize>, usize> {
+    use mmk_editor::{Editor, parts, rules};
+    let Ok(bytes) = course.to_bytes() else {
+        return Ok(Vec::new());
+    };
+    let Ok(ed) = Editor::open(&bytes) else {
+        return Ok(Vec::new());
+    };
+    let found: Vec<usize> = ed
+        .area()
+        .objects
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| !rules::is_rider(o) && !rules::is_background(o.id))
+        .filter(|(_, o)| parts::cells(o).iter().any(|&(x, y)| ed.protected(x, y)))
+        .map(|(i, _)| i)
+        .collect();
+    let objs = &course.main.objects.items;
+    let fixed = |i: &usize| {
+        let o = &objs[*i];
+        rules::is_carrier(o.id) || o.id == 55 || o.link_id >= 0
+    };
+    if found.iter().any(fixed) || found.len() > START_ZONE_MAX_REMOVED {
+        return Err(found.len());
+    }
+    Ok(found)
 }
 
 /// Columns the main area moves right when SMM2's wider start ground needs them ([`convert_archive`]).
@@ -605,6 +667,16 @@ pub fn convert_archive(
     }
     if out.losses.in_start_ground > 0 {
         return Err(Skip::StartGround(out.losses.in_start_ground));
+    }
+    match in_start_zone(&out.course) {
+        Err(n) => return Err(Skip::StartGround(n)),
+        Ok(found) => {
+            let objs = &mut out.course.main.objects.items;
+            for &i in found.iter().rev() {
+                out.losses.start_zone_removed.push(objs.remove(i).id);
+            }
+            out.losses.start_zone_removed.reverse();
+        }
     }
     let body = out
         .course
@@ -865,6 +937,41 @@ mod tests {
             convert_archive(&m.to_bytes().unwrap(), None, false).unwrap_err(),
             Skip::StartGround(1)
         );
+    }
+
+    /// What SMM2's course check refuses and SMM1 allows [obs 2026-12-21, archive courses the game
+    /// called corrupt]: parts just above the start ground (removed, a few), a Bowser with SMM1's
+    /// 0x40000 bit and a Big Mushroom with 0x4 (the bits cleared); a pipe there skips the course.
+    #[test]
+    fn what_smm2s_course_check_refuses_is_mended() {
+        let mut m = blank_cdt("M3", 1280);
+        let mut start = object(START_GROUND, 0, 0);
+        start.height = 2;
+        m.objects.items.push(start);
+        m.objects.items.push(object(GOAL_GROUND, 70, 0));
+        m.objects.items.push(object(20, 3, 4)); // a Super Mushroom two rows above the start
+        let mut bowser = object(62, 30, 2);
+        bowser.flags |= 0x40000;
+        m.objects.items.push(bowser);
+        let mut big = object(44, 40, 2);
+        big.flags |= 0x4;
+        m.objects.items.push(big);
+        let (body, _, losses) = convert_archive(&m.to_bytes().unwrap(), None, false).unwrap();
+        assert_eq!(losses.start_zone_removed, vec![20]);
+        assert_eq!((losses.flag_40000, losses.big_mushroom_form), (1, 1));
+        let c = smm2::Course::parse(&body).unwrap();
+        let ids: Vec<i16> = c.main.objects.items.iter().map(|o| o.id).collect();
+        assert_eq!(ids, vec![62, 44]);
+        assert!(c.main.objects.items.iter().all(|o| o.flags & 0x40004 == 0));
+        // a pipe there: skipped
+        let mut pipe = object(9, 2, 2);
+        pipe.height = 2;
+        pipe.link_id = 0;
+        m.objects.items.push(pipe);
+        assert!(matches!(
+            convert_archive(&m.to_bytes().unwrap(), None, false),
+            Err(Skip::StartGround(_))
+        ));
     }
 
     /// The owner's SMM1 built-ins (skipped without the dump; never part of the project): each

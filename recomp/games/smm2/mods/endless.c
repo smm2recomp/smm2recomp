@@ -74,7 +74,14 @@ static volatile int last_search_d = -1;  // the difficulty of the last Endless c
 static struct { uint64_t id; struct hundred_credit c; int style, theme; } course_names[64];
 static int ncourse_names;
 
-static void note_course(uint64_t id, const char *name, const char *maker, int style, int theme) {
+// The code the player is shown for a course record: an SMM1 archive course's own SMM1 code (the server's
+// display_code, XXXX-XXXX-XXXX-XXXX); "" for every other course (its code is the data id's)
+static const char *shown_code(Json *m) {
+    const char *dc = json_str(json_get(m, "display_code"), "");
+    return !strcmp(json_str(json_get(m, "source"), ""), "smm1") && strlen(dc) == 19 ? dc : "";
+}
+
+static void note_course(uint64_t id, const char *name, const char *maker, int style, int theme, const char *code) {
     pthread_mutex_lock(&state_lock);
     int i = 0;
     while (i < ncourse_names && course_names[i].id != id) i++;
@@ -83,6 +90,7 @@ static void note_course(uint64_t id, const char *name, const char *maker, int st
     course_names[i].style = style, course_names[i].theme = theme;
     snprintf(course_names[i].c.name, sizeof course_names[i].c.name, "%s", name);
     snprintf(course_names[i].c.maker, sizeof course_names[i].c.maker, "%s", maker);
+    snprintf(course_names[i].c.code, sizeof course_names[i].c.code, "%s", code ? code : "");
     pthread_mutex_unlock(&state_lock);
 }
 
@@ -93,7 +101,7 @@ static void add_credit(uint32_t d, uint64_t id) {  // (state_lock held)
     c->maker[0] = 0;
     for (int i = 0; i < ncourse_names; i++)
         if (course_names[i].id == id) *c = course_names[i].c;
-    data_id_to_code((uint32_t)id, c->code);
+    if (!c->code[0]) data_id_to_code((uint32_t)id, c->code);
 }
 
 static char own_maker_id[16];
@@ -205,7 +213,11 @@ static uint64_t pid_of_maker_id(const char *maker_id) {
 }
 
 static uint64_t maker_pid(const char *maker_id, const char *name) {
-    uint64_t pid = pid_of_maker_id(maker_id);
+    // A course with no maker ID on our server (an upstream copy: TGRCode, the SMM1 archive) is keyed by its maker's
+    // name, so courses by different makers don't share one player id (and one name, the last noted, on every card)
+    char key[64];
+    if ((!maker_id || !*maker_id) && name && *name) snprintf(key, sizeof key, "name:%s", name);
+    uint64_t pid = pid_of_maker_id((!maker_id || !*maker_id) && name && *name ? key : maker_id);
     pthread_mutex_lock(&state_lock);
     int i = 0;
     while (i < nmakers && makers[i].pid != pid) i++;
@@ -776,7 +788,7 @@ static void next_course_ahead(int d, const char *rs, bool set_current) {
     if (m && code_to_data_id(json_str(json_get(m, "code"), ""), &id)) {
         const char *maker = json_str(json_get(m, "maker"), "");
         note_course(id, json_str(json_get(m, "name"), ""), maker, style_index(json_str(json_get(m, "style"), "")),
-                    json_get(m, "theme") ? (int)json_num(json_get(m, "theme"), 0) : -1);
+                    json_get(m, "theme") ? (int)json_num(json_get(m, "theme"), 0) : -1, shown_code(m));
         extern void smm2_shader_hint_course(const char *style, int theme_main, int theme_sub);  // (shader_rank.c)
         smm2_shader_hint_course(json_str(json_get(m, "style"), ""), (int)json_num(json_get(m, "theme"), 0), -1);
         pthread_mutex_lock(&state_lock);
@@ -888,7 +900,8 @@ static void *credits_thread(void *arg) {
             struct hundred_credit *c = &runs[d].credits[runs[d].ncredits++];
             snprintf(c->name, sizeof c->name, "%s", json_str(json_get(e, "name"), "?"));
             snprintf(c->maker, sizeof c->maker, "%s", json_str(json_get(e, "maker"), ""));
-            snprintf(c->code, sizeof c->code, "%s", json_str(json_get(e, "code"), ""));
+            const char *sc = shown_code(e);
+            snprintf(c->code, sizeof c->code, "%s", *sc ? sc : json_str(json_get(e, "code"), ""));
         }
         MLOG("credits of the continued run (%s): %d courses\n", DIFF[d], runs[d].ncredits);
         pthread_mutex_unlock(&state_lock);
@@ -1050,10 +1063,12 @@ static void fill_course(uint64_t e, Json *m, uint32_t data_id, uint32_t difficul
     data_id_to_code(data_id, code);
     snprintf(bare, sizeof bare, "%.3s%.3s%.3s", code, code + 4, code + 8);  // (the game adds the dashes itself)
     s64(e + 0x000, data_id);
+    // (an SMM1 archive course keeps the code of its data id here: the game's string holds 9 characters, not SMM1's 16;
+    // its SMM1 code is on the run's cards, hundred_status.current_code, and in its description)
     put_utf16(g64(e + 0x010), g32(e + 0x018), bare);
     const char *maker = json_str(json_get(m, "maker"), "");
     note_course(data_id, json_str(json_get(m, "name"), ""), maker, style_index(json_str(json_get(m, "style"), "")),
-                json_get(m, "theme") ? (int)json_num(json_get(m, "theme"), 0) : -1);
+                json_get(m, "theme") ? (int)json_num(json_get(m, "theme"), 0) : -1, shown_code(m));
     s64(e + 0x030, maker_pid(json_str(json_get(m, "maker_id"), ""), maker));
     put_utf16(g64(e + 0x040), g32(e + 0x048), json_str(json_get(m, "name"), ""));
     char desc[400];  // (an edited copy of someone else's course: the credit line, edit.c)
@@ -1368,6 +1383,25 @@ WRAPPER(get_courses, 0x14dbae0, get_courses_mine(no_)) {
     finish(c, no, count > 0 || n == 0, 2);
 }
 
+// What the game's course check (main+0xfcab10; its checker at main+0x2b23738, the download job's call
+// main+0x1509010) found in the course it refused, read back from the checker: its error bits (+0x940: 0x2000 a timer
+// not 10..500 by tens, 0x10000 over 300 parts in an area, 0x4000 a bad theme value, ...) and the placement problems
+// it listed (+0x948 entries at +0x950; the cell grid's, +0x2f768 -> +0x289080).
+static void log_course_check(void) {
+    uint64_t chk = g64(MAIN_ADDR(0x2b23738));
+    if (!chk) return;
+    uint64_t grid = g64(chk + 0x2f768);
+    int n = (int)g32(chk + 0x948);
+    LOG("[mod]   the game's course check: bits %#x, %d placement problems, %d grid problems\n", g32(chk + 0x940), n,
+        grid ? (int)g32(grid + 0x289080) : -1);
+    for (int i = 0; i < n && i < 8; i++) {
+        uint64_t e = g64(g64(chk + 0x950) + 8ull * i);
+        if (e) LOG("[mod]   problem %d: part %d flags %#x, raw %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", i,
+                   (int16_t)(g32(e + 0x20) & 0xffff), g32(e + 0x14), g32(e), g32(e + 4), g32(e + 8), g32(e + 12), g32(e + 16),
+                   g32(e + 0x24), g32(e + 0x28), g32(e + 0x2c), g32(e + 0x30), g32(e + 0x34), g32(e + 0x38), g32(e + 0x3c));
+    }
+}
+
 // ReportFromBugDetection (142): data id +0x141480, a kind +0x141518, a text +0x141528. The game posts it when a
 // downloaded course fails its own validity check (main+0xfcab10 in the download job; then "The course data is
 // corrupt."). In an Endless run the course is reported to the server as broken (it leaves the run's queue) and the
@@ -1375,6 +1409,7 @@ WRAPPER(get_courses, 0x14dbae0, get_courses_mine(no_)) {
 WRAPPER(course_post, 0x14f2910, answers_course(g64(no_ + 0x141480))) {
     uint64_t id = g64(no + 0x141480);
     LOG("[mod] course %llu reported broken by the game (kind %u)\n", (unsigned long long)id, g8(no + 0x141518));
+    log_course_check();
     int d = -1;
     pthread_mutex_lock(&state_lock);
     for (int i = 0; i < 4 && d < 0; i++)  // (the run whose next course this is: the head of its server queue)
@@ -1786,7 +1821,10 @@ void endless_fill_status(struct hundred_status *out, int active_d) {
         if (id) {
             data_id_to_code((uint32_t)id, out->current_code);
             for (int i = 0; i < ncourse_names; i++)
-                if (course_names[i].id == id) out->current = course_names[i].c, out->style = course_names[i].style;
+                if (course_names[i].id == id) {
+                    out->current = course_names[i].c, out->style = course_names[i].style;
+                    if (out->current.code[0]) snprintf(out->current_code, sizeof out->current_code, "%s", out->current.code);
+                }
         }
     }
     pthread_mutex_unlock(&state_lock);

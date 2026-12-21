@@ -793,6 +793,8 @@ pub(crate) fn route(
                     if let Some(m) = store.get(&e.code) {
                         v["name"] = json!(m.name);
                         v["maker"] = json!(m.maker);
+                        v["source"] = json!(m.source.name());
+                        v["display_code"] = json!(m.display_code());
                     }
                     v
                 })

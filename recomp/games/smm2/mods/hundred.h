@@ -14,7 +14,7 @@
 struct hundred_credit {
     char name[66];   // course name, UTF-8
     char maker[22];  // maker name, UTF-8
-    char code[12];   // course ID, XXX-XXX-XXX ("" if unknown)
+    char code[20];   // course ID, XXX-XXX-XXX, or an SMM1 archive course's XXXX-XXXX-XXXX-XXXX ("" if unknown)
 };
 
 // The players at the last goal, for the ending's rescue scene (endless.c reads them when the clear is posted)
@@ -33,7 +33,7 @@ struct hundred_status {
     bool unlocked[4], can_continue[4];
     int continue_lives[4], continue_cleared[4];
     struct hundred_credit current;  // the course about to be / being played
-    char current_code[12];          // its course code ("" none)
+    char current_code[20];          // its course code, as the player is shown it ("" none)
     int style;                      // the current (or last) course's game style: 0 SMB1, 1 SMB3, 2 SMW, 3 NSMBU, 4 SM3DW
     int ncredits;                   // the courses cleared so far in this run, in order
     struct hundred_credit credits[16];
