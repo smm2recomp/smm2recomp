@@ -69,6 +69,84 @@ pub fn smm1_code_to_data_id(code: &str) -> Result<u32> {
         .map_err(|_| Error::InvalidCode(code.to_string()))
 }
 
+/// SMM1 data id → its code `CCCC-0000-HHHH-HHHH`: the checksum is bytes 3 and 2 of
+/// HMAC-MD5(key = MD5("9f2b4678"), the id as a little-endian u64) (as HerobrineTV's SMM1 Level
+/// Downloader computes it, `AvaloniaApp/Models/LevelCode.cs`, MIT; checked on the game's own
+/// example `77A9-0000-003D-1D4F`).
+pub fn smm1_data_id_to_code(data_id: u32) -> String {
+    let key = md5(b"9f2b4678");
+    let mut k = [0u8; 64];
+    k[..16].copy_from_slice(&key);
+    let pad = |b: u8| k.map(|x| x ^ b);
+    let mut inner = pad(0x36).to_vec();
+    inner.extend_from_slice(&(data_id as u64).to_le_bytes());
+    let mut outer = pad(0x5C).to_vec();
+    outer.extend_from_slice(&md5(&inner));
+    let h = md5(&outer);
+    format!(
+        "{:02X}{:02X}-0000-{:04X}-{:04X}",
+        h[3],
+        h[2],
+        data_id >> 16,
+        data_id & 0xFFFF
+    )
+}
+
+/// MD5 (RFC 1321), for the SMM1 code's checksum only.
+fn md5(msg: &[u8]) -> [u8; 16] {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+        14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
+        21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    let k: Vec<u32> = (0..64)
+        .map(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32)
+        .collect();
+    let mut st: [u32; 4] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+    let mut m = msg.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 {
+        m.push(0);
+    }
+    m.extend_from_slice(&((msg.len() as u64).wrapping_mul(8)).to_le_bytes());
+    for chunk in m.chunks(64) {
+        let w: Vec<u32> = chunk
+            .chunks(4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        let [mut a, mut b, mut c, mut d] = st;
+        for i in 0..64 {
+            let (f, g) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let t = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(
+                a.wrapping_add(f)
+                    .wrapping_add(k[i])
+                    .wrapping_add(w[g])
+                    .rotate_left(S[i]),
+            );
+            a = t;
+        }
+        st = [
+            st[0].wrapping_add(a),
+            st[1].wrapping_add(b),
+            st[2].wrapping_add(c),
+            st[3].wrapping_add(d),
+        ];
+    }
+    let mut out = [0u8; 16];
+    for (i, v) in st.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +170,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn smm1_codes() {
+        let hex = |b: [u8; 16]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        assert_eq!(hex(md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(hex(md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
+        // (the format's documented example)
+        assert_eq!(smm1_data_id_to_code(0x003D_1D4F), "77A9-0000-003D-1D4F");
+        let c = smm1_data_id_to_code(1_008_512);
+        assert_eq!(smm1_code_to_data_id(&c).unwrap(), 1_008_512);
     }
 
     #[test]

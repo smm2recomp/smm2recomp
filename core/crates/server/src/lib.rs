@@ -75,6 +75,7 @@ pub mod hub;
 pub mod lists;
 pub mod ocw;
 pub mod pack;
+pub mod smm1_convert;
 pub mod superworlds;
 pub mod upstream;
 
