@@ -443,10 +443,7 @@ fn fix_part(n: &mut CourseObject, style: &str, losses: &mut Losses) {
     }
     // 0x4 on parts SMM2's editor gives a single form (EditDB): SMM2's course check refuses it
     // [obs 2026-12-21: 39 Grinders, part 68, with 0x4 in an archive course]
-    for (kind, flags) in [
-        (n.id, &mut n.flags),
-        (n.child_id, &mut n.child_flags),
-    ] {
+    for (kind, flags) in [(n.id, &mut n.flags), (n.child_id, &mut n.child_flags)] {
         if kind >= 0 && *flags & 0x4 != 0 && mmk_editor::parts::forms(kind) < 2 {
             *flags &= !0x4;
             losses.single_form += 1;

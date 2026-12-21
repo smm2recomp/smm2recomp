@@ -940,7 +940,7 @@ mod tests {
                 };
                 let sub = v["course_data_sub_ash"].as_str().and_then(b64);
                 let m = smm1_convert::read_cdt(&main);
-                let links = m.as_ref().map_or(0, |c| sub_links(c));
+                let links = m.as_ref().map_or(0, sub_links);
                 let sub_objects = sub
                     .as_deref()
                     .map(|b| smm1_convert::read_cdt(b).map(|c| c.objects.len()));

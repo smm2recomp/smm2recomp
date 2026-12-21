@@ -1416,10 +1416,7 @@ mod tests {
         let stock = store.hub_stock(Difficulty::Easy);
         assert_eq!((stock.smm1, stock.smm2), (10, 10));
         assert!(!stock.short(Difficulty::Easy, Smm1Use::Mix));
-        let half_short = crate::endless::Stock {
-            smm1: 0,
-            ..stock
-        };
+        let half_short = crate::endless::Stock { smm1: 0, ..stock };
         assert!(half_short.short(Difficulty::Easy, Smm1Use::Mix));
         let t = token(&store);
         let t = Some(t.as_str());
