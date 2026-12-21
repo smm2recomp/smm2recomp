@@ -36,6 +36,14 @@ HOOK_POINTS = {
     # Overlapping pipes (SMM1): the entrance search's mouth cast (bl: two short lines at the mouth; SMM1 has none).
     # For a pipe whose mouth tiles another pipe covers, the host makes it say "clear".
     0xe6305c: (0x97FC8169, 'pipes: entrance search, mouth cast'),
+    # Overlapping pipes (SMM1): the player's pipe checks read the code of the wall touched on each side (ldrh w8,
+    # [x19, x8]: +0x22dc left, +0x22d8 right) and try a sideways pipe only for a mouth's code 0x116. A sideways pipe
+    # hidden inside another pipe has the other pipe's wall (0x16) over its mouth; for a pipe wall two pipes cover at
+    # the probe point the host gives 0x116, and the entrance search decides (SMM1 searches at any wall pushed).
+    0x15e7b6c: (0x78686A68, 'pipes: side entry, left wall code (hold count)'),
+    0x15e7b7c: (0x78686A68, 'pipes: side entry, right wall code (hold count)'),
+    0x15e7bfc: (0x78686A68, 'pipes: side entry, right wall code'),
+    0x15e7d70: (0x78686A68, 'pipes: side entry, left wall code'),
     # Fire Flower wall climb (SMM1): the Fire state's exec, past the throw (animation frame 10), stays in Fire while an
     # air twirl runs (player +0x488 bit 2, or +0x283c twirl frames): no wall action there, so no regrab mid-twirl. SMM1
     # goes to Fall regardless. The host makes both tests read "no twirl" (ldrb w8, [x19, #0x488] / ldr w8, [x19,

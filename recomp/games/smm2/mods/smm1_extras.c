@@ -26,6 +26,7 @@
 #include "mod.h"
 #include "romfs_overlay.h"
 #include "smm1/smm1_audio.h"
+#include "smm1_pipes.h"
 
 typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;  // (runtime/game_hooks.c)
 
@@ -213,18 +214,11 @@ static uint64_t area_list(uint64_t base, int area, uint64_t stride) {
     return base + 0x28 + (area >= 0 && area < 2 ? (uint64_t)area * stride : 0);
 }
 
-// a group's tiles, as the builder places them: tile (i, j) of its w (+0x64) x h (+0x68) at +0x6c / +0x70 plus
-// i * 16 across and j * 16 along its direction (+0x90, +0x94); the cell is that point's 16-px square
+// a group's tiles, as the builder places them (smm1_pipes.h)
 static bool group_covers(uint64_t g, float x, float y) {
-    float ox = g32f(g + 0x6c), oy = g32f(g + 0x70), dx = g32f(g + 0x90), dy = g32f(g + 0x94);
-    int w = (int32_t)g32(g + 0x64), h = (int32_t)g32(g + 0x68);
-    int cx = (int)floorf(x / 16), cy = (int)floorf(y / 16);
-    for (int j = 0; j < h; j++)
-        for (int i = 0; i < w; i++) {
-            float tx = ox + dy * i * 16 + dx * j * 16, ty = oy - dx * i * 16 + dy * j * 16;
-            if ((int)floorf(tx / 16) == cx && (int)floorf(ty / 16) == cy) return true;
-        }
-    return false;
+    PipeTiles t = {g32f(g + 0x6c), g32f(g + 0x70), g32f(g + 0x90), g32f(g + 0x94), (int32_t)g32(g + 0x64),
+                   (int32_t)g32(g + 0x68)};
+    return pipe_tiles_cover(&t, x, y);
 }
 
 static void pipes_layer(Cpu *c, bool dbg) {  // main+0xdbafd0: the groups exist, not yet sorted
@@ -258,27 +252,59 @@ static void pipes_layer(Cpu *c, bool dbg) {  // main+0xdbafd0: the groups exist,
     }
 }
 
+// how many pipes' tiles cover the point (x, y) in the player's area
+static int pipes_at(uint64_t player, float x, float y) {
+    uint64_t mgr = g64(BG_GROUPS), sys = player ? g64(player + 0x48) : 0;
+    if (!mgr || !sys || !g64(sys + 0x140)) return 0;
+    int area = (int32_t)g32(g64(sys + 0x140) + 0x18), n = 0;
+    LIST_EACH(g, area_list(mgr, area, 0x18))
+        if ((int)g32((uint64_t)g + 0x50) == PIPE_GROUP && group_covers((uint64_t)g, x, y)) n++;
+    return n;
+}
+
 static void pipes_entry_cast(Cpu *c, bool dbg) {  // main+0xe6305c, after the mouth cast: w0 1 = clear
     uint64_t rec = g64(c->x[28]), player = c->x[21];
     if (!rec || !player) return;
     float mx = g32f(rec), my = g32f(rec + 4);
     bool side = g8(rec + 9) != 0;
-    uint64_t mgr = g64(BG_GROUPS), sys = g64(player + 0x48);
-    if (!mgr || !sys || !g64(sys + 0x140)) return;
-    int area = (int32_t)g32(g64(sys + 0x140) + 0x18);
     bool covered = false;
-    for (int t = -1; t <= 1 && !covered; t += 2) {  // the mouth's two tiles
-        float x = side ? mx : mx + 8 * t, y = side ? my + 8 * t : my;
-        int n = 0;
-        LIST_EACH(g, area_list(mgr, area, 0x18))
-            if ((int)g32((uint64_t)g + 0x50) == PIPE_GROUP && group_covers((uint64_t)g, x, y)) n++;
-        covered = n >= 2;
-    }
+    for (int t = -1; t <= 1 && !covered; t += 2)  // the mouth's two tiles
+        covered = pipes_at(player, side ? mx : mx + 8 * t, side ? my + 8 * t : my) >= 2;
     if (dbg)
         LOG("[smm1] pipe entry: record %d at %.1f %.1f dir %d, mouth cast %s, mouth under another pipe %d%s\n",
             (int)g32(rec + 8), mx, my, (int)g32(rec + 0x10), (c->x[0] & 1) ? "clear" : "blocked", covered,
             overlap_pipes && covered && !(c->x[0] & 1) ? " -> entered (SMM1)" : "");
     if (overlap_pipes && covered) c->x[0] = 1;
+}
+
+// The side entry (main+0x15e7840, the player's pipe checks) tries a sideways pipe only while the wall touched on that
+// side has a mouth's code; a sideways pipe wholly inside another pipe has the other pipe's ordinary wall over its mouth
+// (smm1_pipes.h, pipe_wall_code). The probe point is the game's own (main+0x15e7bb0 .. 0x15e7c40).
+static void side_probe(uint64_t p, bool right, float *x, float *y) {
+    int32_t idx = (int32_t)g32(p + 0x1290), sel = (int32_t)g32(p + 0x1294);
+    idx = idx < 0 ? 0 : idx > 9 ? 9 : idx;
+    sel = sel < 0 ? 0 : sel > 4 ? 4 : sel;
+    uint64_t tab = g64(MAIN_ADDR(g32(p + 0x1258) > 1 ? 0x2953788 : 0x2953768) + (uint64_t)sel * 8);
+    float half = tab ? g32f(tab + (uint64_t)idx * 0x24 + 0x20) : 6.0f;
+    float rise = (g8(p + 0x494) >> 1 & 1) ? 8.0f : g32f(MAIN_ADDR(0x23194e8));
+    pipe_side_probe(g32f(p + 0x230), g32f(p + 0x234), half, rise, right, x, y);
+}
+
+static void pipes_side_wall(Cpu *c, bool right, bool dbg) {  // ldrh w8, [x19, x8]: the wall code
+    static int last[2] = {-1, -1};
+    if ((uint32_t)c->x[8] != PIPE_WALL_CODE || (!overlap_pipes && !dbg)) {
+        last[right] = -1;
+        return;
+    }
+    float x, y;
+    side_probe(c->x[19], right, &x, &y);
+    int n = pipes_at(c->x[19], x, y);
+    uint16_t code = pipe_wall_code(overlap_pipes, PIPE_WALL_CODE, n);
+    if (dbg && n != last[right])
+        LOG("[smm1] pipe wall %s: probe %.1f %.1f under %d pipe(s)%s\n", right ? "right" : "left", x, y, n,
+            code == PIPE_MOUTH_CODE ? " -> read as a mouth (SMM1)" : "");
+    last[right] = n;
+    c->x[8] = code;
 }
 
 void smm1_extras_after(Cpu *c, uint64_t addr) {
@@ -326,6 +352,14 @@ void smm1_extras_after(Cpu *c, uint64_t addr) {
         break;
     case 0xe6305c:  // the entrance search: bl to the mouth cast
         pipes_entry_cast(c, dbg);
+        break;
+    case 0x15e7b6c:  // the player's pipe checks: ldrh w8, [x19, x8] (+0x22dc, the left wall's code) for the hold count
+    case 0x15e7d70:  // ... the same before the left side entry
+        pipes_side_wall(c, false, dbg);
+        break;
+    case 0x15e7b7c:  // ... ldrh w8, [x19, x8] (+0x22d8, the right wall's code) for the hold count
+    case 0x15e7bfc:  // ... the same before the right side entry
+        pipes_side_wall(c, true, dbg);
         break;
     case 0x15c1da8:  // Fire exec: ldrb w8, [x19, #0x488] (bit 2: a twirl) - SMM1 goes on to Fall regardless
     case 0x15c1db0: {  // ... ldr w8, [x19, #0x283c] (the twirl's frames)

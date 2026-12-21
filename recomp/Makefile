@@ -581,6 +581,15 @@ build/test_title_letters: tools/test_title_letters.c $(TL_DIR)/hit.c $(TL_DIR)/t
 test-title-letters: build/test_title_letters
 	./build/test_title_letters
 
+# The "Overlapping pipes (SMM1)" setting's geometry and side-entry rule (games/smm2/mods/smm1_pipes.h, #156), no game
+# files
+build/test_smm1_pipes: tools/test_smm1_pipes.c games/smm2/mods/smm1_pipes.h
+	@mkdir -p build
+	$(HOSTCC_TEST) -O1 -Wall -o $@ tools/test_smm1_pipes.c
+test-smm1-pipes: build/test_smm1_pipes
+	./build/test_smm1_pipes
+.PHONY: test-smm1-pipes
+
 # The next-course preload's rules (games/smm2/mods/course_preload.c), no game files
 build/test_course_preload: tools/test_course_preload.c games/smm2/mods/course_preload.c games/smm2/mods/course_preload.h
 	@mkdir -p build
