@@ -8,6 +8,7 @@
 //   stick <x> <y> [frames]    the left stick held there (-32767..32767, y up) for frames (default 6)
 //   kbd <text>                answer the open keyboard dialog (runtime/ui/menu.mm) with text
 //   shot <name>               the window to build/<name>.png (in the data folder)
+//   fshot <name>              the game's frame (no menu) to build/<name>.png; works with a hidden window too
 //   peek <addr> [len]         guest memory as hex in the log (addr: 0x... or main+0x...)
 //   wait <frames>             the next command that many frames later
 //
@@ -24,7 +25,7 @@ extern uint64_t g_test_buttons, g_test_buttons_until;  // runtime/game_hooks.c (
 extern int32_t g_test_lx, g_test_ly;
 void menu_kbd_test_answer(const char *text) __attribute__((weak));  // runtime/ui/menu.mm
 extern uint64_t g_test_stick_until;
-extern char g_window_shot_request[256];
+extern char g_window_shot_request[256], g_frame_shot_request[256];
 extern uint64_t renderer_present_count(void);
 extern void touch_test(int32_t x, int32_t y, bool down);  // runtime/hle/touch.c
 
@@ -88,6 +89,9 @@ static void run_line(char *line) {
         g_test_buttons = 0;
     } else if (!strcmp(cmd, "shot") && n >= 2) {
         snprintf(g_window_shot_request, sizeof g_window_shot_request, "build/%s.png", a);
+        wait_frames(3);
+    } else if (!strcmp(cmd, "fshot") && n >= 2) {
+        snprintf(g_frame_shot_request, sizeof g_frame_shot_request, "build/%s.png", a);
         wait_frames(3);
     } else if (!strcmp(cmd, "peek") && n >= 2) {
         uint64_t at = parse_addr(a), len = n >= 3 ? strtoull(b, NULL, 0) : 0x40;

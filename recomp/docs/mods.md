@@ -692,7 +692,7 @@ SMM2's window of a downloaded course has only Play, Play Together and Delete, so
 
 Tests: `RECOMP_EDIT_CTL=<file>` (`edit_ctl.c`) reads commands appended to the file while the game runs (`tap x y
 [frames]`, `drag x0 y0 x1 y1 [frames]`, `btn A+B [frames]`, `stick x y [frames]` (the left stick, -32767..32767),
-`kbd <text>` (answers the open keyboard dialog), `shot <name>`, `wait <frames>`, `peek <addr> [len]`, `poke <addr>
+`kbd <text>` (answers the open keyboard dialog), `shot <name>`, `fshot <name>` (the game frame, works with a hidden window), `wait <frames>`, `peek <addr> [len]`, `poke <addr>
 <byte>`, `find <addr> <name> [depth]`); test input must be on (`LARECOMP_INPUT=999999:A:1`). In the Course Maker the
 stick scrolls and drags of the goal's handle shorten the course (a one-screen course for
 a quick clear check). `LARECOMP_KBD_AUTO=<name>` answers the
@@ -988,11 +988,33 @@ In play (issue #156), the setting also gives SMM1's draw order and SMM1's way in
   log says the mouth cast was blocked and skipped. "side-b" (the same, tall pipe first): the short pipe is drawn in
   front. "same" (two identical pipes, the warp one first, so hidden): Down on top enters the warp pipe (its mouth
   cast was clear in SMM2 already).
-- Not working yet: "wall", a left-facing warp pipe wholly inside a taller pipe, its mouth at Mario's height. Mario
-  pushes against the tall pipe and nothing happens: SMM2's side entry wants the wall code 0x116 at player +0x22d8
-  (main+0x15e7840) and reads 0x16 there, so which pipe's code the shared cells hold (or how a sideways mouth's code
-  is written) still differs from SMM1, where the pipe behind owns the cells.
-- Test courses: `tools/overlap_pipes_course.py` (layouts side, side-b, plain, same, wall) installs one as the
+- A sideways pipe hidden inside another pipe (#156) [obs]: SMM2's side entry (the player's pipe checks,
+  main+0x15e7840) tries a sideways pipe only while the wall code the side sensor left is a mouth's, 0x116 (player
+  +0x22d8 right / +0x22dc left); an ordinary pipe wall is 0x16, and the entrance search (main+0xe62bb0) runs only
+  after that test. A sideways pipe wholly inside a taller pipe has the tall pipe's wall over its mouth, so the code is
+  0x16 and nothing happens. SMM1's wall sensor asks the entrance search whenever Mario pushes a wall.
+- With the setting on, four hooks on the loads of those codes (main+0x15e7b6c / 0x15e7d70 left, 0x15e7b7c / 0x15e7bfc
+  right) make a pipe wall (0x16) read 0x116 when two or more pipes cover the game's own probe point (x +- (the size
+  table's half width + 1), y + the sensor height); the entrance search then decides whether a mouth of that
+  direction is there. Rule and geometry: `games/smm2/mods/smm1_pipes.h`, unit test `make test-smm1-pipes`.
+- Results with the setting on [obs, 2026-12-21 runs]: "wall" (a left-facing warp pipe inside a 4-tall pipe, Mario
+  holds Right against it) and "wall-r" (a right-facing one inside a 3-tall pipe, Mario holds Left) both enter and
+  come out in the sub area; "wall-plain" (the sideways pipe alone) enters as before, on and off; "down" / "down-b" (a
+  2-long down pipe half under a 4-long down pipe) draw in placement order (the later pipe in front) and Mario enters
+  the short one's visible half jumping with Up; "side" still enters; pushing the side of two identical pipes ("same")
+  only stops Mario. Setting off: the hooks return at once (a course with overlapping pipes doesn't load anyway).
+- Not matched yet: the Course Maker's edit view. It doesn't run the builder hook (main+0xdbafd0 runs for play and test
+  play only) and draws SMM2's own pipe order, the shorter pipe in front, whatever the order they were placed in
+  [obs: "side", "side-b", "down", "down-b", "wall" booted into the editor, RECOMP_BOOT_KIND=3]. Test play (Minus)
+  and the course itself draw SMM1's order. What the edit view's order is not [obs, 2026-12-21 runs, "down" / "down-b"]:
+  main+0xdbab80's third argument (part +0x19c) is the part's area, not a z; a group's z (+0x74) is copied from the
+  part's z (+0x118: 4402 for the 2-long pipe, 4401 for the 4-long one) in main+0xf76f20, run for each part when the
+  editor loads, places or moves it. Giving the pipes' groups SMM1's z there (and setting the other pipes' groups up
+  again, and the parts' +0x118 too), or z 100 / 101, leaves the edit view exactly as before, and the area's group list
+  has the 4-long pipe first in both. So the edit view orders pipes by something other than z and the group list
+  (perhaps its own part drawing, smaller parts on top); not found. Experiments: branch wip/156-edit-pipe-order.
+- Test courses: `tools/overlap_pipes_course.py` (layouts side, side-b, plain, same, wall, wall-plain, wall-r, down,
+  down-b; it also writes course.dat for RECOMP_BOOT_COURSE) installs one as the
   title courses of a mod folder (RECOMP_MOD_DIR) with a pad script (RECOMP_PAD_SCRIPT).
 
 **Ground pound hop.** SMM1's ground pound begins with vy +1.0 and the gravity off, so Mario rises 1 px a frame while
@@ -1101,7 +1123,8 @@ straight away; the Course Maker is reached with `LARECOMP_HOST_INPUT` (L + R, A,
 **Where this stands (2026-10-22).**
 - Overlapping pipes: done. It covers the Course Maker drag, the course load and play, and the off-case replay.
   - 2026-12-16 (#156): SMM1's draw order and entering a pipe from above when another pipe overlaps it.
-  - Left: entering a sideways pipe hidden inside another pipe (the "wall" layout above).
+  - 2026-12-21 (#156): entering a sideways pipe hidden inside another pipe.
+  - Left: the Course Maker's edit view still draws SMM2's pipe order (the shorter pipe in front).
 - Mid-air shell jumps: done. The test course above: on, the shell jump works; off, SMM2's.
   - Left: an off-case replay against Ryujinx with shell contacts (the replay so far has pipes but no enemy contact).
 - More SMM1 behaviours from research/specs/smm1-extras* are not started: pipe spawn rates per enemy, spawn caps,
