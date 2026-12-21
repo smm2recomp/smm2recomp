@@ -22,7 +22,7 @@ course's object list (placed earlier: SMM1 draws the later one in front).
             (rows 5-6), A first: A hidden inside B; Mario walks into B's side and holds Right.
   wall-plain  A of "wall" alone (a control: a sideways warp pipe in plain sight, entered the same way).
   wall-r    B up, 3 high, columns 22-23; A faces right, 2 long, its mouth in B's right column at Mario's height, A
-            first; Mario jumps over B, walks back and holds Left.
+            first; Mario walks into B, jumps over it, walks back and holds Left.
   down      A down, 2 long, columns 20-21, its mouth at row 8; B down, 4 long, columns 21-22, the same mouth row; A
             first (A's left half shows, B drawn in front); Mario stands under A's left half and jumps holding Up.
   down-b    the same with B first (A drawn in front).
@@ -31,7 +31,9 @@ course's object list (placed earlier: SMM1 draws the later one in front).
 from __future__ import annotations
 
 import argparse
+import struct
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -51,8 +53,8 @@ PADS = {
     "same": "60 -\n132 RIGHT\n24 RIGHT A\n40 -\n90 DOWN\n240 -\n",
     "wall": "60 -\n300 RIGHT\n240 -\n",
 }
-PADS["wall-r"] = "60 -\n130 RIGHT\n24 RIGHT A\n70 RIGHT\n30 -\n300 LEFT\n240 -\n"
-PADS["down"] = "60 -\n132 RIGHT\n40 -\n30 UP A\n60 UP\n240 -\n"
+PADS["wall-r"] = "60 -\n200 RIGHT\n30 RIGHT A\n50 RIGHT\n30 -\n300 LEFT\n240 -\n"
+PADS["down"] = "60 -\n172 RIGHT\n40 -\n30 UP A\n60 UP\n240 -\n"
 PADS["side-b"] = PADS["plain"] = PADS["side"]
 PADS["wall-plain"] = PADS["wall"]
 PADS["down-b"] = PADS["down"]
@@ -146,7 +148,10 @@ def main() -> int:
         w.files[name + ".bcd"] = crypto.encrypt_bcd(body, table, iv=bytes(16), random_state=(1, 2, 3, 4))
         (out / (name + ".szs")).write_bytes(oead.yaz0.compress(w.write()[1]))
     (args.out / "overlap_pipes.pad").write_text(PADS[args.layout])
-    print(f"{args.out}: the {args.layout} test course as the ten title courses, and overlap_pipes.pad")
+    # the same course as RECOMP_BOOT_COURSE boots it (RECOMP_BOOT_KIND=3: straight into the Course Maker)
+    hdr = struct.pack("<IHHI4s", 1, 0x10, 0, zlib.crc32(body), b"SCDL")
+    (args.out / "course.dat").write_bytes(hdr + body)
+    print(f"{args.out}: the {args.layout} test course as the ten title courses, course.dat and overlap_pipes.pad")
     return 0
 
 

@@ -30,4 +30,11 @@ Branch fix/156-hidden-side-pipe (worktree worktrees/pipe-156, from origin/main =
   scripts/check.sh). New layouts in tools/overlap_pipes_course.py: wall-plain, wall-r, down, down-b.
 
 ## Status
-- (fill in: run results on / off)
+- 2026-12-21: WIP committed (0e676220), rebuilt (make gen + all). Runs (research/pipe-156/scripts/batch1.sh play,
+  batch2.sh Course Maker via RECOMP_BOOT_KIND=3 + RECOMP_EDIT_CTL fshot): setting on, wall / wall-r enter the hidden
+  sideways pipe and reach the sub area; wall-plain enters on and off; down / down-b draw in placement order and the
+  short pipe is entered; side still enters; pushing "same"'s double wall only stops Mario. Off: hooks return at once.
+- Up/down report: in play the order is right; the Course Maker's edit view still draws SMM2's order (shorter pipe in
+  front) for every layout - the builder hook doesn't run there. Likely what the reporter saw. Not fixed: group z comes
+  from placement +0x19c via main+0xdbab80 (38 callers); edit-view numbering not found yet (docs/mods.md).
+- Next: check.sh, final commit; report. Follow-up job: the edit view's pipe z.
