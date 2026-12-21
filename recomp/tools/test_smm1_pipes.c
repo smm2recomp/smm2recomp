@@ -83,48 +83,7 @@ static void test_unchanged(void) {
     printf("ok unchanged\n");
 }
 
-// The pipes' z by placement order (pipe_smm1_z: play's builder hook and, with "Course Maker shows SMM1 pipe order",
-// the edit view's): SMM2's z from the "down" test course (a 2-long pipe placed first got 4402, the 4-long one placed
-// after it 4401; "down-b", the other order, 4401 / 4402: the shorter pipe in front either way).
-static void test_order(void) {
-    float down[2] = {4402, 4401}, downb[2] = {4401, 4402};
-    pipe_smm1_z(true, down, 2);
-    pipe_smm1_z(true, downb, 2);
-    CHECK("down: later in front", down[1] > down[0] && down[0] == 4401);
-    CHECK("down-b: later in front", downb[1] > downb[0] && downb[0] == 4401);
-    float off[2] = {4402, 4401};  // setting off: SMM2's z untouched (the editor as before)
-    pipe_smm1_z(false, off, 2);
-    CHECK("off unchanged", off[0] == 4402 && off[1] == 4401);
-    float three[3] = {4403, 4401, 4402};  // (run again, as each edit does: the same numbers)
-    pipe_smm1_z(true, three, 3);
-    CHECK("three", three[0] == 4401 && three[1] == 4402 && three[2] == 4403);
-    pipe_smm1_z(true, three, 3);
-    CHECK("stable", three[0] == 4401 && three[1] == 4402 && three[2] == 4403);
-    float moved[3] = {4401, 4402, 4401};  // the last pipe moved: SMM2 gave it its own z again
-    pipe_smm1_z(true, moved, 3);
-    CHECK("moved", moved[0] == 4401 && moved[1] == 4402 && moved[2] == 4403);
-    float unset[4] = {0, 4402, 0, 4401};  // (the editor: groups set up before their z, still 0)
-    pipe_smm1_z(true, unset, 4);
-    CHECK("unset skipped", unset[0] == 0 && unset[1] == 4401 && unset[2] == 0 && unset[3] == 4402);
-    float none[2] = {0, 0};
-    pipe_smm1_z(true, none, 2);
-    CHECK("none", none[0] == 0 && none[1] == 0);
-    pipe_smm1_z(true, NULL, 0);
-    // the edit view, as it went in the "down" course: pipe 0 got 4402, then pipe 1 4401 (pipe 0 renumbered and set up
-    // again, so it gets SMM2's 4402 once more): the numbers stay put
-    float ed[2] = {4402, 0};
-    pipe_smm1_z_from(true, ed, 2, PIPE_Z_EDIT_BASE);
-    ed[1] = 4401;
-    pipe_smm1_z_from(true, ed, 2, PIPE_Z_EDIT_BASE);
-    CHECK("edit", ed[0] == 4401 && ed[1] == 4402);
-    ed[0] = 4402;
-    pipe_smm1_z_from(true, ed, 2, PIPE_Z_EDIT_BASE);
-    CHECK("edit again", ed[0] == 4401 && ed[1] == 4402);
-    printf("ok order\n");
-}
-
 int main(void) {
-    test_order();
     test_tiles();
     test_wall();
     test_wall_right();

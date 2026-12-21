@@ -426,7 +426,7 @@ static const struct { const char *name; const char *labels[8]; } GROUPS[] = {
     {"SMM1 moves and hit boxes",
      {"Mid-air shell jumps", "Ground pound hop", "Catch while spin jumping", "Muncher hit box", "One-way wall ledge",
       "Fire Flower wall climb"}},
-    {"SMM1 Course Maker", {"Overlapping pipes", "Course Maker shows SMM1 pipe order"}},
+    {"SMM1 Course Maker", {"Overlapping pipes"}},
     {"Look and sound", {"SMW goal wipe", "Full death fanfare", "SMM1 title letters"}},
     {"Courses", {"Preload the next course", "No word filter", "Play courses the game calls broken"}},
 };
@@ -496,9 +496,6 @@ static const struct {
      "Munchers only hurt 2 px inside them, as in SMM1.", NULL, GMI_MODS},
     {"Overlapping pipes", "SMM1 Course Maker", "Overlapping pipes",
      "Pipes may overlap other pipes, in the Course Maker and in courses.", "Next course", GMI_MODS},
-    {"Course Maker shows SMM1 pipe order", "SMM1 Course Maker", "Course Maker shows SMM1 pipe order",
-     "With Overlapping pipes on, the editor draws the later-placed pipe in front, as play does.", "Next course",
-     GMI_MODS},
     {"Full death fanfare", "SMM1 look and sound", "Full death fanfare in pits",
      "The death fanfare plays to its end after a fall into a pit.", NULL, GMI_MODS},
     {"SMM1 title letters", "SMM1 look and sound", "SMM1 title letters",

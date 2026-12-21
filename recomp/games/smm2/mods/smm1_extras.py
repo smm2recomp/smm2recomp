@@ -32,11 +32,6 @@ HOOK_POINTS = {
     0xdbafd0: (0xB98002A8, 'pipes: tile builder, before the z sort'),
     # Overlapping pipes (SMM1): the entrance search's half box width (ldr s8: 7.85). SMM1's boxes are 16 px wide; the
     # host makes it 8.
-    # Overlapping pipes, the Course Maker's edit view (its own setting): a part's group gets the part's z (str w10,
-    # [x8, #0x74] in main+0xf76f20, run when a part is placed, moved or loaded, in play and the editor). The edit view
-    # never runs the builder above and draws the groups at these z, so SMM2's pipe order (a shorter pipe in front)
-    # shows there; with the setting on, the host gives the area's pipes SMM1's order again.
-    0xf76f78: (0xB900750A, 'pipes: a part group z (the edit view)'),
     0xe62c40: (0xBD444908, 'pipes: entrance search, box half width'),
     # Overlapping pipes (SMM1): the entrance search's mouth cast (bl: two short lines at the mouth; SMM1 has none).
     # For a pipe whose mouth tiles another pipe covers, the host makes it say "clear".

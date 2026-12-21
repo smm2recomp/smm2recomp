@@ -44,24 +44,4 @@ static inline uint16_t pipe_wall_code(bool smm1, uint16_t code, int pipes_at_pro
     return smm1 && code == PIPE_WALL_CODE && pipes_at_probe >= 2 ? PIPE_MOUTH_CODE : code;
 }
 
-// SMM1's pipe z: the pipes of an area, in the order they were placed (the course's object list), each one step in
-// front of the one before, starting at the lowest z SMM2 gave any of them (SMM2 numbers them by size: a shorter pipe
-// in front of a longer one). z[] holds the pipes' z in placement order and gets SMM1's; a no-op when !smm1. A pipe
-// whose group has no z yet (0: the Course Maker sets a part's group up before its z) keeps it and is skipped.
-#define PIPE_Z_STEP 1.0f
-static inline void pipe_smm1_z_from(bool smm1, float *z, int n, float base) {
-    if (!smm1) return;
-    if (base <= 0)  // (none given: the lowest pipe z)
-        for (int k = 0; k < n; k++)
-            if (z[k] > 0 && (base <= 0 || z[k] < base)) base = z[k];
-    for (int k = 0, i = 0; k < n; k++)
-        if (z[k] > 0) z[k] = base + PIPE_Z_STEP * i++;
-}
-static inline void pipe_smm1_z(bool smm1, float *z, int n) { pipe_smm1_z_from(smm1, z, n, 0); }
-
-// The Course Maker's edit view renumbers its pipes each time one of them gets SMM2's z again (moved, or set up anew),
-// so the lowest z there changes as it goes; it starts at SMM2's first pipe z instead [obs: SMM2 gives pipes 4401,
-// 4402, ...], which is also what play's numbering starts at.
-#define PIPE_Z_EDIT_BASE 4401.0f
-
 #endif

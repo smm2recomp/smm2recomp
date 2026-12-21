@@ -4,8 +4,6 @@
 //
 //   RECOMP_SMM1_SHELL_JUMPS=1   smm1_shell_jumps=1     mid-air shell jumps as in SMM1
 //   RECOMP_SMM1_PIPES=1         smm1_overlap_pipes=1   pipes may overlap pipes (Course Maker and courses)
-//   RECOMP_SMM1_EDIT_PIPE_ORDER=1 smm1_edit_pipe_order=1 with overlapping pipes on, the Course Maker's edit view draws
-//                                                      overlapping pipes in placement order too, as play does
 //   RECOMP_HUNDRED_SMM1_CARD=1  hundred_smm1_card=1    100 Mario: SMM1's start card at a course's start (off: SMM2's
 //                                                      own course-in card, as after a miss; mods/smm1/flow.c)
 //   RECOMP_SMM1_POUND_HOP=1     smm1_pound_hop=1       a ground pound rises a little first (SMW, NSMBU), as in SMM1
@@ -32,7 +30,7 @@
 
 typedef struct { const char *label, *desc; bool *value; bool def; } GameModToggle;  // (runtime/game_hooks.c)
 
-static bool shell_jumps, overlap_pipes, edit_pipe_order, smm1_card, pound_hop, spin_catch, long_down, oneway_ledge, fire_climb;
+static bool shell_jumps, overlap_pipes, smm1_card, pound_hop, spin_catch, long_down, oneway_ledge, fire_climb;
 bool g_title_letters;  // (mods/title_letters/title_letters.h)
 
 static const struct Setting {
@@ -41,7 +39,6 @@ static const struct Setting {
 } settings[] = {
     {"smm1_shell_jumps", "RECOMP_SMM1_SHELL_JUMPS", &shell_jumps},
     {"smm1_overlap_pipes", "RECOMP_SMM1_PIPES", &overlap_pipes},
-    {"smm1_edit_pipe_order", "RECOMP_SMM1_EDIT_PIPE_ORDER", &edit_pipe_order},
     {"hundred_smm1_card", "RECOMP_HUNDRED_SMM1_CARD", &smm1_card},
     {"smm1_pound_hop", "RECOMP_SMM1_POUND_HOP", &pound_hop},
     {"smm1_spin_catch", "RECOMP_SMM1_SPIN_CATCH", &spin_catch},
@@ -103,44 +100,38 @@ int smm1_extras_toggles(GameModToggle *out, int room) {
          "and treats such a course as broken). The pipe placed later is drawn in front, and a pipe another pipe "
          "covers can still be entered from above. From the next course start.",
          &shown[1], false},
-        {"Course Maker shows SMM1 pipe order",
-         "With Overlapping pipes (SMM1) on, the Course Maker's edit view also draws overlapping pipes in the order "
-         "they were placed, the later one in front, as test play and the course do (off: the editor shows the "
-         "shorter pipe in front, as SMM2 does). Only how the editor draws them. From the next pipe placed or moved, "
-         "or the next time the course opens in the Course Maker.",
-         &shown[2], false},
         {"SMM1 course card (100 Mario)",
          "In the 100 Mario Challenge, SMM1's course card (the course, its maker and the lives) after the map instead "
          "of SMM2's own course-in card. From the next course.",
-         &shown[3], false},
+         &shown[2], false},
         {"Ground pound hop (SMM1)",
          "In Super Mario World and New Super Mario Bros. U style courses a ground pound rises a little (about half "
          "a block) while Mario curls up, before it drops, as in SMM1 (SMM2: he hangs still). Immediately.",
-         &shown[4], false},
+         &shown[3], false},
         {"Catch while spin jumping (SMM1)",
          "In Super Mario World style courses a spin jump can grab or catch an item, as in SMM1: throw it up, spin "
          "jump, catch it while spinning and keep spin-bouncing off enemies with it (SMM2: a spin jump can't "
          "grab). Immediately.",
-         &shown[5], false},
+         &shown[4], false},
         {"Full death fanfare in pits (SMM1)",
          "The death fanfare always plays to its end, as in SMM1: SMM2 cuts it short after about a second and a half "
          "when Mario falls into a pit, as the course starts again. Not with Quick level return. Immediately.",
-         &shown[6], false},
+         &shown[5], false},
         {"One-way wall ledge (SMM1)",
          "A sideways one-way wall has SMM1's ledge: once Mario is past it, on the side it blocks, the wall is an 8-px "
          "solid pillar there that he can stand on and wall-kick off (SMM2: only the one-way line). From the next "
          "course start.",
-         &shown[7], false},
+         &shown[6], false},
         {"Fire Flower wall climb (SMM1)",
          "In New Super Mario Bros. U style courses, SMM1's Fire Flower wall climb works again: wall jump, throw a "
          "fireball at once, twirl twice at the top and grab the same wall higher up. A throw now ends as SMM1's does "
          "even during a twirl, so the wall can be grabbed mid-twirl (SMM2 kept Mario in the throw until the twirl "
          "was over). Immediately.",
-         &shown[8], false},
+         &shown[7], false},
         {"SMM1 title letters",
          "On the title screen, tap or click a letter of the logo and it does what that letter did on SMM1's title "
          "screen. Needs your SMM1 dump (without it the letters do nothing). Immediately.",
-         &shown[9], false},
+         &shown[8], false},
     };
     load();
     int n = 0;
@@ -209,6 +200,7 @@ static float g32f(uint64_t a) { float f; uint32_t w = g32(a); memcpy(&f, &w, 4);
 #define BG_GROUPS MAIN_ADDR(0x2a61288)   // BgUnitGroupMgr: per area a list of groups at +0x28 + area * 0x18
 #define PART_PIPE 9
 #define PIPE_GROUP 7                    // (the pipes' BgUnitGroup type, group +0x50)
+#define PIPE_Z_STEP 1.0f                 // (SMM1's course z: 4400, 4401, ... a pipe)
 
 static int16_t g16s(uint64_t a) { return *(volatile int16_t *)(uintptr_t)a; }
 static void sf32p(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); s32(a, w); }
@@ -229,90 +221,35 @@ static bool group_covers(uint64_t g, float x, float y) {
     return pipe_tiles_cover(&t, x, y);
 }
 
-// the pipe groups of an area in placement order (the course's object list) and their z; returns how many
-#define MAX_PIPES 1024
-static int area_pipes(int area, uint64_t *grp, float *z, uint64_t *part) {
-    uint64_t pl = g64(PLACEMENTS);
-    if (!pl) return 0;
-    int n = 0;
-    LIST_EACH(p, area_list(pl, area, 0xc70)) {
-        uint64_t g = g64((uint64_t)p + 0xf8);
-        if (g16s((uint64_t)p + 0x28) != PART_PIPE || !g || n >= MAX_PIPES) continue;
-        if (part) part[n] = (uint64_t)p;
-        grp[n] = g, z[n] = g32f(g + 0x74), n++;
-    }
-    return n;
-}
-
 static void pipes_layer(Cpu *c, bool dbg) {  // main+0xdbafd0: the groups exist, not yet sorted
     int area = (int32_t)g32(c->x[21]);
-    static uint64_t grp[MAX_PIPES];  // (the game thread only)
-    static float z[MAX_PIPES];
-    int n = area_pipes(area, grp, z, NULL);
-    if (dbg)
-        for (int k = 0; k < n; k++) {
-            uint64_t g = grp[k];
+    uint64_t pl = g64(PLACEMENTS);
+    if (!pl) return;
+    uint64_t list = area_list(pl, area, 0xc70);
+    int k = 0;
+    float base = 0;
+    LIST_EACH(p, list) {  // SMM1's numbering starts at the lowest pipe z
+        uint64_t g = g64((uint64_t)p + 0xf8);
+        if (g16s((uint64_t)p + 0x28) != PART_PIPE || !g) continue;
+        float z = g32f(g + 0x74);
+        if (k++ == 0 || z < base) base = z;
+    }
+    k = 0;
+    LIST_EACH(p, list) {
+        uint64_t g = g64((uint64_t)p + 0xf8);
+        if (g16s((uint64_t)p + 0x28) != PART_PIPE || !g) continue;
+        float z = g32f(g + 0x74);
+        if (dbg)
             LOG("[smm1] pipe %d: group type %d at %.1f %.1f, %d x %d, dir %.2f %.2f, z %.2f%s\n", k,
                 (int)g32(g + 0x50), g32f(g + 0x6c), g32f(g + 0x70), (int)g32(g + 0x64), (int)g32(g + 0x68),
-                g32f(g + 0x90), g32f(g + 0x94), z[k], overlap_pipes ? " (SMM1: by its order)" : "");
-        }
-    pipe_smm1_z(overlap_pipes, z, n);
-    if (overlap_pipes)
-        for (int k = 0; k < n; k++) sf32p(grp[k] + 0x74, z[k]);
+                g32f(g + 0x90), g32f(g + 0x94), z, overlap_pipes ? " (SMM1: by its order)" : "");
+        if (overlap_pipes) sf32p(g + 0x74, base + PIPE_Z_STEP * k);
+        k++;
+    }
     if (dbg) {
         uint64_t gl = area_list(g64(BG_GROUPS), area, 0x18);
         LIST_EACH(g, gl) LOG("[smm1]   group type %d z %.2f\n", (int)g32((uint64_t)g + 0x50), g32f((uint64_t)g + 0x74));
     }
-}
-
-// The Course Maker's edit view: a part's group gets its z when the part is placed, moved or loaded (main+0xf76f20
-// copies the part's z, after its class's adjustment, into group +0x74) and the same function then builds the group's
-// tiles for drawing at that z (main+0xdb7e60), so a later change of +0x74 (the builder hook above, which the editor
-// load also runs) doesn't show there: the edit view keeps SMM2's order, a shorter pipe in front. With "Course Maker
-// shows SMM1 pipe order" (and overlapping pipes) on, each time a pipe's group gets its z, the area's pipes get SMM1's
-// z, and each other pipe whose z that changed has its group set up again (main+0xf76f20 on that part, the game's own
-// update), so its tiles are drawn at the new z.
-#define PART_GROUP_UPDATE MAIN_ADDR(0xf76f20)
-static void pipes_edit_z(Cpu *c, bool dbg) {  // main+0xf76f78: str w10, [x8, #0x74] (x19 the part, x8 its group)
-    static bool nested;  // (the game thread only: the update below runs this hook again, for that pipe)
-    if (!(overlap_pipes && edit_pipe_order) || g16s(c->x[19] + 0x28) != PART_PIPE || g32f(c->x[8] + 0x74) <= 0) return;
-    int area = (int32_t)g32(c->x[8] + 0xb4);
-    float set = g32f(c->x[8] + 0x74);
-    static uint64_t grps[2][MAX_PIPES], parts[2][MAX_PIPES];  // (one set for the outer call, one for the nested)
-    static float zs[2][MAX_PIPES], wass[2][MAX_PIPES];
-    uint64_t *grp = grps[nested], *part = parts[nested];
-    float *z = zs[nested], *was = wass[nested];
-    int n = area_pipes(area, grp, z, part);
-    memcpy(was, z, sizeof(float) * (size_t)n);
-    pipe_smm1_z_from(true, z, n, PIPE_Z_EDIT_BASE);
-    if (getenv("RECOMP_TEMP_Z")) for (int k = 0; k < n; k++) if (z[k] > 0) z[k] = (float)atof(getenv("RECOMP_TEMP_Z")) + k;  // TEMP
-    for (int k = 0; k < n; k++) sf32p(grp[k] + 0x74, z[k]);
-    if (getenv("RECOMP_TEMP_PARTZ")) for (int k = 0; k < n; k++) if (z[k] > 0) sf32p(part[k] + 0x118, z[k]);  // TEMP
-    if (dbg) LOG("[smm1] edit view: a pipe got z %.2f, area %d's %d pipe(s) -> placement order\n", set, area, n);
-    if (dbg) {  // TEMP
-        int i = 0;
-        LIST_EACH(g, area_list(g64(BG_GROUPS), area, 0x18)) {
-            if ((int)g32((uint64_t)g + 0x50) == PIPE_GROUP)
-                LOG("[smm1] TEMP list #%d group %#llx z %.2f h %d\n", i, (unsigned long long)g, g32f((uint64_t)g + 0x74), (int)g32((uint64_t)g + 0x68));
-            i++;
-        }
-        uint64_t vt = g64(c->x[19]);
-        LOG("[smm1] TEMP part %#llx vt main+%#llx e0 main+%#llx f0 main+%#llx a0 main+%#llx z118 %.2f\n",
-            (unsigned long long)c->x[19], (unsigned long long)(vt - MAIN_ADDR(0)),
-            (unsigned long long)(g64(vt + 0xe0) - MAIN_ADDR(0)), (unsigned long long)(g64(vt + 0xf0) - MAIN_ADDR(0)),
-            (unsigned long long)(g64(vt + 0xa0) - MAIN_ADDR(0)), g32f(c->x[19] + 0x118));
-    }
-    if (nested) return;
-    Cpu saved = *c;  // (mid-function: every register is the caller's)
-    nested = true;
-    for (int k = 0; k < n; k++) {
-        if (grp[k] == c->x[8] || was[k] == z[k] || was[k] <= 0) continue;  // (this one's tiles are built next)
-        if (dbg) LOG("[smm1]   pipe %d: z %.2f -> %.2f, its tiles again\n", k, was[k], z[k]);
-        c->x[0] = part[k];
-        guest_call(c, PART_GROUP_UPDATE);
-        *c = saved;
-    }
-    nested = false;
 }
 
 // how many pipes' tiles cover the point (x, y) in the player's area
@@ -406,9 +343,6 @@ void smm1_extras_after(Cpu *c, uint64_t addr) {
     }
     case 0xdbafd0:  // the area's tile builder, before its z sort: ldrsw x8, [x21] (x21 the area, x22 the groups)
         pipes_layer(c, dbg);
-        break;
-    case 0xf76f78:  // a part's group gets the part's z (play and the edit view): str w10, [x8, #0x74]
-        pipes_edit_z(c, dbg);
         break;
     case 0xe62c40:  // the entrance search: ldr s8, [x8, #0x448] (7.85, half a box's width)
         if (overlap_pipes) {

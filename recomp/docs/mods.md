@@ -1006,8 +1006,13 @@ In play (issue #156), the setting also gives SMM1's draw order and SMM1's way in
 - Not matched yet: the Course Maker's edit view. It doesn't run the builder hook (main+0xdbafd0 runs for play and test
   play only) and draws SMM2's own pipe order, the shorter pipe in front, whatever the order they were placed in
   [obs: "side", "side-b", "down", "down-b", "wall" booted into the editor, RECOMP_BOOT_KIND=3]. Test play (Minus)
-  and the course itself draw SMM1's order. A pipe group's z comes from its placement (+0x19c, passed to
-  main+0xdbab80, which has 38 callers); the edit view's numbering is still to be found.
+  and the course itself draw SMM1's order. What the edit view's order is not [obs, 2026-12-21 runs, "down" / "down-b"]:
+  main+0xdbab80's third argument (part +0x19c) is the part's area, not a z; a group's z (+0x74) is copied from the
+  part's z (+0x118: 4402 for the 2-long pipe, 4401 for the 4-long one) in main+0xf76f20, run for each part when the
+  editor loads, places or moves it. Giving the pipes' groups SMM1's z there (and setting the other pipes' groups up
+  again, and the parts' +0x118 too), or z 100 / 101, leaves the edit view exactly as before, and the area's group list
+  has the 4-long pipe first in both. So the edit view orders pipes by something other than z and the group list
+  (perhaps its own part drawing, smaller parts on top); not found. Experiments: branch wip/156-edit-pipe-order.
 - Test courses: `tools/overlap_pipes_course.py` (layouts side, side-b, plain, same, wall, wall-plain, wall-r, down,
   down-b; it also writes course.dat for RECOMP_BOOT_COURSE) installs one as the
   title courses of a mod folder (RECOMP_MOD_DIR) with a pad script (RECOMP_PAD_SCRIPT).

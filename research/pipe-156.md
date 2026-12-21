@@ -48,3 +48,13 @@ Branch fix/156-hidden-side-pipe (worktree worktrees/pipe-156, from origin/main =
   pipes_layer). Setting RECOMP_SMM1_EDIT_PIPE_ORDER / smm1_edit_pipe_order; Mods tab item in settings.c.
 - Test: make test-smm1-pipes (test_order). Runs: scripts/batch3.sh <tag> <layout> <off|on|both> (on = pipes only).
 - WIP commit 98f97a97; make gen done; next: make all, runs (down, down-b, side: on vs both), docs, check.sh, commit.
+- RESULT (stopped, ~3 h): no change to the edit view. Renumbering group +0x74 at main+0xf76f78 works (logged: area 0
+  short 4401 / long 4402, kept through editor load), and re-running main+0xf76f20 for pipes whose z changed, and also
+  writing part +0x118, and absurd z (100/101): the edit view shot looks the same (short pipe in
+  front). BG group list (BG_GROUPS area 0) has long (#218) before short (#219) in "down". main+0xdb7e60 only flags
+  edges; main+0xfd3570 / 0xfd2400 (vtable +0xa0 path) are a 16-px spatial grid of groups, not drawing. So the edit
+  view's pipe order is not group z / list order; its renderer is still unknown (candidate: the editor's own part
+  drawing, smaller on top). Code reverted on fix/156-hidden-side-pipe; experiments kept on branch
+  wip/156-edit-pipe-order (98f97a97.. with TEMP logs, separate setting smm1_edit_pipe_order, test_order).
+- Next if resumed: find what draws pipes in scene mode 1 (e.g. trace calls of 0x7101c9ccd0 / the tile draw in edit
+  mode, or the editor's part renderer) rather than z.
