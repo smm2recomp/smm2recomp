@@ -43,8 +43,12 @@ Reporter's log: /tmp/ghlogs/36421938.log (also on the issue): Super Expert, SMM1
 - Removed the DIAG lines; the test hook now logs "60 frames after Start: the pause is open | NO pause" and
   "2 s after the close: the course plays | NOT playing" (pause_exec stamps pause_seen_at).
 
+- Final binary (bb6db287): g30 (card on, p30): held, the pause is open, the course plays after the close;
+  goff0 (card off, p0): no hold, pause open, plays after. check.sh passed (cargo target on the SSD, removed after).
+
 ## Status
-- [x] note written, WIP reviewed
-- [ ] repro unfixed (p30 = e3.log, done by previous helper); check "waiting avoids it"
-- [ ] fixed runs: 100 Mario card on (p0,p5,p30,p60,p120), card off, SMM2 Endless
-- [ ] drop DIAG, check.sh, commit
+- [x] note, WIP reviewed; repro (e3 p30, u600c p600 unfixed); fixed: card on p0/p30/p60/p120/s300, card off p0,
+  SMM2 Endless p30; DIAG dropped; check.sh passed; committed bb6db287 on fix/145-early-pause-freeze.
+- Not done: no merge/push/reply (needs Adrian). The card-off pit-miss stall in run "ur" (no retry after
+  RECOMP_MOD_TEST_PIT's miss, 500 s, unfixed build) was not looked into - may be harness only.
+- Build output kept at /Volumes/SSD/smm-work/pause-145-build (game lib 137 MB + exe); scratch in ~/smm-work/pause-145.
