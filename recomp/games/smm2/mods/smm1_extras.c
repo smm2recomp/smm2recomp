@@ -231,13 +231,14 @@ static bool group_covers(uint64_t g, float x, float y) {
 
 // the pipe groups of an area in placement order (the course's object list) and their z; returns how many
 #define MAX_PIPES 1024
-static int area_pipes(int area, uint64_t *grp, float *z) {
+static int area_pipes(int area, uint64_t *grp, float *z, uint64_t *part) {
     uint64_t pl = g64(PLACEMENTS);
     if (!pl) return 0;
     int n = 0;
     LIST_EACH(p, area_list(pl, area, 0xc70)) {
         uint64_t g = g64((uint64_t)p + 0xf8);
         if (g16s((uint64_t)p + 0x28) != PART_PIPE || !g || n >= MAX_PIPES) continue;
+        if (part) part[n] = (uint64_t)p;
         grp[n] = g, z[n] = g32f(g + 0x74), n++;
     }
     return n;
@@ -247,7 +248,7 @@ static void pipes_layer(Cpu *c, bool dbg) {  // main+0xdbafd0: the groups exist,
     int area = (int32_t)g32(c->x[21]);
     static uint64_t grp[MAX_PIPES];  // (the game thread only)
     static float z[MAX_PIPES];
-    int n = area_pipes(area, grp, z);
+    int n = area_pipes(area, grp, z, NULL);
     if (dbg)
         for (int k = 0; k < n; k++) {
             uint64_t g = grp[k];
@@ -264,21 +265,54 @@ static void pipes_layer(Cpu *c, bool dbg) {  // main+0xdbafd0: the groups exist,
     }
 }
 
-// The Course Maker's edit view never runs the builder above: each part's group gets its z when the part is placed,
-// moved or changed (main+0xf76f20 copies the part's z, set by its class by size for a pipe, into group +0x74), and
-// the edit view draws the groups at those z, so a shorter pipe shows in front whatever the order. With "Course Maker
-// shows SMM1 pipe order" (and overlapping pipes) on, each time a pipe's group gets its z, every pipe of that area
-// gets SMM1's z again, the same numbering play uses.
+// The Course Maker's edit view: a part's group gets its z when the part is placed, moved or loaded (main+0xf76f20
+// copies the part's z, after its class's adjustment, into group +0x74) and the same function then builds the group's
+// tiles for drawing at that z (main+0xdb7e60), so a later change of +0x74 (the builder hook above, which the editor
+// load also runs) doesn't show there: the edit view keeps SMM2's order, a shorter pipe in front. With "Course Maker
+// shows SMM1 pipe order" (and overlapping pipes) on, each time a pipe's group gets its z, the area's pipes get SMM1's
+// z, and each other pipe whose z that changed has its group set up again (main+0xf76f20 on that part, the game's own
+// update), so its tiles are drawn at the new z.
+#define PART_GROUP_UPDATE MAIN_ADDR(0xf76f20)
 static void pipes_edit_z(Cpu *c, bool dbg) {  // main+0xf76f78: str w10, [x8, #0x74] (x19 the part, x8 its group)
-    if (!(overlap_pipes && edit_pipe_order) || g16s(c->x[19] + 0x28) != PART_PIPE) return;
+    static bool nested;  // (the game thread only: the update below runs this hook again, for that pipe)
+    if (!(overlap_pipes && edit_pipe_order) || g16s(c->x[19] + 0x28) != PART_PIPE || g32f(c->x[8] + 0x74) <= 0) return;
     int area = (int32_t)g32(c->x[8] + 0xb4);
-    static uint64_t grp[MAX_PIPES];
-    static float z[MAX_PIPES];
-    int n = area_pipes(area, grp, z);
-    if (dbg) LOG("[smm1] edit view: pipe group z %.2f set, area %d has %d pipe(s) -> placement order\n",
-                 g32f(c->x[8] + 0x74), area, n);
-    pipe_smm1_z(true, z, n);
+    float set = g32f(c->x[8] + 0x74);
+    static uint64_t grps[2][MAX_PIPES], parts[2][MAX_PIPES];  // (one set for the outer call, one for the nested)
+    static float zs[2][MAX_PIPES], wass[2][MAX_PIPES];
+    uint64_t *grp = grps[nested], *part = parts[nested];
+    float *z = zs[nested], *was = wass[nested];
+    int n = area_pipes(area, grp, z, part);
+    memcpy(was, z, sizeof(float) * (size_t)n);
+    pipe_smm1_z_from(true, z, n, PIPE_Z_EDIT_BASE);
+    if (getenv("RECOMP_TEMP_Z")) for (int k = 0; k < n; k++) if (z[k] > 0) z[k] = (float)atof(getenv("RECOMP_TEMP_Z")) + k;  // TEMP
     for (int k = 0; k < n; k++) sf32p(grp[k] + 0x74, z[k]);
+    if (getenv("RECOMP_TEMP_PARTZ")) for (int k = 0; k < n; k++) if (z[k] > 0) sf32p(part[k] + 0x118, z[k]);  // TEMP
+    if (dbg) LOG("[smm1] edit view: a pipe got z %.2f, area %d's %d pipe(s) -> placement order\n", set, area, n);
+    if (dbg) {  // TEMP
+        int i = 0;
+        LIST_EACH(g, area_list(g64(BG_GROUPS), area, 0x18)) {
+            if ((int)g32((uint64_t)g + 0x50) == PIPE_GROUP)
+                LOG("[smm1] TEMP list #%d group %#llx z %.2f h %d\n", i, (unsigned long long)g, g32f((uint64_t)g + 0x74), (int)g32((uint64_t)g + 0x68));
+            i++;
+        }
+        uint64_t vt = g64(c->x[19]);
+        LOG("[smm1] TEMP part %#llx vt main+%#llx e0 main+%#llx f0 main+%#llx a0 main+%#llx z118 %.2f\n",
+            (unsigned long long)c->x[19], (unsigned long long)(vt - MAIN_ADDR(0)),
+            (unsigned long long)(g64(vt + 0xe0) - MAIN_ADDR(0)), (unsigned long long)(g64(vt + 0xf0) - MAIN_ADDR(0)),
+            (unsigned long long)(g64(vt + 0xa0) - MAIN_ADDR(0)), g32f(c->x[19] + 0x118));
+    }
+    if (nested) return;
+    Cpu saved = *c;  // (mid-function: every register is the caller's)
+    nested = true;
+    for (int k = 0; k < n; k++) {
+        if (grp[k] == c->x[8] || was[k] == z[k] || was[k] <= 0) continue;  // (this one's tiles are built next)
+        if (dbg) LOG("[smm1]   pipe %d: z %.2f -> %.2f, its tiles again\n", k, was[k], z[k]);
+        c->x[0] = part[k];
+        guest_call(c, PART_GROUP_UPDATE);
+        *c = saved;
+    }
+    nested = false;
 }
 
 // how many pipes' tiles cover the point (x, y) in the player's area

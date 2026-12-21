@@ -103,7 +103,23 @@ static void test_order(void) {
     float moved[3] = {4401, 4402, 4401};  // the last pipe moved: SMM2 gave it its own z again
     pipe_smm1_z(true, moved, 3);
     CHECK("moved", moved[0] == 4401 && moved[1] == 4402 && moved[2] == 4403);
+    float unset[4] = {0, 4402, 0, 4401};  // (the editor: groups set up before their z, still 0)
+    pipe_smm1_z(true, unset, 4);
+    CHECK("unset skipped", unset[0] == 0 && unset[1] == 4401 && unset[2] == 0 && unset[3] == 4402);
+    float none[2] = {0, 0};
+    pipe_smm1_z(true, none, 2);
+    CHECK("none", none[0] == 0 && none[1] == 0);
     pipe_smm1_z(true, NULL, 0);
+    // the edit view, as it went in the "down" course: pipe 0 got 4402, then pipe 1 4401 (pipe 0 renumbered and set up
+    // again, so it gets SMM2's 4402 once more): the numbers stay put
+    float ed[2] = {4402, 0};
+    pipe_smm1_z_from(true, ed, 2, PIPE_Z_EDIT_BASE);
+    ed[1] = 4401;
+    pipe_smm1_z_from(true, ed, 2, PIPE_Z_EDIT_BASE);
+    CHECK("edit", ed[0] == 4401 && ed[1] == 4402);
+    ed[0] = 4402;
+    pipe_smm1_z_from(true, ed, 2, PIPE_Z_EDIT_BASE);
+    CHECK("edit again", ed[0] == 4401 && ed[1] == 4402);
     printf("ok order\n");
 }
 
