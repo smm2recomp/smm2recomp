@@ -269,8 +269,9 @@ fixes these:
 - SMM2's start ground is two columns wider. Where SMM1's columns 5-6 under the start hold parts or a pit, the main
   area moves two columns right (two tiles more run-up), or the course is skipped when the area is already SMM2's
   widest.
-- Parts in SMM2's protected start zone (the start ground's 7 columns and the 3 rows above it) are removed, up to 4
-  small ones. If there are more, or a pipe, door or linked part is there, the course is skipped.
+- Parts in SMM2's protected start zone (the start ground's 7 columns and the 3 rows above it, semisolids included),
+  and parts other than semisolids inside the start ground itself, are removed: up to 4, each at most 2 x 2. If there
+  are more, or a pipe, door, linked part or anything bigger is there, the course is skipped.
 - SMM1's `0x40000` bit is cleared on parts where SMM2 never has it. The check refused Bowser and Bowser Jr. with it.
 - The `0x4` bit is cleared on parts SMM2's editor gives one form only. The check refused a Big Mushroom in a pipe
   and Grinders with it.

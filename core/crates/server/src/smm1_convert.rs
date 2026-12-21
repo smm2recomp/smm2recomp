@@ -549,9 +549,11 @@ pub fn sub_used(sub: Option<&smm1::Course>) -> bool {
 pub const START_ZONE_MAX_REMOVED: usize = 4;
 
 /// The main area's parts in SMM2's protected start and goal zones (`mmk_editor`'s rule, which
-/// matched every refusal of the game's course check seen [obs 2026-12-21: the check lists the
-/// start brick, part 37, as the problem]): their indexes, or the count when one of them can't
-/// go (a pipe, door or anything linked: riders or warps depend on it).
+/// matched the refusals of the game's course check seen [obs 2026-12-21: the check lists the
+/// start brick, part 37, as the problem; a semisolid over the start too, a live course]), and
+/// parts other than semisolids in the start ground itself: their
+/// indexes, or the count when one of them can't go (a pipe, door or anything linked: riders or
+/// warps depend on it; or anything bigger than 2 x 2, which the course is built of).
 fn in_start_zone(course: &smm2::Course) -> Result<Vec<usize>, usize> {
     use mmk_editor::{Editor, parts, rules};
     let Ok(bytes) = course.to_bytes() else {
@@ -560,20 +562,30 @@ fn in_start_zone(course: &smm2::Course) -> Result<Vec<usize>, usize> {
     let Ok(ed) = Editor::open(&bytes) else {
         return Ok(Vec::new());
     };
+    let (start, _) = ed.zones();
+    let start_y = course.header.start_y as i32;
     let found: Vec<usize> = ed
         .area()
         .objects
         .items
         .iter()
         .enumerate()
-        .filter(|(_, o)| !rules::is_rider(o) && !rules::is_background(o.id))
-        .filter(|(_, o)| parts::cells(o).iter().any(|&(x, y)| ed.protected(x, y)))
+        .filter(|(_, o)| !rules::is_rider(o))
+        .filter(|(_, o)| {
+            let semisolid = matches!(o.id, 16 | 71);
+            parts::cells(o).iter().any(|&(x, y)| {
+                ed.protected(x, y) || (!semisolid && start.contains(x, y) && y < start_y)
+            })
+        })
         .map(|(i, _)| i)
         .collect();
     let objs = &course.main.objects.items;
     let fixed = |i: &usize| {
         let o = &objs[*i];
-        rules::is_carrier(o.id) || o.id == 55 || o.link_id >= 0
+        rules::is_carrier(o.id)
+            || o.id == 55
+            || o.link_id >= 0
+            || o.width as u32 * o.height as u32 > 4
     };
     if found.iter().any(fixed) || found.len() > START_ZONE_MAX_REMOVED {
         return Err(found.len());
@@ -1018,6 +1030,7 @@ mod tests {
             }
         }
         assert_eq!(ok + skipped, 76);
-        assert!(ok >= 70, "{ok} converted");
+        // 69 since semisolids over the start count (2026-12-21; 72 before)
+        assert!(ok >= 68, "{ok} converted");
     }
 }
