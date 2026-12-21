@@ -245,6 +245,53 @@ static volatile uint32_t course_in_runs, course_in_posts;  // its exec since the
 #define UI_QUEUE MAIN_ADDR(0x2c52c20)              // *: +0x578 queued events, +0x57c room (CourseIn's 0x80 goes there)
 #define SCENE_STATE MAIN_ADDR(0x2a39080)           // *: +0x344 a scene change is under way
 
+
+// (test) RECOMP_MOD_TEST_EARLY_PAUSE=<when>[,<when>...] (#145: Start right as a course begins): the player's Start (the
+// Return key, a real key event through the host input path and the flow's capture, as a player's) at each course
+// start / retry, <when> = s<n>: n frames after the start request, p<n>: n frames after the course's first play frame
+// (one entry per start, the last one again after). The pause is closed again with Start 180 frames later; the log
+// says when each press went in, whether SMM2's pause opened and whether the course plays again after it.
+static volatile uint64_t first_play_at;  // (the course's first play frame since the last start request)
+static volatile uint64_t pause_seen_at;  // (pause_exec's last frame)
+static void early_pause_test(uint64_t now) {
+    static const char *spec;
+    static bool read;
+    if (!read) read = true, spec = getenv("RECOMP_MOD_TEST_EARLY_PAUSE");
+    if (!spec || !*spec) return;
+    extern void input_test_key(const char *name, bool down);  // runtime/hle/input.c
+    static uint64_t for_start, pressed_at;
+    static int n, step;  // (step: 0 waiting, 1 Start held, 2 Start up, 3 the close held, 4 closed, 5 done)
+    static bool told;
+    uint64_t s = started_since;
+    if (s && s != for_start) for_start = s, step = 0, n++;
+    if (!for_start || step >= 5) return;
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s", spec);
+    char *tok = strtok(buf, ","), *last = tok;
+    for (int i = 1; i < n && tok; i++) last = tok, tok = strtok(NULL, ",");
+    if (!tok) tok = last;
+    if (!tok) return;
+    long v = atol(tok + 1);
+    uint64_t anchor = tok[0] == 'p' ? (first_play_at > for_start ? first_play_at : 0) : for_start;
+    if (step == 0 && anchor && now >= anchor + (uint64_t)(v < 0 ? 0 : v)) {
+        input_test_key("Return", true), step = 1, pressed_at = now;
+        LOG("[mod] early pause test: Start (%s) %llu frames after the start request, %s\n", tok,
+            (unsigned long long)(now - for_start), first_play_at > for_start ? "the course playing" : "before its first play frame");
+    } else if (step == 1 && now - pressed_at >= 8) input_test_key("Return", false), step = 2;
+    else if (step == 2 && now - pressed_at >= 180) input_test_key("Return", true), step = 3, LOG("[mod] early pause test: Start again (close)\n");
+    else if (step == 3 && now - pressed_at >= 188) input_test_key("Return", false), step = 4;
+    if (step == 1) told = false;
+    if (step == 2 && !told && now - pressed_at >= 60)
+        told = true, LOG("[mod] early pause test: 60 frames after Start: %s\n", pause_seen_at > pressed_at ? "the pause is open" : "NO pause");
+    if (step == 4 && now - pressed_at >= 300) {
+        uint64_t pf = g64(MAIN_ADDR(0x2a37ed8));  // (PAUSE_FLAGS below: +0x330 bit 0, the pause's world stop)
+        bool stopped = pf && (g32(pf + 0x330) & 1);
+        step = 5, LOG("[mod] early pause test: 2 s after the close: %s\n",
+                      endless_play_at > pressed_at + 240 && pause_seen_at < pressed_at + 240 && !stopped
+                          ? "the course plays" : stopped ? "NOT playing (the world stopped)" : "NOT playing");
+    }
+}
+
 static void *driver(void *arg) {
     (void)arg;
     const char *ap = getenv("RECOMP_MOD_AUTOPLAY");
@@ -260,6 +307,7 @@ static void *driver(void *arg) {
         if (mod_hundred_offered()) switch_sample(&sw_prev_b, &sw_prev_touch, now);
         switch_test(now);
         miss_mash(now);
+        early_pause_test(now);
         if ((drv == DRV_NEW_GAME || drv == DRV_CONTINUE) && tab_target >= 0 && now - menu_seen > 10) {
             // (not on SMM2's Endless menu yet, e.g. still leaving the last run: wait for it)
             static uint64_t logged;
@@ -835,6 +883,7 @@ static void vcall(Cpu *c, uint64_t obj, uint32_t slot) {
 
 static void pause_exec(Cpu *c) {
     uint64_t s = c->x[0];
+    pause_seen_at = renderer_present_count();
     // (owner, 2026-10-19: SMM2's own pause during a run; its Save & Quit suspends the run. The SMM1 pause below only
     // with RECOMP_MOD_SMM1_PAUSE=1.)
     static int smm1_pause = -1;
@@ -898,6 +947,7 @@ static void pause_exec(Cpu *c) {
 static void course_started(const char *why) {
     if (!started_pending) return;
     started_pending = false;
+    first_play_at = renderer_present_count();
     MLOG("bridge: course on screen (%s)\n", why);
     mod_shot("playing", 120);
     if (test_difficulty() < 0) hundred_flow_course_started();
@@ -986,7 +1036,17 @@ static void play_exec(Cpu *c) {
     g_scene = c->x[0];
     test_pit();
     if (course_held()) return;
-    if (course_waiting) course_waiting = false, LOG("[mod] bridge: the course starts\n");
+    if (course_waiting) {
+        // The play state's exec does its entry on the state's first frame only: with the machine's frame count
+        // (+0x244) at 0 it resets its step (+0x280) to 0, and steps 0-2 start the play (the page at +0x298, the
+        // course's own start calls) before step 3, the play itself, which opens the pause when Start is pressed
+        // [obs 0x7101bb9460: frames 0 -> step 0; steps > 3 do nothing]. The held frames counted, so the exec first ran
+        // hundreds of frames into the state, with the step the previous state left (4): no entry, and the play
+        // never took the pause. Start set the pause's world stop and nothing more, the course stood still for good
+        // (#145). Held, the course is at its first play frame: the exec sees it as that frame (hundred_start.h).
+        s32(c->x[0] + 0x244, hs_play_frames_on_release(true, g32(c->x[0] + 0x244)));
+        course_waiting = false, LOG("[mod] bridge: the course starts\n");
+    }
     extern void quick_retry_play_state(void);  // (quick_retry.c: the course is playing again after a miss)
     quick_retry_play_state();
     endless_play_at = renderer_present_count();

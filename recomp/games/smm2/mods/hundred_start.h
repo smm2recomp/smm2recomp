@@ -69,4 +69,12 @@ static inline bool hs_leave_drops(int run_d, bool hundred_rules, bool broken) {
     return !broken && run_d >= 0 && hundred_rules;
 }
 
+// A course held at its first play frame (bridge.c course_held: under SMM1's card the Endless play state's exec isn't
+// called until the card has gone) is let go: the frame count the exec is called with on that frame. The game counts
+// the state's frames (+0x244) whatever the exec does, and the exec does its entry (its step +0x280 back to 0, steps
+// 0-2: the play's start) only when that count is 0 [obs 0x7101bb9460]; it is the course's first play frame, so 0.
+// Not held: as the game has it. (#145: the count kept, the exec never left the step the previous state had left, 4,
+// which does nothing: Start set the pause's world stop and the play never opened the pause, a frozen course.)
+static inline uint32_t hs_play_frames_on_release(bool held, uint32_t frames) { return held ? 0 : frames; }
+
 #endif
