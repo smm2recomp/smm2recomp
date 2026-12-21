@@ -1391,8 +1391,14 @@ A Mods-tab switch, "Mystery Mushroom costumes", off by default (`costumes=0/1` i
 - **Try it now:** "Mystery Mushroom costume now" with a "Costume" row (every SMM1 costume by its English name, owned
   or not; it isn't added to the owned ones): player 1 takes a Mystery Mushroom with that costume, through the game's
   own form change request. Greyed out without the switch, outside an SMB1 course being played, in Endless / 100 Mario
-  runs, and with a power-up the Mystery Mushroom doesn't take.
+  runs, in Story Mode, and with a power-up the Mystery Mushroom doesn't take.
 - **Co-op:** each player wears their own costume (each character's model is its own file, so its own textures).
+- **Story Mode (#160):** left alone whatever the setting. Its jobs are made for SMM2's own items (job 51 needs the Big
+  Mushroom to break hard blocks for its coins), so in a Story course (the course's play info
+  `*(*(main+0x2c57d58)+0x30)`: mode 2, sub 0x10, or 0x11 for a job retried more than twice [obs 0x7101792890]) the
+  Big Mushroom stays the Big Mushroom, no costume model is loaded into slot 12, a costume still worn from the course
+  before comes off, and "Mystery Mushroom costume now" is greyed out ("Not in Story Mode"). The rule is in
+  `costume_rules.h` (`make test-costume-rules`). Every other course play is as before.
 - **Tests:** `RECOMP_COSTUME=<res>` wears that costume from each course's start (and every pickup gives it);
   `RECOMP_COSTUME_TRY=<frame>:<res>` presses "Mystery Mushroom costume now" at that presented frame;
   `RECOMP_COSTUME_DEBUG=1` logs forms, model textures, looks and every sound. `tools/costume_course.py` makes a test
