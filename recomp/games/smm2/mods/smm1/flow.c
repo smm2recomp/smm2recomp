@@ -38,6 +38,9 @@
 #define LOGF(...) fprintf(stderr, "[hundred] " __VA_ARGS__)
 #define W 1280
 #define H 720
+// Wide view: the ending's image is the screen's shape (wider: 720 high; taller: 1280 wide), one pixel a layout unit,
+// for shapes from 1:1 to 32:9; the buffers hold the largest
+#define IMG_MAX ((size_t)2560 * 720)
 
 // ================================================================ the mod's side, when it isn't linked: a made-up run
 static struct {
@@ -97,6 +100,9 @@ WEAK bool hundred_modes_available(void) { return getenv("RECOMP_HUNDRED_TEST_MOD
 WEAK void hundred_mode_switch(void) { fake.used = true; }
 // the "SMM1 course card" setting (mods/smm1_extras.c): SMM1's start card instead of SMM2's course-in card
 WEAK bool hundred_smm1_card(void) { return getenv("RECOMP_HUNDRED_SMM1_CARD") && atoi(getenv("RECOMP_HUNDRED_SMM1_CARD")); }
+// Wide view (native_view.c): the screen's shape (width / height) the ending fills, 0 for SMM1's 16:9 (the setting
+// off, a locked run). Without the game (tools/test_smm1ui): RECOMP_HUNDRED_WIDE=<shape>, e.g. 2.333 or 1.333
+WEAK double native_view_screen_shape(void) { const char *e = getenv("RECOMP_HUNDRED_WIDE"); return e ? atof(e) : 0; }
 
 // ================================================================ queue (mod -> flow)
 enum { Q_OPEN = 1, Q_PAUSE, Q_STARTED, Q_RESULT, Q_ENDING, Q_COURSE_IN, Q_COVER, Q_READY, Q_CLOSE };
@@ -676,9 +682,22 @@ static void tick(unsigned buttons) {
     F.captured = F.full;
 }
 
+// this frame's layout space (and image size, a pixel a unit): 1280 x 720, but the ending fills a Wide view's screen
+// (SMM1's other screens stay 16:9, boxed by the renderers)
+static int g_lw = W, g_lh = H;
+static void view_extent(void) {
+    g_lw = W, g_lh = H;
+    double a = F.state == S_ENDING ? native_view_screen_shape() : 0;
+    if (!(a > 0) || fabs(a - 16.0 / 9.0) < 0.01) return;
+    a = a < 1 ? 1 : a > 32.0 / 9.0 ? 32.0 / 9.0 : a;
+    if (a > 16.0 / 9.0) g_lw = 2 * (int)lround(H * a / 2);
+    else g_lh = 2 * (int)lround(W / a / 2);
+}
+
 // the quads of this frame and the colour under them; false: nothing to draw
 static bool build(LQuads *q, uint8_t bg[4]) {
     lyt_quads_reset(q);
+    view_extent();
     if (F.peek > 0 && getenv("RECOMP_HUNDRED_SHOTS")) {  // (tests: two frames without the screens, then a shot)
         if (--F.peek == 0) shot("peek_game");
         return false;
@@ -691,11 +710,19 @@ static bool build(LQuads *q, uint8_t bg[4]) {
         if (F.intro) intro_draw(F.intro, q);
         break;
     case S_GAMEOVER: gameover_draw(F.go, q); break;
-    case S_ENDING: ending_background(F.end, bg), ending_draw(F.end, q); break;
+    case S_ENDING: ending_set_view(F.end, (float)g_lw, (float)g_lh), ending_background(F.end, bg), ending_draw(F.end, q); break;
     default: break;
     }
-    if (WP.anim && wipe_frame() >= WP.t0) lay_draw(WP.l, wipe_frame(), q);
-    fade_quad(q, X.veil);
+    if (WP.anim && wipe_frame() >= WP.t0) {
+        int n0 = q->n;
+        lay_draw(WP.l, wipe_frame(), q);
+        // (the ending in Wide view: the blocks grown about the middle to cover its whole screen, as they cover SMM1's
+        // frame; the image goes back to 16:9 only under the full cover, with the select)
+        float k = fmaxf(g_lw / (float)W, g_lh / (float)H);
+        for (int i = n0; k > 1 && i < q->n; i++)
+            for (int c = 0; c < 4; c++) q->q[i].pos[c][0] *= k, q->q[i].pos[c][1] *= k;
+    }
+    fade_quad_size(q, X.veil, (float)g_lw, (float)g_lh);
     return F.full || q->n > 0;
 }
 
@@ -789,17 +816,20 @@ static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
 static uint8_t *g_front, *g_back;
 static uint64_t g_front_seq;
 static bool g_front_full, g_has_front;
+static int g_front_w = W, g_front_h = H;
 static LQuads g_job;
 static uint8_t g_job_bg[4];
 static bool g_job_full, g_job_pending;
 static float g_job_op;
+static int g_job_w = W, g_job_h = H;
 
-static void raster_to(const LQuads *q, const uint8_t bg[4], uint8_t *px, float op) {
-    lyt_clear(px, W, H, bg);
-    lyt_raster(q, px, W, H, 1280, 720);
+// (a w x h image of the layout space w x h, centred: 1280 x 720 but for the ending in Wide view, view_extent)
+static void raster_to(const LQuads *q, const uint8_t bg[4], uint8_t *px, float op, int w, int h) {
+    lyt_clear(px, w, h, bg);
+    lyt_raster(q, px, w, h, (float)w, (float)h);
     if (op < 1) {  // (a fade over SMM2's screens: the renderers blend the image by its alpha)
         unsigned k = (unsigned)(op * 256 + 0.5f);
-        for (size_t i = 3; i < (size_t)W * H * 4; i += 4) px[i] = (uint8_t)((px[i] * k) >> 8);
+        for (size_t i = 3; i < (size_t)w * h * 4; i += 4) px[i] = (uint8_t)((px[i] * k) >> 8);
     }
 }
 static void *worker(void *arg) {
@@ -815,13 +845,15 @@ static void *worker(void *arg) {
         memcpy(bg, g_job_bg, 4);
         bool full = g_job_full;
         float op = g_job_op;
+        int w = g_job_w, h = g_job_h;
         g_job_pending = false;
         pthread_mutex_unlock(&g_img);
-        raster_to(&q, bg, g_back, op);
+        raster_to(&q, bg, g_back, op, w, h);
         pthread_mutex_lock(&g_img);
         uint8_t *t = g_front;
         g_front = g_back, g_back = t;
         g_front_seq++, g_front_full = full, g_has_front = true;
+        g_front_w = w, g_front_h = h;
         pthread_mutex_unlock(&g_img);
     }
     return NULL;
@@ -868,7 +900,8 @@ static const uint8_t *other_mods_image(int *w, int *h, int *full, uint64_t *seq)
 }
 
 // Once per presented frame (renderers, runtime/ui/menu.mm): tick the flow, queue this frame's image, return the
-// newest finished one (RGBA8 1280 x 720; *full: opaque, the game's frame hidden), or NULL for none. *seq changes
+// newest finished one (RGBA8 1280 x 720, or the screen's shape for the ending in Wide view; *full: opaque, the game's
+// frame hidden), or NULL for none. *seq changes
 // with the image. The pointer stays valid until the next call.
 const uint8_t *game_overlay_image(int *w, int *h, int *full, uint64_t *seq) {
     static bool test_read;
@@ -916,7 +949,8 @@ const uint8_t *game_overlay_image(int *w, int *h, int *full, uint64_t *seq) {
     bool any = build(q, bg);
     pthread_mutex_lock(&g_img);
     if (!g_worker_on) {
-        g_front = calloc(1, (size_t)W * H * 4), g_back = calloc(1, (size_t)W * H * 4);
+        // (the largest image's room: pages a 16:9 image never writes stay untouched)
+        g_front = calloc(1, IMG_MAX * 4), g_back = calloc(1, IMG_MAX * 4);
         pthread_t th;
         g_worker_on = pthread_create(&th, NULL, worker, NULL) == 0;
     }
@@ -927,12 +961,13 @@ const uint8_t *game_overlay_image(int *w, int *h, int *full, uint64_t *seq) {
         memcpy(g_job_bg, bg, 4);
         g_job_full = F.full && X.op >= 1;  // (fading: SMM2's screen shows through)
         g_job_op = X.op;
+        g_job_w = g_lw, g_job_h = g_lh;
         g_job_pending = true;
         pthread_cond_signal(&g_cv);
     } else
         g_has_front = false;
     const uint8_t *img = any && g_has_front ? g_front : NULL;
-    *w = W, *h = H, *full = g_front_full, *seq = g_front_seq;
+    *w = g_front_w, *h = g_front_h, *full = g_front_full, *seq = g_front_seq;
     pthread_mutex_unlock(&g_img);
     if (!img) return other_mods_image(w, h, full, seq);  // (nothing of the flow's on screen, e.g. a run's course)
     return img;
@@ -950,7 +985,7 @@ int flow_test_main(int argc, char **argv) {
     const char *inputs = argc > 6 ? argv[6] : "";
     if (step < 1) step = 1;
     flow_test_open(argv[2]);
-    uint8_t *px = malloc((size_t)W * H * 4);
+    uint8_t *px = malloc(IMG_MAX * 4);
     LQuads q = {0};
     for (long t = 1; t <= last; t++) {
         unsigned b = 0;
@@ -973,12 +1008,12 @@ int flow_test_main(int argc, char **argv) {
             if (bg[3] == 0) bg[0] = 60, bg[1] = 90, bg[2] = 60, bg[3] = 255;
             struct timespec t0, t1;
             clock_gettime(CLOCK_MONOTONIC, &t0);
-            raster_to(&q, bg, px, X.op);
+            raster_to(&q, bg, px, X.op, g_lw, g_lh);
             clock_gettime(CLOCK_MONOTONIC, &t1);
             double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
             char path[512];
             snprintf(path, sizeof path, pat, (int)t);
-            write_png(path, px, W, H);
+            write_png(path, px, g_lw, g_lh);
             fprintf(stderr, "frame %ld: state %d, %d quads, raster %.1f ms -> %s\n", t, F.state, q.n, ms, path);
         }
     }

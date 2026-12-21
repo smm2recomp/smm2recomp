@@ -1554,14 +1554,16 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
 }
 
 // ---- a game's host-drawn screen (game_overlay_image, runtime/game_hooks.c): one RGBA8 image, drawn first (under the
-// menu) into the 16:9 rectangle of the window; when it covers the game the rest of the window goes black.
+// menu) into the window, in its own shape (16:9, or the window's for SMM2's 100 Mario ending in Wide view); when it
+// covers the game the rest of the window goes black.
 extern "C" const uint8_t *game_overlay_image(int *w, int *h, int *full, uint64_t *seq);
 #ifndef __APPLE__
-extern "C" uint64_t vk_imgui_texture_stream(const void *rgba, int w, int h);  // runtime/nvn/vulkan/imgui_glue.cpp
+extern "C" uint64_t vk_imgui_texture_stream(const void *rgba, int w, int h, float *u, float *v);  // runtime/nvn/vulkan/imgui_glue.cpp
 #endif
 static void game_overlay_draw(const uint8_t *img, int w, int h, bool full, uint64_t seq, ImVec2 disp) {
     static uint64_t shown = ~0ull;
     ImTextureID tid = 0;
+    static float uv[2] = {1, 1};  // (the image's share of the texture)
 #ifdef __APPLE__
     static id<MTLTexture> tex;
     if (!tex || (int)tex.width != w || (int)tex.height != h) {
@@ -1575,14 +1577,14 @@ static void game_overlay_draw(const uint8_t *img, int w, int h, bool full, uint6
     tid = (ImTextureID)(intptr_t)(__bridge void *)tex;
 #else
     static uint64_t vk_id;
-    if (seq != shown || !vk_id) vk_id = vk_imgui_texture_stream(img, w, h);
+    if (seq != shown || !vk_id) vk_id = vk_imgui_texture_stream(img, w, h, &uv[0], &uv[1]);
     tid = (ImTextureID)vk_id;
 #endif
     shown = seq;
     float s = fminf(disp.x / w, disp.y / h), dw = w * s, dh = h * s, x = (disp.x - dw) / 2, y = (disp.y - dh) / 2;
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     if (full) dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, 255));
-    if (tid) dl->AddImage(tid, ImVec2(x, y), ImVec2(x + dw, y + dh));
+    if (tid) dl->AddImage(tid, ImVec2(x, y), ImVec2(x + dw, y + dh), ImVec2(0, 0), ImVec2(uv[0], uv[1]));
 }
 
 // Touch: a finger dragged up / down scrolls the page under it (ImGui scrolls with a wheel or the scrollbar only). Once

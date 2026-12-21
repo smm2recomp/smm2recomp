@@ -571,10 +571,16 @@ static void black_quad(LQuads *out, float x0, float y0, float x1, float y1, int 
     if (out->n == out->cap) out->cap = out->cap ? out->cap * 2 : 256, out->q = realloc(out->q, sizeof(LQuad) * (size_t)out->cap);
     out->q[out->n++] = q;
 }
-void fade_quad(LQuads *out, float a) {
+void fade_quad(LQuads *out, float a) { fade_quad_size(out, a, 1280, 720); }
+void black_outside(LQuads *out, float lw, float lh) {
+    const float hx = lw / 2, hy = lh / 2;
+    black_quad(out, -hx, hy, hx, 360, -1), black_quad(out, -hx, -360, hx, -hy, -1);    // above, below
+    black_quad(out, -hx, 360, -640, -360, -1), black_quad(out, 640, 360, hx, -360, -1);  // left, right
+}
+void fade_quad_size(LQuads *out, float a, float lw, float lh) {
     if (a <= 0) return;
     size_t n = (size_t)out->n;
-    black_quad(out, -640, 360, 640, -360, -1);
+    black_quad(out, -lw / 2, lh / 2, lw / 2, -lh / 2, -1);
     if ((size_t)out->n > n) out->q[n].col[0][3] = out->q[n].col[1][3] = out->q[n].col[2][3] = out->q[n].col[3][3] =
         (uint8_t)(a >= 1 ? 255 : a * 255 + 0.5f);
 }

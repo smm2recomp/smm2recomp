@@ -13,6 +13,10 @@ void ending_free(Ending *e);
 int ending_step(Ending *e, const UiIn *in);  // EV_DONE when over
 int ending_length(const Ending *e);          // ticks until EV_DONE
 void ending_draw(Ending *e, LQuads *out);
+// the layout space to fill (centred, the same scale): 1280 x 720 as SMM1, or the screen's shape in Wide view (wider:
+// more of the rescue's stage to the sides; taller: more sky above it). The credits and the costume window stay as
+// they are, on black.
+void ending_set_view(Ending *e, float lw, float lh);
 // what the ending wants behind its layouts this frame: a background colour (RGBA) the frame is cleared to
 void ending_background(Ending *e, uint8_t rgba[4]);
 // Hook for the Mystery Mushroom reward that follows SMM1's ending (the costumes mod, later): called once when the

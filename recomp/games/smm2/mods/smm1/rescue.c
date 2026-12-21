@@ -11,7 +11,9 @@
 //     hopping all the way (SMB1, SMB3) or on Yoshi (SMW) [obs: smm1-ending.md §2.4]
 // Beyond SMM1 (owner, 2026-10-30): the backdrop is the course theme's distant view (SMM1's sky for ground, airship and
 // SMM2's own themes), and in co-op Luigi walks a step behind Mario. Not drawn: NSMBU's Yoshi, Toad and Toadette.
-// Positions are course units (16 a block); the view fills the 1280 x 720 layout space.
+// Positions are course units (16 a block); the view fills the 1280 x 720 layout space. Wide view (rescue_set_view): the
+// layout space is the screen's shape at the same scale, so the camera shows more of the stage around Mario (a wider
+// or taller view, still clamped to the stage) and the skies reach the edges.
 #include "rescue.h"
 
 #include <math.h>
@@ -52,6 +54,8 @@ struct Rescue {
     Walker w[2];
     int nw;
     int walk_end;  // the frame Mario reaches x = 384
+    float lw, lh;  // the layout space (1280 x 720; Wide view: the screen's shape, rescue_set_view)
+    float vw, vh;  // the camera's view in course units (384 x 216 at 1280 x 720, more of the stage around it)
 };
 
 static const char *STYLE[4] = {"M1", "M3", "MW", "WU"};
@@ -91,6 +95,7 @@ Rescue *rescue_new(int style, bool peach, const struct hundred_look *look) {
     Rescue *r = calloc(1, sizeof *r);
     r->style = style < 0 || style > 3 ? 0 : style, r->peach = peach;
     r->theme = look ? look->theme : 0;
+    rescue_set_view(r, 1280, 720);
     char name[64];
     snprintf(name, sizeof name, "%s_Object_peach", STYLE[r->style]);
     r->obj = load(name);
@@ -155,16 +160,21 @@ Rescue *rescue_new(int style, bool peach, const struct hundred_look *look) {
     r->walk_end = 30 + (int)ceilf((384 - 1.5f + 32) / 1.5f);
     return r;
 }
-void rescue_free(Rescue *r) { free(r); }  // (the models' textures stay in the texture table)
+void rescue_free(Rescue *r) { free(r); }
+void rescue_set_view(Rescue *r, float lw, float lh) {
+    // (at most the stage: x 0-1152, y 0-432)
+    r->lw = fminf(fmaxf(lw, 1280), 1280 * 1152 / VIEW_W), r->lh = fminf(fmaxf(lh, 720), 720 * 432 / VIEW_H);
+    r->vw = VIEW_W * r->lw / 1280, r->vh = VIEW_H * r->lh / 720;
+}  // (the models' textures stay in the texture table)
 
 int rescue_text_in(const Rescue *r) { return r->walk_end + 30; }
 int rescue_text_out(const Rescue *r) { return rescue_text_in(r) + 300; }
 int rescue_length(const Rescue *r) { return rescue_text_in(r) + 360 + (r->style == 3 && r->peach ? 300 : 120); }
 
 void rescue_balloon_anchor(const Rescue *r, float xy[2]) {
-    (void)r;  // the same point in every style and for Toad: about 40 units above DemoPeach's spot (416, 48), with the
+    // the same point in every style and for Toad: about 40 units above DemoPeach's spot (416, 48), with the
               // camera at its end (Mario at 384) [obs: Cemu, SMB1 and NSMBU captures, balloon box 186-427 high]
-    float camx = fminf(fmaxf(384, VIEW_W / 2), 1152 - VIEW_W / 2), camy = fminf(fmaxf(47, VIEW_H / 2), 432 - VIEW_H / 2);
+    float camx = fminf(fmaxf(384, r->vw / 2), 1152 - r->vw / 2), camy = fminf(fmaxf(47, r->vh / 2), 432 - r->vh / 2);
     xy[0] = (416 - 1.8f - camx) * (1280 / VIEW_W);
     xy[1] = (48 + 39.3f - camy) * (720 / VIEW_H);
 }
@@ -598,12 +608,13 @@ static void draw_sky2d(const Rescue *r, int t, float camx, float camy, LQuads *o
     const LTex *lt = lyt_tex(tex);
     if (!lt) return;
     float k = r->style == 1 ? 239 : 47;
-    float x0 = camx - VIEW_W / 2, y1 = camy + VIEW_H / 2;
+    float x0 = camx - r->vw / 2, y1 = camy + r->vh / 2;
     float u0 = (x0 + k + (float)t / 10) / lt->w, v0 = (495.8f - y1) / lt->h;
-    float du = VIEW_W / lt->w, dv = VIEW_H / lt->h;
+    float du = r->vw / lt->w, dv = r->vh / lt->h;
     LQuad q;
     memset(&q, 0, sizeof q);
-    float P[4][2] = {{-640, 360}, {640, 360}, {-640, -360}, {640, -360}};
+    const float hx = r->lw / 2, hy = r->lh / 2;
+    float P[4][2] = {{-hx, hy}, {hx, hy}, {-hx, -hy}, {hx, -hy}};
     float U[4][2] = {{u0, v0}, {u0 + du, v0}, {u0, v0 + dv}, {u0 + du, v0 + dv}};
     memcpy(q.pos, P, sizeof P), memcpy(q.uv0, U, sizeof U);
     memset(q.col, 255, sizeof q.col);
@@ -631,17 +642,22 @@ static void push_quad(LQuads *out, const LQuad *q) {
     if (out->n == out->cap) out->cap = out->cap ? out->cap * 2 : 256, out->q = realloc(out->q, sizeof(LQuad) * (size_t)out->cap);
     out->q[out->n++] = *q;
 }
-static void band(LQuads *out, float y0, float y1, const int top[4], const int bot[4], int tex, float u0, float u1, float v0, float v1) {
+// y0, y1: rows of SMM1's 1280 x 720 frame, which sits at the foot of a taller view (the ground stays at the bottom,
+// the sky goes on above: rows < 0) and in the middle of a wider one (the band reaches both sides, its texture's scale
+// kept); wt: the texture's wrap up and down (1 repeat, 2 mirror)
+static void band(const Rescue *r, LQuads *out, float y0, float y1, const int top[4], const int bot[4], int tex, float u0,
+                 float u1, float v0, float v1, int wt) {
     LQuad q;
     memset(&q, 0, sizeof q);
-    float P[4][2] = {{-640, 360 - y0}, {640, 360 - y0}, {-640, 360 - y1}, {640, 360 - y1}};
-    float U[4][2] = {{u0, v0}, {u1, v0}, {u0, v1}, {u1, v1}};
+    const float hx = r->lw / 2, foot = -r->lh / 2 + 720, du = (u1 - u0) * (r->lw - 1280) / 2 / 1280;
+    float P[4][2] = {{-hx, foot - y0}, {hx, foot - y0}, {-hx, foot - y1}, {hx, foot - y1}};
+    float U[4][2] = {{u0 - du, v0}, {u1 + du, v0}, {u0 - du, v1}, {u1 + du, v1}};
     memcpy(q.pos, P, sizeof P), memcpy(q.uv0, U, sizeof U);
     lin_col(q.col[0], top[0], top[1], top[2], top[3]), lin_col(q.col[1], top[0], top[1], top[2], top[3]);
     lin_col(q.col[2], bot[0], bot[1], bot[2], bot[3]), lin_col(q.col[3], bot[0], bot[1], bot[2], bot[3]);
     memset(q.white, 255, 4);
     q.tex0 = tex, q.tex1 = -1;
-    q.flags = LQ_LINEAR | LQ_BLEND_NORMAL | 1u << LQ_WRAP_S0 | 1u << LQ_WRAP_T0 | LQ_COMB_NONE << LQ_COMB_C |
+    q.flags = LQ_LINEAR | LQ_BLEND_NORMAL | 1u << LQ_WRAP_S0 | (uint32_t)wt << LQ_WRAP_T0 | LQ_COMB_NONE << LQ_COMB_C |
               LQ_COMB_NONE << LQ_COMB_A;
     push_quad(out, &q);
 }
@@ -660,7 +676,9 @@ static bool draw_theme_wu(const Rescue *r, LQuads *out) {
         if (T[i].theme != r->theme) continue;
         int tex = r->sky ? bfres_texture(r->sky, T[i].tex) : -1;
         if (tex < 0) return false;
-        band(out, 0, 720, T[i].tint, T[i].tint, tex, 0, T[i].us, 0, T[i].vs);
+        band(r, out, 0, 720, T[i].tint, T[i].tint, tex, 0, T[i].us, 0, T[i].vs, 1);
+        float top = 720 - r->lh;  // (a taller view: the picture goes on upwards mirrored, so its top edge has no seam)
+        if (top < 0) band(r, out, top, 0, T[i].tint, T[i].tint, tex, 0, T[i].us, T[i].vs * top / 720, 0, 2);
         return true;
     }
     return false;
@@ -673,16 +691,17 @@ static void draw_sky_wu(const Rescue *r, LQuads *out) {
     // the gradient (screen rows of the 1280 x 720 frame)
     static const int c0[4] = {20, 112, 220, 255}, c1[4] = {13, 156, 236, 255}, c2[4] = {120, 215, 250, 255},
                      c3[4] = {205, 255, 255, 255}, c4[4] = {212, 255, 255, 255};
-    band(out, 0, 150, c0, c1, -1, 0, 1, 0, 1);
-    band(out, 150, 300, c1, c2, -1, 0, 1, 0, 1);
-    band(out, 300, 420, c2, c3, -1, 0, 1, 0, 1);
-    band(out, 420, 720, c3, c4, -1, 0, 1, 0, 1);
+    if (r->lh > 720) band(r, out, 720 - r->lh, 0, c0, c0, -1, 0, 1, 0, 1, 1);  // (above SMM1's frame: its top colour)
+    band(r, out, 0, 150, c0, c1, -1, 0, 1, 0, 1, 1);
+    band(r, out, 150, 300, c1, c2, -1, 0, 1, 0, 1, 1);
+    band(r, out, 300, 420, c2, c3, -1, 0, 1, 0, 1, 1);
+    band(r, out, 420, 720, c3, c4, -1, 0, 1, 0, 1, 1);
     // the cloud bank: white over the gradient, in from row 250, out into the haze by row 470
     int tex = r->sky ? bfres_texture(r->sky, "Hightest_backLong2") : -1;
     if (tex < 0) return;
     static const int w0[4] = {232, 236, 255, 0}, w1[4] = {228, 234, 255, 235}, w2[4] = {214, 236, 255, 0};
-    band(out, 250, 330, w0, w1, tex, 0, 2.5f, 0.05f, 0.35f);
-    band(out, 330, 470, w1, w2, tex, 0, 2.5f, 0.35f, 0.9f);
+    band(r, out, 250, 330, w0, w1, tex, 0, 2.5f, 0.05f, 0.35f, 1);
+    band(r, out, 330, 470, w1, w2, tex, 0, 2.5f, 0.35f, 0.9f, 1);
 }
 
 static int bone_index(const BModel *m, const char *name) {
@@ -765,7 +784,7 @@ static void draw_walker(Rescue *r, Walker *w, int t, float camx, float camy, LQu
 void rescue_draw(Rescue *r, int t, LQuads *out, uint8_t bg[4]) {
     bg[0] = bg[1] = bg[2] = 0, bg[3] = 255;  // what is behind the ground model is [?]: black
     float mx = mario_x(r, t), my = 47;
-    float camx = fminf(fmaxf(mx, VIEW_W / 2), 1152 - VIEW_W / 2), camy = fminf(fmaxf(my, VIEW_H / 2), 432 - VIEW_H / 2);
+    float camx = fminf(fmaxf(mx, r->vw / 2), 1152 - r->vw / 2), camy = fminf(fmaxf(my, r->vh / 2), 432 - r->vh / 2);
     // back to front: the sky, the ground model (z -1000), Peach / Toad, Luigi, Mario
     if (r->style == 3) draw_sky_wu(r, out);
     else draw_sky2d(r, t, camx, camy, out);

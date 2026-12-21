@@ -114,3 +114,7 @@ void ov_hide(Overlay *o);
 
 // black over the whole screen at opacity a (0..1): the flow's fades
 void fade_quad(LQuads *out, float a);
+// the same over a layout space of lw x lh (the ending in Wide view, wider or taller than 1280 x 720)
+void fade_quad_size(LQuads *out, float a, float lw, float lh);
+// black over what of an lw x lh layout space is outside SMM1's 1280 x 720 frame (none at 1280 x 720)
+void black_outside(LQuads *out, float lw, float lh);
