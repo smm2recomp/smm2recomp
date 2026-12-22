@@ -563,7 +563,7 @@ static int service_rows(int service, bool advanced, GameModRow *out, int room) {
 static void course_source_rows(void) {
     GameCourseSource c;
     if (!game_course_source(&c) || c.nchoices <= 0) return;
-    opt_section("100 Mario courses");
+    opt_section("100 Mario courses (experimental)");
     int use = c.use;
     opt_tag("Restart");
     opt_hint(c.hint);

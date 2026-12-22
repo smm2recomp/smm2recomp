@@ -56,7 +56,7 @@ const char *sr_smm1_use_value(int use);
 const char *sr_smm1_feed(int use, const char *feed, char *out, size_t cap);
 // The row's words: its choices, and the hint that says where the courses come from and that the archive has no terms
 #define SR_SMM1_CHOICES {"SMM2 courses", "SMM1 archive", "Mix"}
-#define SR_SMM1_HINT "SMM1 archive: courses from a community archive of SMM1's Course World, which has no published terms."
+#define SR_SMM1_HINT "Experimental. SMM1 archive: courses from a community archive of SMM1's Course World, which has no published terms."
 #define SR_SMM1_DESC                                                                                                   \
     "Where 100 Mario's courses come from. SMM2 courses: as before (your service, the course pack). SMM1 archive: "     \
     "SMM1 courses from Archive Team's 2021 archive of SMM1's Course World, picked by their clear rates in SMM1 and "   \
