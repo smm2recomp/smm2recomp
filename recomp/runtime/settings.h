@@ -15,6 +15,7 @@ enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /
 #define UPSCALE_SHARP UPSCALE_FSR1
 #endif
 enum { AA_OFF = 0, AA_SMAA = 1 };
+enum { RT_DEFAULT, RT_ON, RT_OFF, N_RT };  // (DEFAULT: the runtime picks for this machine, rqueue.c rq_auto)
 // Vulkan's present mode (Video > Frame pacing, #85; not on Apple's platforms, which present through Metal)
 enum { PRESENT_LOW_LATENCY = 0 /* mailbox */, PRESENT_VSYNC = 1 /* FIFO */ };
 // V-Sync on Windows, where mailbox left a hitch every couple of seconds while scrolling (#85, #129); low latency elsewhere
@@ -102,6 +103,8 @@ typedef struct {
     int hearts;          // index into g_heart_colours (0 = Default red)
     char rando_seed[128];  // active randomizer seed (rando/<name>/), empty = vanilla
     bool skip_intro;     // skip the boot logo presentation animations
+    int render_thread;   // RT_*: the render thread (runtime/nvn/rqueue.c rq_on), read once at start-up;
+                         // LARECOMP_RENDER_THREAD = 0 / 1, when set, wins
     int theme;           // THEME_*: the look of the menu (Video tab > Theme)
     bool ahead_fast;     // prepare shaders at full speed (all cores, no waiting for quiet moments): Video > Shaders
 } Settings;

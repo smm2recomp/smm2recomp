@@ -105,6 +105,25 @@ void vk_wait_seq(uint64_t seq) {
 
 uint64_t vk_pending_seq(void) { return submit_seq + 1; }
 
+// (renderer_wait_seq, the fence wait one behind) the last submission with a draw or dispatch whose shaders store to
+// guest memory (STG; gw_note). Readbacks wait where they are made, so these are the GPU's only writes to guest memory
+// still running after a submission.
+static uint64_t guest_write_seq;
+
+// LARECOMP_SYNC_EARLY (renderer_wait_seq): 0 the fence's own submission is waited for, 1 no wait at all (a measuring
+// switch), 2 one fence behind (the default).
+static int sync_early(void) {
+    static int early = -1;
+    if (early < 0) {
+        const char *e = getenv("LARECOMP_SYNC_EARLY");
+        int v = e && *e ? atoi(e) : 2;
+        if (v == 1) LOG("[vk] LARECOMP_SYNC_EARLY=1: fences do not wait for the GPU\n");
+        if (v == 2) LOG("[vk] fences wait for the GPU one fence behind (LARECOMP_SYNC_EARLY=0: off)\n");
+        early = v;
+    }
+    return early;
+}
+
 // ---- the game's GPU timing counters (nvnCommandBufferReportCounter, two per frame)
 // The game times its GPU work with these and drops to 30 fps when frames look slow. They used to get the host clock
 // at translation time, so our command translation counted as GPU time: busy scenes (outdoors, ~400 draws) looked slow
@@ -114,6 +133,11 @@ uint64_t vk_pending_seq(void) { return submit_seq + 1; }
 // clock's terms (offset calibrated at each resolve: a timestamp can't be later than the moment its submission is seen
 // done). LARECOMP_VK_COUNTER=cpu: host clock only; =frozen: one value per presented frame (test); =legacy: the host
 // clock in ns instead of GPU ticks, as before (test: reproduces the locked 30).
+// With the fence wait one behind (sync_early) the game reads a pair before its GPU work is done, and would keep the
+// provisional host values: our translation time as GPU time, the locked 30 again. So in that mode a pair's GPU span
+// is kept host side when its submission is done, and the next end counter translated reports its own start plus that
+// span: the frame before's GPU time, one frame late. The game's memory is not written late (it has read the pair and
+// may have reused the slot).
 #define CQ_MAX 64
 typedef struct { VkQueryPool pool; uint32_t n; uint64_t seq; uint64_t *out[CQ_MAX]; } CounterQ;
 static CounterQ cq[SUBS];
@@ -123,6 +147,9 @@ static int64_t cq_offset;  // host ns - GPU ns (the smallest seen)
 // (x 625 / 384). Writing ns made every GPU time look 1.63x as long.
 static uint64_t ns_to_gpu_ticks(uint64_t ns) { return (uint64_t)((unsigned __int128)ns * 384 / 625); }
 static bool cq_calibrated;
+static uint64_t cq_last_span;      // (one behind) the latest resolved counter pair's GPU span, in Switch GPU ticks
+static const uint64_t *cq_last_out;  // (cq_lock) the counter resolved last and its GPU ticks: a pair may straddle two
+static uint64_t cq_last_ticks;       // submissions
 static int counter_mode = -1;  // 0 cpu, 1 frozen, 2 gpu
 static uint64_t stat_counters_gpu;
 
@@ -214,16 +241,28 @@ static void cq_resolve(int i) {  // (cq_lock held) submission slot i is done: it
             uint64_t gpu = ns_to_gpu_ticks((uint64_t)((int64_t)((double)t[k] * per) + cq_offset));
             if (log) LOG("[counter] seq %llu #%u at %llx host %.3f gpu %.3f ms\n", (unsigned long long)q->seq, k,
                          (unsigned long long)(uintptr_t)q->out[k], q->out[k][1] * 625.0 / 384 / 1e6, gpu * 625.0 / 384 / 1e6);
-            q->out[k][1] = pace_end_counter(k ? q->out[k - 1] : NULL, q->out[k], gpu);
+            if (sync_early() == 2) {  // (kept host side: see above. An end counter is 16 bytes after its start; under 1 s)
+                if (cq_last_out && q->out[k] - cq_last_out == 2 && gpu >= cq_last_ticks && gpu - cq_last_ticks < 614400000ull)
+                    __atomic_store_n(&cq_last_span, gpu - cq_last_ticks, __ATOMIC_RELAXED);
+                cq_last_out = q->out[k], cq_last_ticks = gpu;
+            } else {
+                q->out[k][1] = pace_end_counter(k ? q->out[k - 1] : NULL, q->out[k], gpu);
+            }
         }
         stat_counters_gpu += q->n;
     }
     q->n = 0;
 }
 
-static void cq_resolve_done(uint64_t done) {  // every slot whose submission is done
+static void cq_resolve_done(uint64_t done) {  // every slot whose submission is done, in submission order
     pthread_mutex_lock(&cq_lock);
-    for (int i = 0; i < SUBS; i++) if (cq[i].n && cq[i].seq <= done) cq_resolve(i);
+    for (;;) {
+        int best = -1;
+        for (int i = 0; i < SUBS; i++)
+            if (cq[i].n && cq[i].seq <= done && (best < 0 || cq[i].seq < cq[best].seq)) best = i;
+        if (best < 0) break;
+        cq_resolve(best);
+    }
     pthread_mutex_unlock(&cq_lock);
 }
 
@@ -470,13 +509,48 @@ uint64_t renderer_fence_seq(void) {
     return q;
 }
 
+// nvnSyncWait. The game submits a frame and waits on its fence before it builds the next one, so a frame costs its
+// CPU time and its GPU time one after the other. Here the GPU is waited for only up to the fence waited for before
+// this one (one fence a frame: the frame before): the game builds frame N+1 while the GPU draws frame N, at most one
+// frame ahead, as a double-buffered console game is. What the GPU writes to guest memory is not late for the game:
+// readbacks are finished where they are recorded, and a submission since then whose draws or dispatches store
+// to guest memory (guest_write_seq) is still waited for. What the GPU reads of guest memory when it runs (vertex and
+// index data bound in place - most draws use the vertex cache's copies, made at submission -, storage buffers) the
+// game may now write a frame early: nothing here guards that. Constant buffers read in place (gw_ubo_direct) are
+// guarded: their submission is waited for too.
+// LARECOMP_SYNC_EARLY=0: the fence's own submission is waited for, as before; =1 (a measuring switch): the GPU is not
+// waited for at all (wrong pictures possible); =2: one fence behind, the default.
+// While the GPU still runs the submission waited for, the thread's emulated core is free (on the console a fence wait
+// is a kernel wait); a fence already passed keeps the core (no hand-over for nothing).
+// LARECOMP_SYNC_KEEPS_CORE=1: the core is held, as before.
 void renderer_wait_seq(uint64_t seq) {
     if (!seq) return;
+    static int keep = -1;
+    if (keep < 0) keep = getenv("LARECOMP_SYNC_KEEPS_CORE") != NULL;
+    int early = sync_early();
+    if (early == 1) return;
+    static uint64_t cur, prev;  // (seq_lock) the newest fence waited for, and the one before it
+    bool behind = false;
     pthread_mutex_lock(&seq_lock);
     uint64_t s = submit_seq;
+    if (early == 2 && seq <= s) {  // (a fence not submitted yet is another thread's, not a frame's: waited for as before)
+        if (seq > cur) prev = cur, cur = seq;
+        uint64_t target = seq < prev ? seq : prev, w = __atomic_load_n(&guest_write_seq, __ATOMIC_RELAXED);
+        if (w > target) target = w < seq ? w : seq;
+        behind = target < seq;
+        seq = target;
+    }
     pthread_mutex_unlock(&seq_lock);
-    wait_why = seq > s ? "SyncWait (fence not submitted yet)" : "SyncWait";
-    vk_wait_seq(seq > s ? s : seq);  // not submitted yet (other thread): everything submitted so far
+    if (!seq) return;  // (the first fence: nothing before it)
+    wait_why = seq > s ? "SyncWait (fence not submitted yet)" : behind ? "SyncWait (one behind)" : "SyncWait";
+    if (seq > s) seq = s;  // not submitted yet (other thread): everything submitted so far
+    bool free_core = !keep && vk_completed_seq() < seq;
+    if (free_core) kernel_host_wait_begin();
+    vk_wait_seq(seq);
+    if (free_core) kernel_host_wait_end();
+    // (one behind: the game reads its timing counters now - every pair whose submission is done by now, not only up to
+    // the fence waited for)
+    if (early == 2) cq_resolve_done(vk_completed_seq());
 }
 
 VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
@@ -3001,6 +3075,7 @@ static bool gw_add(uint64_t lo, uint64_t hi) {  // false: no room
 // A shader of this stage that stores to global memory was recorded. True: everything it may write is in the set.
 static bool gw_note(int stage) {
     gw_dirty = true;
+    __atomic_store_n(&guest_write_seq, vk_pending_seq(), __ATOMIC_RELAXED);  // (renderer_wait_seq: the game reads the results after its fence)
     bool ok = true;
     int n = 0;
     for (int i = 0; i < 16 && ok; i++) {
@@ -3019,6 +3094,9 @@ static bool gw_ubo_direct_ok(uint64_t addr, uint64_t size) {
 static bool gw_ubo_direct(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *out) {
     if (!ngw || !gw_ubo_direct_ok(addr, size)) return false;
     gpu_read_mark(addr, size);  // (read when the submission runs: commands applied on the CPU must not write under it)
+    // (renderer_wait_seq, one behind: the game may write these again once its fence is done, so this submission is
+    // waited for as one that stores is)
+    __atomic_store_n(&guest_write_seq, vk_pending_seq(), __ATOMIC_RELAXED);
     uint64_t max = g_vk.props.limits.maxUniformBufferRange;  // (as ubo_span)
     *out = (VkDescriptorBufferInfo){gmem_buf, addr - HEAP_BASE, size > max ? max : size};  // (not the vertex cache's copy)
     return true;
@@ -4998,6 +5076,10 @@ static void exec_list(uint64_t handle, int depth) {
             out[0] = 0;
             out[1] = mode == 1 ? frame_ts : mode == 3 ? SDL_GetTicksNS() : ns_to_gpu_ticks(plat_now_ns());  // (3 legacy: ns, the old bug)
             static uint64_t *prev_out;  // (frame pacing: the pair's start)
+            // (one behind) the game reads this pair before its GPU work is done: the end counter reports the latest
+            // completed pair's GPU span after this pair's start (the frame before, as a frame-late measurement)
+            if (mode == 2 && sync_early() == 2 && prev_out && out - prev_out == 2)
+                out[1] = prev_out[1] + __atomic_load_n(&cq_last_span, __ATOMIC_RELAXED);
             if (mode == 0 || mode == 2) out[1] = pace_end_counter(prev_out, out, out[1]);
             prev_out = out;
             {   // (test) LARECOMP_TEST_COUNTER_DELAY_MS=<ms>: stall the host after a frame's first counter - a slow CPU

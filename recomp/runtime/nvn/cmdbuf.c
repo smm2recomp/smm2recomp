@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "nvn.h"
+#include "rqueue.h"
 
 static NvnCmdBuf *cb_of(uint64_t guest) { return HOST(NvnCmdBuf, guest); }
 
@@ -57,34 +58,61 @@ typedef struct ListInfo {
 #define LOOKBACK 16  // pages before a range checked for lists reaching into it (lists over 1 MB: rare)
 static ListInfo *list_buckets[LIST_BUCKETS];  // by 64 KB page of start
 #define NGRAVE (1 << 16)
-static struct { uint8_t *mem; uint64_t at; } graveyard[NGRAVE];
-static uint64_t grave_head, grave_tail, list_clock;
+static struct { uint8_t *mem; uint64_t at, item; } graveyard[NGRAVE];
+static uint64_t grave_head, grave_tail, grave_stamp, list_clock;
 static pthread_mutex_t list_lock = PTHREAD_MUTEX_INITIALIZER;
 #define GRAVE_DELAY 20000  // lists recorded after one is retired before it is freed
 
 static unsigned bucket(uint64_t page) { return (unsigned)(page * 0x9E3779B1u) & (LIST_BUCKETS - 1); }
 
-// (list_lock held)
+// A retired list may still be queued on the render thread, or running there, when its count has run out: it is then
+// stamped with the last item queued (+ 1: 0 is not stamped) and freed once the render thread has run that many.
+static bool list_ran(uint64_t item) { return item && item - 1 <= rq_done_item(); }
+
+// (list_lock held; let go while a full ring waits for the render thread, which may still run the oldest list)
 static void bury(uint8_t *mem) {
-    if (grave_head - grave_tail == NGRAVE) free(graveyard[grave_tail++ % NGRAVE].mem);
+    while (grave_head - grave_tail == NGRAVE) {
+        uint64_t *stamp = &graveyard[grave_tail % NGRAVE].item;
+        if (!*stamp) *stamp = rq_last_item() + 1;
+        uint64_t item = *stamp;
+        if (list_ran(item)) {
+            free(graveyard[grave_tail++ % NGRAVE].mem);
+        } else {
+            pthread_mutex_unlock(&list_lock);
+            rq_wait_item(item - 1);
+            pthread_mutex_lock(&list_lock);
+        }
+    }
     graveyard[grave_head % NGRAVE].mem = mem;
+    graveyard[grave_head % NGRAVE].item = 0;
     graveyard[grave_head++ % NGRAVE].at = list_clock;
 }
 static void retire_overlapping(uint64_t start, uint64_t end) {
     uint64_t first = start >> PAGE_SHIFT_L, last = (end - 1) >> PAGE_SHIFT_L;
     first = first > LOOKBACK ? first - LOOKBACK : 0;
+    ListInfo *gone = NULL;  // (buried after the walk: bury may let list_lock go, and the buckets change)
     for (uint64_t page = first; page <= last; page++)
         for (ListInfo **pp = &list_buckets[bucket(page)]; *pp;) {
             ListInfo *l = *pp;
             if ((l->start >> PAGE_SHIFT_L) == page && l->start < end && start < l->end) {
                 *pp = l->next;
-                bury(l->mem);
-                free(l);
+                l->next = gone, gone = l;
             } else {
                 pp = &l->next;
             }
         }
-    while (grave_tail < grave_head && list_clock - graveyard[grave_tail % NGRAVE].at > GRAVE_DELAY)
+    while (gone) {
+        ListInfo *l = gone;
+        gone = l->next;
+        bury(l->mem);
+        free(l);
+    }
+    if (grave_stamp < grave_tail) grave_stamp = grave_tail;
+    while (grave_stamp < grave_head && list_clock - graveyard[grave_stamp % NGRAVE].at > GRAVE_DELAY) {
+        uint64_t *stamp = &graveyard[grave_stamp++ % NGRAVE].item;
+        if (!*stamp) *stamp = rq_last_item() + 1;
+    }
+    while (grave_tail < grave_stamp && list_ran(graveyard[grave_tail % NGRAVE].item))
         free(graveyard[grave_tail++ % NGRAVE].mem);
 }
 
@@ -543,6 +571,9 @@ NVN(nvnCommandBufferFenceSync) {
     // work executes at submit time, so the sync is satisfied once this list has run
     Snap s = snap(c);
     record(c, CMD_FENCE_SYNC, 0, &s);
+    extern void nvn_sync_recorded(uint64_t guest);  // (objects.c: the render queue's fence bookkeeping)
+    if (A(1)) nvn_sync_recorded(A(1));
+    { extern void nvn_sync_trace(const char *what, uint64_t sync, uint64_t a, uint64_t b); nvn_sync_trace("fence recorded (command buffer)", A(1), A(0), 0); }
 }
 PLAIN(nvnCommandBufferWaitSync, CMD_WAIT_SYNC)
 PLAIN(nvnCommandBufferBarrier, CMD_BARRIER)

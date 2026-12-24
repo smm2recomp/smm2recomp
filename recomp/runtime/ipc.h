@@ -42,6 +42,8 @@ struct Service {
     void *state;
     int refs;                      // sessions + domain slots holding it
     void (*on_close)(Service *s);  // optional: the last of them closed (stop threads, free state)
+    bool off_core;                 // its requests are answered with the caller's emulated core free (kernel.c: the
+                                   // file system's objects)
 };
 
 typedef struct Domain {
