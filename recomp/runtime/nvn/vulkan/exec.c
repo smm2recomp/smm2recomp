@@ -57,6 +57,9 @@ static Sub subs[SUBS];
 static int cur_sub;
 static void ss_forget(void);
 static uint64_t submit_seq;  // last submitted
+static int ngw;                  // (the storing shaders' set, below: gw_note)
+static uint32_t gw_chunk_draws;  // draws and dispatches recorded since the last submission
+static bool gw_dirty;             // a storing shader was recorded since the GPU last finished everything (renderer_flush)
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool in_pass;
 
@@ -409,6 +412,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     cur_sub = (cur_sub + 1) % SUBS;
     stat_flushes++;
     cum_submits++;
+    gw_chunk_draws = 0;
     ring_retire();
     vk_collect_dead();
 }
@@ -421,6 +425,7 @@ void renderer_flush(void) {
     if (!wait_why) wait_why = "flush";
     vk_wait_seq(submit_seq);
     gpu_read_clear();
+    gw_dirty = false;  // (every store recorded so far has run)
 }
 
 // Guest memory the GPU reads when it runs, not when we record (renderer.m has the same): vertex and index data bound
@@ -1095,11 +1100,21 @@ static void pass_note_target(PassNote *p, int i, NvnTexture *t, const NvnTexture
     snprintf(p->t[i].label, sizeof p->t[i].label, "%s", t ? t->label : "");
 }
 
+static void gw_tex_read(const NvnTexture *t);
 static void begin_pass(void) {
     if (in_pass && !st.rt_dirty) return;
     int new_shape = 0;  // (a shape logged just now: said again once the driver took it, #60)
     vk_end_pass();
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each pass its own submission)
+    // Storing dispatches are not flushed (gw_note), so a command list would reach the GPU only at its end, the GPU idle
+    // while it is translated. A submission at a pass boundary every 300 draws and dispatches lets the GPU work on the
+    // frame meanwhile. Until the first storing
+    // shader of the boot (the set is never emptied before a reboot) the submissions stay as they were.
+    if (ngw && gw_chunk_draws >= 300) renderer_submit();
+    // (a target's first use uploads what its memory holds, below: from the set, after the GPU is done)
+    for (int i = 0; ngw && i < st.rt.ncolor; i++)
+        if (st.rt.color[i] && !renderer_is_gpu_owned(st.rt.color[i])) gw_tex_read(st.rt.color[i]);
+    if (ngw && st.rt.depth && !renderer_is_gpu_owned(st.rt.depth)) gw_tex_read(st.rt.depth);
     st.rt_dirty = false;
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);  // passes, copies and dispatches see each other's results
@@ -2390,6 +2405,7 @@ static VkDescriptorBufferInfo ubo_span(VkSpan s, uint64_t size) {
 // (a patched copy of the vertex stage's uniform buffer 0 to bind instead of the guest's: widescreen_box_ui)
 static const void *g_vs_ub0_patch;
 static uint64_t g_vs_ub0_patch_size;
+static bool gw_ubo_direct(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *out);
 static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz) {
     static const uint8_t zeros[0x10000];
     if (k == 0) {
@@ -2441,6 +2457,8 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
         memcpy(u, (const void *)(uintptr_t)r.addr, size);
         if (widescreen_patch_ubo(g_cur_vs_hash, g_cur_fs_hash, stage, idx, u, size)) return ubo_span(vk_transient_copy(u, size, 256), size);
     }
+    VkDescriptorBufferInfo direct;
+    if (gw_ubo_direct(r.addr, size, &direct)) return direct;  // (written by a storing shader: read in place, see gw_note)
     // snapshot: later CPU writes must not leak in. Shared by the draws of one submission binding the same range:
     // within a command list nothing writes guest memory (no inline UpdateUniformBuffer: that writes through below
     // and drops the shared copies).
@@ -2478,6 +2496,7 @@ static bool gmem_import(uint64_t size) {
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &eb, .size = size,
                              .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |  // (constant buffers a storing shader wrote: gw_ubo_direct)
                                       (g_vk.bda ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0)};
     VkBuffer buf;
     if (vkCreateBuffer(g_vk.dev, &bi, NULL, &buf) != VK_SUCCESS) { vkFreeMemory(g_vk.dev, mem, NULL); return false; }
@@ -2889,18 +2908,209 @@ void vc_flush(void) {
 // device-local cache above, else read in place - no per-draw copy, no index scan for the copy size. The game fences its
 // CPU writes as on the Switch. Falls back to copies outside the heap or without the import; LARECOMP_VK_COPY_VERTICES=1
 // forces copies.
-static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
+static bool guest_direct_ok(uint64_t addr, uint64_t size) {  // (whether, without binding anything: gw_check asks too)
     static int copy = -1;
     if (copy < 0) copy = getenv("LARECOMP_VK_COPY_VERTICES") != NULL;
     if (copy || addr < HEAP_BASE) return false;
     if (addr + size > HEAP_BASE + gmem_size && kernel_heap_size() != gmem_tried) { gmem_tried = kernel_heap_size(); gmem_info(); }
     if (!gmem_buf || addr + size > HEAP_BASE + gmem_size) return false;
-    if (addr - HEAP_BASE + size > gmem_direct_limit()) return false;
+    return addr - HEAP_BASE + size <= gmem_direct_limit();
+}
+static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
+    if (!guest_direct_ok(addr, size)) return false;
     gpu_read_mark(addr, size);  // (read when the submission runs: see gpu_read_mark)
     if (vcache_lookup(addr, size, buf, off)) return true;
     *buf = gmem_buf;
     *off = addr - HEAP_BASE;
     return true;
+}
+
+// ---- shaders that store to global memory, and the CPU's copies of guest memory
+// (from SavageWindRecomp runtime/nvn/vulkan/exec.c at 3e03b41: the design 6639-6652, gw_find / gw_overlaps / gw_add /
+// gw_note 6654-6757, gw_ubo_direct 6758-6766 and its call 5921, gw_ubo_copied / gw_check 6838-6904, the reset 7813;
+// since moved to runtime/nvn/vulkan/exec_memory.c 888-1150, as of a1dbf05.)
+// A shader with STG writes guest memory (the imported heap) on the GPU, while this thread goes on copying guest memory
+// for later draws and dispatches (constant buffers; vertices and indices outside the heap). Every storing compute
+// dispatch was therefore followed by a flush - the GPU finished everything recorded so far before anything else was
+// copied (SMM2's scene lighting is computed this way, see dispatch_compute) - and each flush waits for the draws
+// recorded before it, the CPU and the GPU taking turns.
+// Now the memory such a shader may write - its storage buffers - goes into a set of ranges (they come back frame after
+// frame). A constant buffer in it is read in place from the imported heap, as the console's GPU reads it (after the
+// shader: each pass starts with a full barrier), not copied. Any other read of memory in the set at record time -
+// vertices or indices that are copied or scanned, a constant buffer that can't be bound in place, texture memory
+// uploaded from it, counters read from it, a draw stage's storage buffers copied for it (gfx_gmap), the vertex
+// constants draw_ hands to the game's hooks - first waits for the GPU to finish what was recorded (gw_check,
+// gw_cpu_read). A storing compute dispatch without storage buffers (it writes through other pointers), or a full set,
+// is followed by the flush as before. A draw whose vertex or fragment shader stores adds its storage buffers to the
+// set the same way (gw_note), and so turns this on too.
+// What the game's own code reads back it waits a fence for, as on the console: nvnSyncWait waits for the fence's
+// submission (objects.c), which holds the dispatch or comes after it.
+// Here the set is kept without SavageWind's block bitmap (its cpuopts bit 128) and gw_check without its memo by
+// binding generation (there is no ubuf_gen / vbuf_gen here): the bounds and the memo of gw_overlaps answer first.
+#define GW_MAX 4096
+static struct { uint64_t lo, hi; } gw[GW_MAX];  // sorted, disjoint, not touching
+static uint64_t gw_lo = ~0ull, gw_hi;  // (bounds of the set: most reads are nowhere near it)
+static uint32_t gw_gen = 1;
+
+static int gw_find(uint64_t addr) {  // the first range ending after addr
+    int a = 0, b = ngw;
+    while (a < b) {
+        int m = (a + b) / 2;
+        if (gw[m].hi <= addr) a = m + 1; else b = m;
+    }
+    return a;
+}
+
+// The set changes rarely while the same buffers are looked up every frame: answers are kept by range, until the set
+// changes (gw_gen).
+static bool gw_overlaps(uint64_t lo, uint64_t hi) {
+    if (!ngw || hi <= gw_lo || lo >= gw_hi) return false;
+    static struct { uint64_t lo, hi; uint32_t gen; bool r; } memo[1024];
+    uint32_t k = (uint32_t)(((lo >> 6) ^ (hi >> 4)) * 0x9E3779B1u) >> 22;
+    if (memo[k].gen == gw_gen && memo[k].lo == lo && memo[k].hi == hi) return memo[k].r;
+    int i = gw_find(lo);
+    bool r = i < ngw && gw[i].lo < hi;
+    memo[k].lo = lo, memo[k].hi = hi, memo[k].gen = gw_gen, memo[k].r = r;
+    return r;
+}
+
+static bool gw_add(uint64_t lo, uint64_t hi) {  // false: no room
+    int i = gw_find(lo);
+    if (i < ngw && gw[i].lo <= lo && hi <= gw[i].hi) return true;  // (already in)
+    gw_gen++;
+    if (i > 0 && gw[i - 1].hi == lo) i--;  // (touching on the left: merge)
+    int j = i;
+    while (j < ngw && gw[j].lo <= hi) j++;  // [i, j): overlapping or touching
+    if (j == i && ngw == GW_MAX) return false;
+    if (j > i) {
+        if (gw[i].lo < lo) lo = gw[i].lo;
+        if (gw[j - 1].hi > hi) hi = gw[j - 1].hi;
+        memmove(&gw[i + 1], &gw[j], (ngw - j) * sizeof gw[0]);
+        ngw -= j - i - 1;
+    } else {
+        memmove(&gw[i + 1], &gw[i], (ngw - i) * sizeof gw[0]);
+        ngw++;
+    }
+    gw[i].lo = lo;
+    gw[i].hi = hi;
+    if (lo < gw_lo) gw_lo = lo;
+    if (hi > gw_hi) gw_hi = hi;
+    return true;
+}
+
+// A shader of this stage that stores to global memory was recorded. True: everything it may write is in the set.
+static bool gw_note(int stage) {
+    gw_dirty = true;
+    bool ok = true;
+    int n = 0;
+    for (int i = 0; i < 16 && ok; i++) {
+        Range r = st.sbuf[stage][i];
+        if (!r.addr || !r.size) continue;
+        ok = gw_add(r.addr, r.addr + r.size);
+        n++;
+    }
+    return ok && n;
+}
+
+// Whether a constant buffer is bound in place: in the set, in the heap import, aligned for a uniform buffer descriptor.
+static bool gw_ubo_direct_ok(uint64_t addr, uint64_t size) {
+    return gw_overlaps(addr, addr + size) && addr % g_vk.props.limits.minUniformBufferOffsetAlignment == 0 && guest_direct_ok(addr, size);
+}
+static bool gw_ubo_direct(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *out) {
+    if (!ngw || !gw_ubo_direct_ok(addr, size)) return false;
+    gpu_read_mark(addr, size);  // (read when the submission runs: commands applied on the CPU must not write under it)
+    uint64_t max = g_vk.props.limits.maxUniformBufferRange;  // (as ubo_span)
+    *out = (VkDescriptorBufferInfo){gmem_buf, addr - HEAP_BASE, size > max ? max : size};  // (not the vertex cache's copy)
+    return true;
+}
+
+// The GPU finishes what was recorded, before memory in the set is read here. Not when no storing shader was recorded
+// since the last flush: the set lasts the boot, so memory in it is read long after its last store ran, and the wait
+// would be for nothing - once per draw that copies from it (SavageWind waits there too; a difference in cost only).
+static void gw_wait(void) {
+    if (!gw_dirty) return;
+    wait_why = "storing shader results";
+    renderer_flush();
+    guest_copy_flush();  // (the list's shared copies may hold what was there before)
+}
+
+// Outside draws and dispatches (no pass or command buffer held by the caller): a read of guest memory at record time.
+static void gw_cpu_read(uint64_t addr, uint64_t size) {
+    if (ngw && size && gw_overlaps(addr, addr + size)) gw_wait();
+}
+
+// A texture's memory, read on the CPU when it is uploaded (textures.c upload_texture: hashed, deswizzled).
+static bool gw_tex_overlaps(const NvnTexture *t) {
+    return t && t->addr && gw_overlaps(t->addr, t->addr + nvn_texture_storage_size(t));
+}
+static void gw_tex_read(const NvnTexture *t) {  // (outside draws and dispatches, as gw_cpu_read)
+    if (ngw && gw_tex_overlaps(t)) gw_wait();
+}
+
+// What a stage reads at record time from the set: a constant buffer that would be copied, the memory of a texture it
+// samples (uploaded from there when its descriptor is made, inside the pass: so asked here, before it), its storage
+// buffers where they are copied per draw.
+static bool gw_stage_copies(int stage, const ShaderInfo *si) {
+    for (uint32_t m = si->cbuf_mask >> 3; m; m &= m - 1) {  // (cbuf k is bound slot k - 3)
+        int i = __builtin_ctz(m);
+        if (i >= 18) break;
+        Range r = st.ubuf[stage][i];
+        uint64_t size = r.size ? (r.size > 0x10000 ? 0x10000 : r.size) : 0x10000;
+        if (size < 16) size = 16;  // (as cbuf_info)
+        if (r.addr && gw_overlaps(r.addr, r.addr + size) && !gw_ubo_direct_ok(r.addr, size)) return true;
+    }
+    for (int i = 0; i < si->ntex; i++)
+        if (gw_tex_overlaps(shader_texture_object(stage, (ShaderTexture *)&si->tex[i]))) return true;
+    if (stage != 5 && si->uses_gmem_map)  // (gfx_gmap copies them)
+        for (int i = 0; i < 16; i++) {
+            Range r = st.sbuf[stage][i];
+            if (r.addr && r.size && gw_overlaps(r.addr, r.addr + r.size)) return true;
+        }
+    return false;
+}
+
+// Before a draw's or dispatch's copies (and before its pass begins): reads of memory in the set wait for the GPU.
+// si[stage]: the shaders (NULL: none). vertices: a draw (its vertex streams, and the reads draw_ makes itself).
+// iaddr: the index data (0: not indexed), itype its type (0: 8-bit, widened here), count how many.
+static void gw_check(const ShaderInfo *const si[6], bool vertices, uint64_t iaddr, uint32_t itype, uint64_t count, bool native) {
+    if (!ngw) return;
+    bool wait = false;
+    for (int s = 0; s < 6 && !wait; s++)
+        if (si[s]) wait = gw_stage_copies(s, si[s]);
+    bool copied = false;  // a bound stream is copied: draw_ then scans the indices for the copy's size
+    if (vertices && !wait) {
+        for (int i = 0; i < 16 && !wait; i++) {
+            Range v = st.vbuf[i];
+            if (!v.addr) continue;
+            bool direct = v.size && guest_direct_ok(v.addr, v.size);  // (as draw_: no size is a copy)
+            copied |= !direct;
+            // (no size: draw_ copies up to the largest index, unbounded here - any overlap with the set waits)
+            if (!direct && gw_overlaps(v.addr, v.size ? v.addr + v.size : gw_hi)) wait = true;
+        }
+        // (draw_'s own reads: the fragment constants of a full-screen fill into the window image; a tinted draw's vertex
+        // constants, handed to the game's tint hook)
+        Range f0 = st.ubuf[1][0];
+        if (!wait && si[1] && !si[1]->ntex && f0.addr && f0.size >= 12 && gw_overlaps(f0.addr, f0.addr + 12) && st.rt.ncolor && st.rt.color[0] &&
+            renderer_texture_presented(st.rt.color[0]))
+            wait = true;
+        for (int u = 0; u < 4 && !wait && si[1] && si[1]->uses_tint; u++) {
+            Range t = st.ubuf[0][u];
+            if (t.addr && t.size && gw_overlaps(t.addr, t.addr + t.size)) wait = true;
+        }
+        // (vertex constants draw_ hands to the game's hooks: 0 - widescreen_box_ui / _sample, 1 -
+        // widescreen_patch_ubo, 5 - widescreen_scene_ubo; SMM2's native_view.c reads 0 and 1 on the CPU)
+        static const int nv_cb[3] = {0, 1, 5};
+        for (int k = 0; k < 3 && !wait; k++) {
+            Range c = st.ubuf[0][nv_cb[k]];
+            uint64_t n = c.size ? (c.size > 0x1000 ? 0x1000 : c.size) : 0x1000;
+            if (c.addr && gw_overlaps(c.addr, c.addr + n)) wait = true;
+        }
+    }
+    if (iaddr && !wait && gw_overlaps(iaddr, iaddr + count * 4)) {  // (4 bytes an index: no less than any type's)
+        uint32_t isz = itype == 1 ? 2 : 4;
+        wait = !native || itype == 0 || iaddr % isz || copied || !guest_direct_ok(iaddr, count * isz);
+    }
+    if (wait) gw_wait();
 }
 
 static int g_cs_n;  // (compute program table below)
@@ -2915,6 +3125,12 @@ void vk_exec_reset(void) {
     memset(pipe_tab, 0, sizeof pipe_tab);
     g_cs_n = 0;
     gcopy_gen++;
+    ngw = 0;  // (the storing shaders' ranges: addresses of the old boot)
+    gw_dirty = false;  // (the GPU is idle here)
+    gw_chunk_draws = 0;
+    gw_gen++;
+    gw_lo = ~0ull;
+    gw_hi = 0;
     if (gmem_buf) {
         vkDestroyBuffer(g_vk.dev, gmem_buf, NULL);
         vkFreeMemory(g_vk.dev, gmem_mem, NULL);
@@ -3128,6 +3344,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? strtoull(e, NULL, 16) : 0; }
         if (skip && st.program->stages[5].code_addr == skip) SKIP_DRAW();
     }
+    gw_check((const ShaderInfo *const[6]){NULL, NULL, NULL, NULL, NULL, cp->si}, false, 0, 0, 0, true);
     if (cp->si->uses_gmem && ENV("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
         static int seen_n[16];
@@ -3164,13 +3381,16 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     if (cp->si->uses_gmem_map && cp->si->uses_gmem_store) gfast_finish(cb);
     if (cp->si->uses_gmem_store) vc_mark_sbufs(5);
     stat_dispatches++;
+    gw_chunk_draws++;
     // What the dispatch writes to guest memory is read by later draws as uniform buffers, which are copied from guest
     // memory when they are recorded - before the GPU has run the dispatch. Finishing the GPU work here puts the
     // results in guest memory first (SMM2 computes its scene lighting this way: without it the lights were zero and
     // every frame black; renderer.m does the same). RECOMP_NO_COMPUTE_FLUSH=1: off.
     static int no_flush = -1;
     if (no_flush < 0) no_flush = getenv("RECOMP_NO_COMPUTE_FLUSH") != NULL;
-    if (!no_flush && cp->si->uses_gmem_store) { wait_why = "compute results"; renderer_flush(); }
+    // Its storage buffers go into the set (gw_note) instead: constant buffers in them are read in place, other reads of
+    // them at record time wait then. Without storage buffers, or with the set full: the flush.
+    if (!no_flush && cp->si->uses_gmem_store && !gw_note(5)) { wait_why = "compute results"; renderer_flush(); }
 }
 
 // ================================================================== draws
@@ -3328,6 +3548,13 @@ static void draw_(CmdRec *r, bool indexed) {
     Prog *pr = get_program(st.program, &vkey, &fkey);
     if (shader_mode() == SHADERS_PREFETCH) g_prefetch.unforeseen += g_prog_creates - made;
     if (!prog_ready(pr)) SKIP_DRAW();
+    {   // (before anything of this draw is read or recorded: its wait submits what came before)
+        uint32_t mode0 = (uint32_t)r->x[0];
+        VkPrimitiveTopology topo0;
+        uint8_t cls0;
+        gw_check((const ShaderInfo *const[6]){pr->vi, pr->fi, pr->gi, NULL, NULL, NULL}, true, indexed ? r->x[3] : 0, indexed ? (uint32_t)r->x[1] : 0,
+                 indexed ? r->x[2] : 0, ngw ? topology(mode0, &topo0, &cls0) : true);
+    }
     g_mirror_w = 0;
     {   // mirror mode (runtime/hle/mirror.c; as renderer.m): the scene's composite into the window image is mirrored
         extern bool mirror_draw(bool composite);
@@ -3681,8 +3908,8 @@ static void draw_(CmdRec *r, bool indexed) {
     VkDescriptorSet sets[3] = {vset, fset, VK_NULL_HANDLE};
     if (pr->gi) sets[2] = stage_set(pr, pr->set_layout[2], 2, 2, pr->gi, NULL, NULL, 0, 0, 0, NULL);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 0, pr->gi ? 3 : 2, sets, 0, NULL);  // (always new sets)
-    if (pr->vi->uses_gmem_store) vc_mark_sbufs(0);
-    if (pr->fi->uses_gmem_store) vc_mark_sbufs(1);
+    if (pr->vi->uses_gmem_store) { vc_mark_sbufs(0); gw_note(0); }  // (later copies of what it writes wait for the GPU)
+    if (pr->fi->uses_gmem_store) { vc_mark_sbufs(1); gw_note(1); }
 
     uint64_t prof_t2_ = prof ? SDL_GetTicksNS() : 0;
     // ---- indices (copied; the largest index bounds the vertex data copied below)
@@ -3823,6 +4050,7 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     stat_draws++;
     cum_draws++;
+    gw_chunk_draws++;
     // LARECOMP_DEBUG_PROBE_DRAWS=1 | <fs hex>: with the probe, the debug frame's draws into several targets (or with that
     // fragment shader) end their pass, so each one's result is probed
     static int probe_draws = -1;
@@ -3931,6 +4159,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     uint64_t row, img;
     copy_region_dims(t, dst, &fi, rg, &level, &row, &img);
     if (!fi || !fi->bpb) return;
+    gw_tex_read(t);
     TexBackend *b = vk_tex(t, false);  // prior CPU contents uploaded first
     renderer_mark_gpu_owned(t);
     if (b->aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) return;
@@ -3943,6 +4172,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     uint32_t hb = ((uint32_t)rg[4] + fi->bh - 1) / fi->bh, wb = ((uint32_t)rg[3] + fi->bw - 1) / fi->bw;
     uint32_t out_bpb = fi->bpb == 3 ? 4 : fi->bpb;
     uint32_t nz = (uint32_t)rg[5];
+    if (nz && hb) gw_cpu_read(src, (uint64_t)(nz - 1) * img + (uint64_t)(hb - 1) * row + (uint64_t)wb * fi->bpb);  // (its rows are copied below)
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
     uint64_t out_row = (uint64_t)wb * out_bpb;
@@ -3973,6 +4203,7 @@ static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     uint64_t row, img;
     copy_region_dims(t, src, &fi, rg, &level, &row, &img);
     if (!fi || !fi->bpb || fi->bpb == 3 || row % fi->bpb) return;
+    gw_tex_read(t);
     TexBackend *b = vk_tex(t, false);
     float tsx, tsy;
     renderer_texture_scale(t, &tsx, &tsy);
@@ -4016,6 +4247,8 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     if (!st_ || !dt) return;
     vk_end_pass();
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
+    gw_tex_read(st_);
+    gw_tex_read(dt);
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
     dl_note("copy texture %ux%u f%#x -> %ux%u f%#x (%p -> %p)", st_->width, st_->height, st_->format, dt->width, dt->height,
             dt->format, (void *)st_, (void *)dt);
@@ -4635,6 +4868,7 @@ static void exec_list(uint64_t handle, int depth) {
         }
         case CMD_SET_RENDER_ENABLE:  // (runtime/nvn/cmdbuf.c; as renderer.m)
             if (r->x[2]) {  // conditional: the counters at x1 and x1 + 16 (mode 0: render if equal, 1: if different)
+                if (r->x[1]) gw_cpu_read(r->x[1], 24);
                 const uint64_t *q = (const uint64_t *)(uintptr_t)r->x[1];
                 bool eq = q ? q[0] == q[2] : true;
                 st.render_off = r->x[0] == 0 ? !eq : eq;

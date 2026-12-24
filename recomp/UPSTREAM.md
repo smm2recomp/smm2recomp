@@ -8,6 +8,7 @@ reorganised toward a shared runtime plus per-game glue. Ideas (and, where noted,
 |---|---|---|---|
 | LAS Recomp | https://github.com/peiikai/LASRecomp | `e9245915d84df3b43a8502fbc7cf5f2292335c20` (main, 2026-10) | MIT, `LICENSE-LASRecomp` |
 | SuperMarioWonderRecomp ("SwitchGamesRecomp") | https://github.com/BelmanteGu/SuperMarioWonderRecomp | `010ed7a596a621c15d3a8dfa5795ca8c3668b066` (main, 2026-10) | MIT; no files taken yet (layout ideas only) |
+| SavageWindRecomp | https://github.com/Revivedx/SavageWindRecomp | `3e03b41cfdba1634310fdbee4dfc4e6a626b49f8` (main, 2026-12) | MIT, `LICENSE-SavageWindRecomp`; the Vulkan backend's tracking of what storing shaders write (`runtime/nvn/vulkan/exec.c`, `gw_*`) |
 
 Third-party code that came with the LAS fork keeps its own license: `third_party/imgui` (MIT, trimmed to the core and
 the SDL3 / Metal / Vulkan backends) and `third_party/smaa` (MIT-style, `third_party/smaa/LICENSE.txt`). Added here:
