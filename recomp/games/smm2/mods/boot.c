@@ -69,12 +69,18 @@
 #define MODE_QUEST 0x10                   // (0x11 a job retried more than twice; research/specs/story-mode.md §3.1)
 #define RETRY_EVERY 90
 #define MAX_TRIES 8
+// Without the 60 fps limit (RECOMP_NO_DISPLAY_PACE) the title runs so fast that all tries were over before the course
+// could start: each wait also lasts at least its frames' time at 60 fps.
+#define FRAME_NS (1000000000ull / 60)
+#define RETRY_NS (RETRY_EVERY * FRAME_NS)  // 1.5 s
+#define LEFT_TITLE_NS (600 * FRAME_NS)     // 10 s
 
 enum { OFF, WAITING, IN_COURSE };
 static int state = -1;
 static uint8_t *course;
 static int slot, kind = 4, settle = 150;
 static uint32_t title_frames, since_try, tries;
+static uint64_t try_ns;  // plat_now_ns() at the last try
 #define ENDED_AFTER 120   // frames without a player update: the course is over
 static uint64_t last_update;   // the presented frame of the last player update in the course (0: none yet)
 static bool cleared;           // the player has been in a goal state in the course
@@ -166,6 +172,7 @@ static void request(Cpu *c) {
     memcpy(c, &saved, sizeof saved);
     tries++;
     since_try = 0;
+    try_ns = plat_now_ns();
     LOG("[boot] requested (try %u, commit -> %llx)\n", tries, (unsigned long long)asked);
 }
 
@@ -201,13 +208,13 @@ void boot_game_tick(Cpu *c) {
         return;
     }
     if (mode != MODE_TITLE) {
-        if (tries && ++since_try > 600) fail("the request left the title but no course play followed");
+        if (tries && ++since_try > 600 && plat_now_ns() - try_ns > LEFT_TITLE_NS) fail("the request left the title but no course play followed");
         return;
     }
     title_frames++;
     since_try++;
     if (title_frames < (uint32_t)settle) return;
-    if (tries && since_try < RETRY_EVERY) return;
+    if (tries && (since_try < RETRY_EVERY || plat_now_ns() - try_ns < RETRY_NS)) return;
     if (tries >= MAX_TRIES) fail("the game took none of the requests");
     request(c);
 }

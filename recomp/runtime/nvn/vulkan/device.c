@@ -1024,8 +1024,12 @@ presented:;  // (frame generation: no window image for this frame's own present)
     vk_pace_frame();  // (exec.c: the game's 30 fps mode when frames don't fit 60)
     extern void bench_frame(void);
     bench_frame();  // (runtime/bench.c: RECOMP_BENCH, a benchmark's record of each frame)
+    // The game's frame clock - pad scripts, shots by frame number - ticks where the game's thread presents: here,
+    // or with the render queue (this is the render thread, a frame behind at times) in nvnQueuePresentTexture.
+    // A script's 2-frame press read by the game's thread has to be 2 of its frames.
     extern void input_frame(uint64_t frame);
-    input_frame(total_frames);
+    extern bool rq_is_render_thread(void);
+    if (!rq_is_render_thread()) input_frame(total_frames);
     static long slow_ms = -1;
     if (slow_ms < 0) slow_ms = getenv("LARECOMP_SLOW_FRAME_MS") ? atol(getenv("LARECOMP_SLOW_FRAME_MS")) : 0;
     static long slow_until = -1;  // LARECOMP_SLOW_FRAME_UNTIL=<frame>: the stall ends there (frame pacing recovery tests)

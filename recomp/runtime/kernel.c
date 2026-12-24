@@ -104,10 +104,13 @@ __thread uint64_t g_blocked_ns;
 // code: a thread of better priority that becomes ready takes the core at the running thread's next kernel call
 // (core_check, at every svc). Threads allowed on several cores run freely (core -1). RECOMP_NO_CORES=1: off.
 // All of this under g_klock.
+// A request to a file system object is a wait too: kernel_ipc_core_away, below.
 static KThread *g_threads;
 typedef struct { KThread *owner; } Core;
 static Core g_cores[4];
 static int cores_off = -1;
+static int ipc_stats = -1;  // RECOMP_IPC_STATS=1 (the [ipcstat] line, below)
+static uint64_t g_core_waits[4], g_core_wait_ns[4];  // (g_klock; counted with the [ipcstat] line) waits for each core
 
 static int core_of_mask(uint64_t mask) {
     return mask && !(mask & (mask - 1)) && mask < 16 ? __builtin_ctzll(mask) : -1;
@@ -155,11 +158,15 @@ static void core_acquire(KThread *t) {
     }
     t->want_core = false;
     if (t->core >= 0 && g_cores[t->core].owner != t) g_cores[t->core].owner = t;  // (reboot unwinding)
-    g_blocked_ns += plat_now_ns() - t0;
+    uint64_t dt = plat_now_ns() - t0;
+    g_blocked_ns += dt;
+    if (ipc_stats > 0 && t->core >= 0) g_core_waits[t->core]++, g_core_wait_ns[t->core] += dt;
 }
 
 // At kernel entry: a better-priority thread waiting for this core takes it now (our stand-in for preemption)
+static void ipc_stat_maybe(void);
 static void core_check(KThread *t) {
+    ipc_stat_maybe();
     if (!t || t->core < 0 || cores_off) return;
     KThread *w = core_best_waiter(t->core);
     if (!w || w->prio >= t->prio) return;
@@ -174,6 +181,140 @@ static void core_move(KThread *t, int core) {
     if (held) core_release(t);
     t->core = core;
     if (held && t == t_cur) core_acquire(t);
+}
+
+// ---- file system requests off the core. On the console a service is another process: the thread that sends it a
+// request sleeps in the kernel until the answer is there, and its core runs the core's other threads meanwhile. Here a
+// service is host code called on the requesting thread, and the thread held its core through it: for the length of
+// every file read no other thread of that core ran. So for a request to a file system object (IFileSystem, IFile,
+// IDirectory, IStorage: runtime/services/fs.c marks them, runtime/ipc.c calls the two functions below around their
+// handlers) the thread gives the core up and takes it back for the answer, as for any other wait in the kernel.
+// Those handlers wait for the disk and the OS; they read the request and write the file's data in the buffers the
+// request names, the memory the console's file system process writes while the caller sleeps, and run no guest code.
+// The answer is written in the caller's message buffer with the core back.
+// Only the file system: a thread whose request is answered has its core back at once only if it is free, else at the
+// owner's next kernel call if the owner's priority is worse, or when the owner next waits (core_check, above; a thread
+// inside guest code is not preempted). That is why the requests of the other
+// services (audio, hid, time: short, many a second, from threads of good priority) keep the core: giving it up for
+// them would hand it to a worker that computes for milliseconds without a kernel call, each time.
+// RECOMP_IPC_KEEPS_CORE=1: file system requests keep the core too, as before.
+static int ipc_keeps_core = -1;
+static bool kernel_ipc_keeps_core(void) {
+    if (ipc_keeps_core < 0) ipc_keeps_core = getenv("RECOMP_IPC_KEEPS_CORE") != NULL;
+    return ipc_keeps_core;
+}
+
+// What the [ipcstat] line (below) counts of the calling thread's request, noted while it is answered
+static __thread char t_ipc_name[24];  // the service object it went to; "": a control or close message
+static __thread bool t_ipc_fs;        // a file system object
+static __thread uint64_t t_ipc_back_ns;  // how long the thread waited to have its core again
+
+// Before the handler of a request to a file system object: the calling thread gives its core up. Returns whether it
+// did (false: no guest thread, RECOMP_IPC_KEEPS_CORE, RECOMP_NO_CORES), for kernel_ipc_core_back after the handler.
+bool kernel_ipc_core_away(void) {
+    t_ipc_fs = true;
+    if (!t_cur || kernel_ipc_keeps_core() || cores_off) return false;
+    pthread_mutex_lock(&g_klock);
+    core_release(t_cur);  // (nothing for a thread not pinned to a core)
+    pthread_mutex_unlock(&g_klock);
+    return true;
+}
+
+void kernel_ipc_core_back(bool away) {
+    if (!away) return;
+    uint64_t t0 = ipc_stats > 0 ? plat_now_ns() : 0;
+    pthread_mutex_lock(&g_klock);
+    core_acquire(t_cur);
+    pthread_mutex_unlock(&g_klock);
+    if (ipc_stats > 0) t_ipc_back_ns = plat_now_ns() - t0;
+}
+
+// ---- the [ipcstat] line (RECOMP_IPC_STATS=1): once a second, at the next kernel call of a thread pinned to a core -
+//   [ipcstat] t=<s> <span>s file system core free|held | <n> requests <ms> ms, file system <n> <ms> ms, <ms> ms to
+//   get the core back | <service> <n>/<ms>/<ms> ... | core waits <n>, <ms> ms (core 0 <ms>, 1 <ms>, 2 <ms>, 3 <ms>) |
+//   since boot: <n> requests <ms> ms, file system <n> <ms> ms, <ms> ms to get the core back, core waits <n> <ms> ms
+// Requests: every service request of that second and the time their handlers took on threads pinned to a core; of
+// them those to file system objects - their time is with the core free, or held with RECOMP_IPC_KEEPS_CORE=1 - and
+// the time the threads then waited to have their core again. Per service (the object asked: a file is "IFile", not
+// the session it was opened through) requests, handler time and that wait, the six that took longest. Core waits:
+// every wait of a guest thread for its core that ended in that second, for whatever reason. Off, nothing is counted.
+#define IPC_STATS 32
+static struct { char name[24]; uint64_t calls, ns, back_ns; } ipc_stat[IPC_STATS];  // (g_klock)
+static uint64_t ipc_fs_calls, ipc_fs_ns;  // (g_klock)
+
+static bool kernel_ipc_stats(void) {
+    if (ipc_stats < 0) ipc_stats = getenv("RECOMP_IPC_STATS") != NULL;
+    return ipc_stats;
+}
+
+// From runtime/ipc.c, before a request's handler runs. A copy of the name: a request can be the one that frees its
+// object.
+void kernel_ipc_note(const char *name) {
+    if (ipc_stats > 0) snprintf(t_ipc_name, sizeof t_ipc_name, "%s", name);
+}
+
+static void ipc_stat_add(const char *name, bool fs, bool pinned, uint64_t ns, uint64_t back_ns) {  // (g_klock)
+    if (!*name) name = "(control)";
+    int i = 0;
+    for (; i < IPC_STATS - 1 && ipc_stat[i].name[0] && strcmp(ipc_stat[i].name, name); i++) {}
+    if (!ipc_stat[i].name[0])  // (the last slot: the rest)
+        snprintf(ipc_stat[i].name, sizeof ipc_stat[i].name, "%s", i == IPC_STATS - 1 ? "(others)" : name);
+    ipc_stat[i].calls++;
+    ipc_fs_calls += fs;
+    if (!pinned) return;
+    ipc_stat[i].ns += ns, ipc_stat[i].back_ns += back_ns;
+    if (fs) ipc_fs_ns += ns;
+}
+
+static void ipc_stat_maybe(void) {  // (g_klock)
+    static uint64_t last, all_calls, all_ns, all_fs_calls, all_fs_ns, all_back, all_waits, all_wait_ns;
+    if (ipc_stats <= 0) return;
+    uint64_t now = plat_now_ns();
+    if (!last) { last = now; return; }
+    if (now - last < 1000000000ull) return;
+    double span = (now - last) / 1e9;
+    last = now;
+    char line[1024];
+    int n = 0;
+    uint64_t calls = 0, ns = 0, back = 0, waits = 0, wait_ns = 0;
+    for (int i = 0; i < IPC_STATS; i++) calls += ipc_stat[i].calls, ns += ipc_stat[i].ns, back += ipc_stat[i].back_ns;
+    for (int i = 0; i < 4; i++) waits += g_core_waits[i], wait_ns += g_core_wait_ns[i];
+    all_calls += calls, all_ns += ns, all_back += back, all_waits += waits, all_wait_ns += wait_ns;
+    all_fs_calls += ipc_fs_calls, all_fs_ns += ipc_fs_ns;
+    n += snprintf(line + n, sizeof line - n, "[ipcstat] t=%.1f %.2fs file system core %s | %llu requests %.1f ms, file "
+                  "system %llu %.1f ms, %.1f ms to get the core back |", now / 1e9, span,
+                  kernel_ipc_keeps_core() ? "held" : "free", (unsigned long long)calls, ns / 1e6,
+                  (unsigned long long)ipc_fs_calls, ipc_fs_ns / 1e6, back / 1e6);
+    for (int k = 0; k < 6; k++) {  // (the longest first)
+        int best = -1;
+        for (int i = 0; i < IPC_STATS; i++)
+            if (ipc_stat[i].calls && (best < 0 || ipc_stat[i].ns > ipc_stat[best].ns)) best = i;
+        if (best < 0) break;
+        n += snprintf(line + n, sizeof line - n, " %s %llu/%.1f/%.1f", ipc_stat[best].name,
+                      (unsigned long long)ipc_stat[best].calls, ipc_stat[best].ns / 1e6, ipc_stat[best].back_ns / 1e6);
+        ipc_stat[best].calls = 0;
+    }
+    for (int i = 0; i < IPC_STATS; i++) ipc_stat[i].calls = ipc_stat[i].ns = ipc_stat[i].back_ns = 0;
+    ipc_fs_calls = ipc_fs_ns = 0;
+    LOG("%s | core waits %llu, %.1f ms (core 0 %.1f, 1 %.1f, 2 %.1f, 3 %.1f) | since boot: %llu requests %.1f ms, file "
+        "system %llu %.1f ms, %.1f ms to get the core back, core waits %llu %.1f ms\n", line, (unsigned long long)waits,
+        wait_ns / 1e6, g_core_wait_ns[0] / 1e6, g_core_wait_ns[1] / 1e6, g_core_wait_ns[2] / 1e6, g_core_wait_ns[3] / 1e6,
+        (unsigned long long)all_calls, all_ns / 1e6, (unsigned long long)all_fs_calls, all_fs_ns / 1e6, all_back / 1e6,
+        (unsigned long long)all_waits, all_wait_ns / 1e6);
+    memset(g_core_waits, 0, sizeof g_core_waits), memset(g_core_wait_ns, 0, sizeof g_core_wait_ns);
+}
+
+// SendSyncRequest(WithUserBuffer), counted for the [ipcstat] line
+static uint32_t ipc_request(Cpu *c, uint32_t handle) {
+    if (ipc_stats <= 0) return ipc_handle_request(c, handle);
+    t_ipc_name[0] = 0, t_ipc_fs = false, t_ipc_back_ns = 0;
+    uint64_t t0 = plat_now_ns();
+    uint32_t r = ipc_handle_request(c, handle);
+    uint64_t dt = plat_now_ns() - t0;
+    pthread_mutex_lock(&g_klock);
+    ipc_stat_add(t_ipc_name, t_ipc_fs, t_cur && t_cur->core >= 0, dt > t_ipc_back_ns ? dt - t_ipc_back_ns : 0, t_ipc_back_ns);
+    pthread_mutex_unlock(&g_klock);
+    return r;
 }
 
 #ifdef _WIN32
@@ -965,11 +1106,11 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         x[1] = h;
         break;
     }
-    case 0x21: x[0] = ipc_handle_request(c, (uint32_t)x[0]); break;  // SendSyncRequest
+    case 0x21: x[0] = ipc_request(c, (uint32_t)x[0]); break;  // SendSyncRequest
     case 0x22: {  // SendSyncRequestWithUserBuffer(buf, size, handle)
         uint64_t saved = c->tpidrro;
         c->tpidrro = x[0];
-        x[0] = ipc_handle_request(c, (uint32_t)x[2]);
+        x[0] = ipc_request(c, (uint32_t)x[2]);
         c->tpidrro = saved;
         break;
     }
@@ -1095,6 +1236,8 @@ void kernel_reset(void) {
 }
 
 void kernel_init(void) {
+    LOG("[kernel] file system requests %s the emulated core%s%s\n", kernel_ipc_keeps_core() ? "keep" : "give up",
+        kernel_ipc_keeps_core() ? " (RECOMP_IPC_KEEPS_CORE)" : "", kernel_ipc_stats() ? ", an [ipcstat] line every second" : "");
     // Reserve the heap, alias, stack, and TLS regions.
     region_add(TLS_BASE, TLS_SIZE, 0xC, 3);
     for (int i = 0; i < g_nmodules; i++) {

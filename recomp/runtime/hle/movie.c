@@ -20,6 +20,7 @@
 
 #include "../hle.h"
 #include "../settings.h"
+#include "../nvn/rqueue.h"
 
 #define MOVIE_EOS 4u
 
@@ -697,6 +698,14 @@ static void dec_acquire_output(Cpu *c) {
     c->x[0] = 0;
 }
 
+// The decoded frame goes to the texture through the render queue (nvn/rqueue.h rq_call), so uploads keep their order
+// against the lists: renderer_upload_rgba reads and writes the texture's backend half, which with the render thread on that
+// thread makes and frees (the queued lists, a texture's end) while this - the game's movie thread - runs; queued, it
+// comes after the lists that created the texture and before its end. Without the render thread rq_call runs it right
+// here under the backend's lock.
+static void rq_movie_upload(uint64_t tex, uint64_t wh, uint64_t stride, void *rgba) {
+    if (rgba) renderer_upload_rgba((NvnTexture *)(uintptr_t)tex, rgba, (uint32_t)(wh >> 32), (uint32_t)wh, (uint32_t)stride);
+}
 static void dec_get_output_buffer(Cpu *c) {
     Decoder *d = self_state(c);
     n_get_out++;
@@ -715,7 +724,8 @@ static void dec_get_output_buffer(Cpu *c) {
         uint8_t *dst[1] = {d->rgba};
         int dst_stride[1] = {w * 4};
         sws_scale(d->sws, src, src_stride, 0, h, dst, dst_stride);
-        renderer_upload_rgba(t, d->rgba, (uint32_t)w, (uint32_t)h, (uint32_t)w * 4);
+        rq_call(rq_movie_upload, (uint64_t)(uintptr_t)t, (uint64_t)(uint32_t)w << 32 | (uint32_t)h, (uint64_t)w * 4, d->rgba,
+                (size_t)w * h * 4);
         c->x[0] = 0;
         return;
     }

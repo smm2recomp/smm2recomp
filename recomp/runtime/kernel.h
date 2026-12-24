@@ -68,4 +68,8 @@ KThread *kernel_current_thread(void);
 // Around a host wait inside a service (sockets, TLS): the calling thread's core is free meanwhile
 void kernel_host_wait_begin(void);
 void kernel_host_wait_end(void);
+// Around the handler of a request to a file system object (runtime/ipc.c): the same, unless RECOMP_IPC_KEEPS_CORE
+bool kernel_ipc_core_away(void);
+void kernel_ipc_core_back(bool away);
+void kernel_ipc_note(const char *name);  // the service object a request goes to (the [ipcstat] line, kernel.c)
 uint64_t kernel_heap_size(void);  // bytes from HEAP_BASE set by SetHeapSize
