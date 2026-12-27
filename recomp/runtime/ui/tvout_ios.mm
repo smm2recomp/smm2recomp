@@ -58,6 +58,11 @@ static UIView *g_note;                // "Outputting to TV" and the Menu button 
 static void note_show(double secs);
 extern "C" void menu_toggle(void);    // runtime/ui/menu.mm
 static id g_reg;                      // UISceneAccessoryRegistration (iOS 27)
+// The iOS 27 calls build only with an iOS 27 SDK (27.1 for the reserved regions); with an earlier one (the release
+// CI's Xcode) they are left out and the app behaves as on an earlier iOS: the TV still comes, the Duo's outer screen
+// keeps the system's black area.
+#define SDK_27 (__IPHONE_OS_VERSION_MAX_ALLOWED >= 270000)
+#define SDK_27_1 (__IPHONE_OS_VERSION_MAX_ALLOWED >= 270100)
 static bool g_off;
 static std::atomic<bool> g_on_tv{false};
 static std::atomic<int> g_px_w{0}, g_px_h{0};
@@ -355,6 +360,7 @@ static void tv_route(const char *why) {  // main thread
 }
 
 static void tv_register(void) {
+#if SDK_27
     if (@available(iOS 27.0, *)) {
         UISceneConfiguration *c = [[UISceneConfiguration alloc] initWithName:@"TV"
                                                                  sessionRole:UIWindowSceneSessionRoleExternalDisplayNonInteractive];
@@ -367,6 +373,9 @@ static void tv_register(void) {
     } else {
         rt_log("[tv] before iOS 27: a TV's scene comes without registering\n");
     }
+#else
+    rt_log("[tv] built without the iOS 27 SDK: a TV's scene comes without registering\n");
+#endif
 }
 
 extern "C" void tvout_init(SDL_Window *win) {
@@ -422,6 +431,7 @@ extern "C" void tvout_init(SDL_Window *win) {
 // it, the black area). The picture draws under them; the touch controls, the menu and the game's own safe area keep
 // clear: each occlusion region goes into the safe area (the root view controller's additional insets, the edge it is
 // nearest), which SDL's safe area and so touchpad.mm and menu.mm follow. The division (the fold) is only logged.
+#if SDK_27_1
 static void occlusion_keep_clear(void) API_AVAILABLE(ios(27.1)) {
     UIViewController *vc = g_game_win.rootViewController;
     if (!vc) return;
@@ -455,6 +465,7 @@ static void occlusion_keep_clear(void) API_AVAILABLE(ios(27.1)) {
         if (!UIEdgeInsetsEqualToEdgeInsets(want, add)) vc.additionalSafeAreaInsets = want;
     }
 }
+#endif
 
 // The UI thread's loops (game and start screen), a few times a second: puts things right if UIKit or SDL moved them
 // (SDL's fullscreen toggle resizes its window), and logs the accessory's availability as it changes
@@ -481,17 +492,21 @@ extern "C" void tvout_tick(void) {
             }
         }
     }
+#if SDK_27_1
     if (@available(iOS 27.1, *)) {
         if (!g_on_tv && g_game_view) occlusion_keep_clear();
         else if (g_on_tv && !UIEdgeInsetsEqualToEdgeInsets(g_game_win.rootViewController.additionalSafeAreaInsets, UIEdgeInsetsZero))
             g_game_win.rootViewController.additionalSafeAreaInsets = UIEdgeInsetsZero;  // (the TV: nothing covers it)
     }
+#endif
+#if SDK_27
     if (@available(iOS 27.0, *)) {
         static int was = -1;
         UISceneAccessoryRegistration *r = g_reg;
         int av = r ? (r.available ? 1 : 0) : -1;
         if (av != was) { rt_log("[tv] external display accessory available: %s\n", av == 1 ? "yes" : av == 0 ? "no" : "-"); was = av; }
     }
+#endif
     if (g_on_tv) {
         UIWindowScene *tv = g_tv_scene;
         CGFloat k = g_dev_scale;
