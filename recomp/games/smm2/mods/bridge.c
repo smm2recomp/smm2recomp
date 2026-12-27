@@ -254,13 +254,26 @@ static volatile uint32_t course_in_runs, course_in_posts;  // its exec since the
 static volatile uint64_t first_play_at;  // (the course's first play frame since the last start request)
 static volatile uint64_t pause_seen_at;  // (pause_exec's last frame)
 static void early_pause_test(uint64_t now) {
+    extern char g_window_shot_request[256];  // runtime/game_hooks.c (weak), saved by the renderer
     static const char *spec;
     static bool read;
     if (!read) read = true, spec = getenv("RECOMP_MOD_TEST_EARLY_PAUSE");
     if (!spec || !*spec) return;
     extern void input_test_key(const char *name, bool down);  // runtime/hle/input.c
-    static uint64_t for_start, pressed_at;
-    static int n, step;  // (step: 0 waiting, 1 Start held, 2 Start up, 3 the close held, 4 closed, 5 done)
+    static uint64_t for_start, pressed_at, picked_at;
+    static int n, step;  // (step: 0 waiting, 1 Start held, 2 Start up, 3 the close held, 4 closed, 5 done, 6 picked)
+    static const char *pick;
+    static bool pick_read;
+    if (!pick_read) pick_read = true, pick = getenv("RECOMP_MOD_TEST_PAUSE_PICK");
+    if (step == 6) {
+        if (now - picked_at <= 600 && (now - picked_at) % 30 == 0) {
+            LOG("[mod] early pause test: %llu frames after the pick:\n", (unsigned long long)(now - picked_at));
+            (void)coop_players_standing();
+        }
+        if (now - picked_at == 150) snprintf(g_window_shot_request, sizeof g_window_shot_request, "build/pause_pick_after.png");
+        if (now - picked_at > 600) step = 5;
+        return;
+    }
     static bool told;
     uint64_t s = started_since;
     if (s && s != for_start) for_start = s, step = 0, n++;
@@ -278,6 +291,28 @@ static void early_pause_test(uint64_t now) {
         LOG("[mod] early pause test: Start (%s) %llu frames after the start request, %s\n", tok,
             (unsigned long long)(now - for_start), first_play_at > for_start ? "the course playing" : "before its first play frame");
     } else if (step == 1 && now - pressed_at >= 8) input_test_key("Return", false), step = 2;
+    else if (step == 2 && pick && now - pressed_at >= 120) {
+        // (test) RECOMP_MOD_TEST_PAUSE_PICK=<key>[+<key>...]: in place of the close, these keys pressed in turn (SDL
+        // names: "Down+K" moves to the pause menu's second item and presses A), 30 frames apart; then the players'
+        // states are logged for 10 s (co-op: who is down, in a bubble, standing)
+        static int k;
+        static uint64_t at;
+        char keys[64], *save = NULL, *key;
+        snprintf(keys, sizeof keys, "%s", pick);
+        if (!at) {
+            at = now;
+            snprintf(g_window_shot_request, sizeof g_window_shot_request, "build/pause_pick_menu.png");
+        }
+        key = strtok_r(keys, "+", &save);
+        for (int i = 0; i < k / 2 && key; i++) key = strtok_r(NULL, "+", &save);
+        if (!key) { step = 6, picked_at = now; LOG("[mod] early pause test: picked %s\n", pick); }
+        else if (now - at >= (uint64_t)(30 * (k / 2) + (k & 1) * 8)) {
+            input_test_key(key, !(k & 1));
+            if (!(k & 1)) LOG("[mod] early pause test: key %s\n", key);
+            else snprintf(g_window_shot_request, sizeof g_window_shot_request, "build/pause_pick_k%d.png", k / 2);
+            k++;
+        }
+    }
     else if (step == 2 && now - pressed_at >= 180) input_test_key("Return", true), step = 3, LOG("[mod] early pause test: Start again (close)\n");
     else if (step == 3 && now - pressed_at >= 188) input_test_key("Return", false), step = 4;
     if (step == 1) told = false;
@@ -1035,6 +1070,7 @@ static bool course_held(void) {
 static void play_exec(Cpu *c) {
     g_scene = c->x[0];
     test_pit();
+    coop_test_tick(c);
     if (course_held()) return;
     if (course_waiting) {
         // The play state's exec does its entry on the state's first frame only: with the machine's frame count
@@ -1104,6 +1140,35 @@ static void explain_exec(Cpu *c) {
     static uint64_t logged_for;
     if (g32(s + 0x280) == 4 && logged_for != started_since) logged_for = started_since, LOG("[mod] bridge: the skip hint answered\n");
     if (g32(s + 0x280) != 0x10) hint_up = false;
+}
+
+// ---- Start Over in a co-op course: SMM2's restart (the Endless play scene's cRestartEndlessMode, state 0x13: its
+// exec) takes down the player in slot 0 only (the player kill 0x71015a8270 with 1, the restart's, and +0x48c bit 7),
+// then waits (cWaitRestartEndlessMode) for the miss that restarts the course. With co-op's other players standing,
+// SMM2's local multiplayer rule put the one taken down in a bubble instead, and the wait never ended (owner, 2026-12-27:
+// the bubble popped, the game stopped). Here every other player standing is taken down the same way first, so all are
+// down and the course restarts as after any miss. [obs v3.0.3 0x7101bbb350, 0x71015a8270; the table 0x7101bb9a50]
+#define RESTART_EXEC MAIN_ADDR(0x1bbb350)
+#define PLAYER_KILL MAIN_ADDR(0x15a8270)  // (player, restart) -> taken down
+static void restart_exec(Cpu *c) {
+    if (coop_in_course()) {
+        uint64_t pm = g64(MAIN_ADDR(0x2c19290));
+        int n = 0;
+        coop_restart_begin();
+        for (int i = 1; i < 4 && pm; i++) {
+            uint64_t p = g64(pm + 0x28 + 8 * (uint64_t)i);
+            if (!p || g32(p + 0x2424) == 3 || ((g8(p + 0x48c) >> 5) & 1)) continue;  // (none, down, in a bubble)
+            uint64_t save[8];
+            memcpy(save, c->x, sizeof save);
+            c->x[0] = p, c->x[1] = 1;
+            guest_call(c, PLAYER_KILL);
+            bool down = c->x[0] & 1;
+            memcpy(c->x, save, sizeof save);
+            if (down) s32(p + 0x48c, g32(p + 0x48c) | 0x80), n++;
+        }
+        LOG("[mod] co-op: Start Over: %d other player(s) taken down with player 1\n", n);
+    }
+    guest_call_orig(c, RESTART_EXEC);
 }
 
 bool bridge_take_start_over(void) {  // endless.c: the life being posted is a Start Over
@@ -1176,6 +1241,7 @@ void bridge_event(const char *what, uint32_t d) {
         drv = DRV_COURSE, drv_since = renderer_present_count();  // (SMM2 retries the course by itself)
         result(HUNDRED_MISS);
     } else if (!strcmp(what, "retry")) {  // (hooks.c: the course is set up again after a miss / Start Over)
+        coop_restart_end();
         drv = DRV_COURSE, drv_since = renderer_present_count();  // (the autoplay's skip time counts on)
         LOG("[mod] bridge: the course again (retry)\n");
         extern void audio_guard_report(const char *when);  // (audio_guard.c: effects added / removed so far)
@@ -1542,6 +1608,8 @@ void bridge_register(void) {
     hle_override(FADE_OUT_ENTER, fade_out, "mod: scene fade Out (bridge)");
     hle_override(FADE_BLACK_ENTER, fade_black, "mod: scene fade black (bridge)");
     hle_override(PAUSE_EXEC, pause_exec, "mod: Endless pause (bridge)");
+    coop_register();
+    hle_override(RESTART_EXEC, restart_exec, "mod: Endless play cRestartEndlessMode (bridge: co-op takes every player down)");
     hle_override(PLAY_EXEC, play_exec, "mod: Endless play state (bridge)");
     hle_override(PRECHECK_EXEC, precheck_exec, "mod: Endless play cPreCheck (bridge)");
     hle_override(EXPLAIN_ENTER, explain_enter, "mod: Endless play cExplainSlidePass enter (bridge)");

@@ -1815,6 +1815,9 @@ void ui_window_init(void) {
     if (g_settings.fullscreen && !getenv("LARECOMP_WINDOW") && !getenv("LARECOMP_HIDDEN")) SDL_SetWindowFullscreen(window, true);
     SDL_MetalView view = SDL_Metal_CreateView(window);
     layer = (__bridge CAMetalLayer *)SDL_Metal_GetLayer(view);
+#if TARGET_OS_IPHONE
+    { extern void tvout_init(SDL_Window *); tvout_init(window); }  // a TV gets the game (runtime/ui/tvout_ios.mm)
+#endif
     dev = MTLCreateSystemDefaultDevice();
 #if TARGET_OS_IPHONE
     if (@available(iOS 16.4, *)) g_bc_soft = !dev.supportsBCTextureCompression;
@@ -1864,9 +1867,13 @@ int ui_run(void) {
             input_handle_event(&e);
         }
         menu_apply_window_requests(window);
+        extern void tvout_tick(void), ui_window_pixels(SDL_Window *, int *, int *);
+        extern float tvout_display_hz(void);
+        tvout_tick();
         int w, h;
-        SDL_GetWindowSizeInPixels(window, &w, &h);
+        ui_window_pixels(window, &w, &h);  // (on a TV: its real pixels, runtime/ui/tvout_ios.mm)
         layer.drawableSize = CGSizeMake(w, h);
-        atomic_store(&g_display_hz, framegen_display_hz(window));  // (SDL's display state: read on this thread)
+        float tv_hz = tvout_display_hz();  // (the game on a TV: its refresh, not the iPad's 120 Hz)
+        atomic_store(&g_display_hz, tv_hz > 0 ? tv_hz : framegen_display_hz(window));  // (SDL's display state: read on this thread)
     }
 }

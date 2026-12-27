@@ -21,11 +21,14 @@ ios_info_plist() {
     <key>CFBundleVersion</key><string>$build</string>
     <key>CFBundleSupportedPlatforms</key><array><string>$platform</string></array>
     <key>DTPlatformName</key><string>$sdk</string>
+    <key>DTPlatformVersion</key><string>$(xcrun --sdk $sdk --show-sdk-version 2>/dev/null)</string>
+    <key>DTSDKName</key><string>$sdk$(xcrun --sdk $sdk --show-sdk-version 2>/dev/null)</string>
+    <key>DTXcode</key><string>$(xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9]*\)\.\([0-9]*\).*/\1\20/p')</string>
     <key>MinimumOSVersion</key><string>17.0</string>
     <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
     <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
     <key>UILaunchScreen</key><dict/>
-    <key>UIRequiresFullScreen</key><true/>
+    <!-- no UIRequiresFullScreen: with it iPadOS never hands the app a TV (runtime/ui/tvout_ios.mm) -->
     <key>UIStatusBarHidden</key><true/>
     <key>UIViewControllerBasedStatusBarAppearance</key><false/>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>

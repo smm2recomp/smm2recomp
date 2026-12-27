@@ -22,6 +22,7 @@ void input_game_visible(float out[4]);  // runtime/hle/touch.c: the picture's pa
 extern "C" void menu_toggle(void);                // runtime/ui/menu.mm
 extern "C" bool menu_input_captured(void);        // runtime/ui/menu.mm: menu or name entry up (it takes the touches)
 extern "C" bool input_gamepad_connected(void);    // runtime/hle/input.c
+extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph);  // runtime/ui/tvout_ios.mm (a TV's real pixels)
 
 enum { B_A = 0, B_B, B_X, B_Y, B_L = 6, B_R, B_ZL, B_ZR, B_PLUS, B_MINUS };  // nn::hid button bits (input.c BTN_*)
 enum { C_STICK = 1, C_BUTTON, C_MENU, C_TOGGLE };
@@ -51,9 +52,8 @@ static std::atomic<float> g_inset_l{0}, g_inset_r{0};
 static void update_insets(SDL_Window *win) {
     SDL_Rect safe;
     int ww = 0, wh = 0, pw = 0, ph = 0;
-    if (!win || !SDL_GetWindowSafeArea(win, &safe) || !SDL_GetWindowSize(win, &ww, &wh) ||
-        !SDL_GetWindowSizeInPixels(win, &pw, &ph) || ww <= 0)
-        return;
+    if (!win || !SDL_GetWindowSafeArea(win, &safe) || !SDL_GetWindowSize(win, &ww, &wh) || ww <= 0) return;
+    ui_window_pixels(win, &pw, &ph);
     float k = (float)pw / (float)ww;
     g_inset_l = (float)safe.x * k, g_inset_r = (float)(ww - safe.x - safe.w) * k;
 }
@@ -203,7 +203,7 @@ extern "C" bool touchpad_handle_event(const SDL_Event *e) {
     static float pos[10][2];
     int w = 1, h = 1;
     SDL_Window *win = SDL_GetWindowFromID(e->tfinger.windowID);
-    if (win) SDL_GetWindowSizeInPixels(win, &w, &h);
+    if (win) ui_window_pixels(win, &w, &h);
     if (e->type == SDL_EVENT_FINGER_DOWN) update_insets(win);
     float px = e->tfinger.x * w, py = e->tfinger.y * h;
     Layout l;
@@ -331,6 +331,8 @@ __attribute__((constructor)) static void ios_system_shortcuts(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidDisconnectNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *n) {
         if (![n.object isKindOfClass:UIWindowScene.class]) return;
+        // (only the app's own window: a TV's scene goes when the TV is unplugged, runtime/ui/tvout_ios.mm)
+        if (![((UIScene *)n.object).session.role isEqualToString:UIWindowSceneSessionRoleApplication]) return;
         fprintf(stderr, "[ios] the window was closed: quitting\n");
         exit(0);
     }];
