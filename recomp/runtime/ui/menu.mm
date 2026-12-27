@@ -73,6 +73,8 @@ static float g_pixel_density = 1;
 // window clear of a notch / the home indicator (pixels), from the main thread for the render thread
 static std::atomic<float> g_display_scale{1};
 static std::atomic<int> g_safe_x{0}, g_safe_y{0}, g_safe_w{0}, g_safe_h{0};
+extern "C" float ui_window_density(SDL_Window *w);  // runtime/ui/tvout_ios.mm
+extern "C" bool tvout_on(void);                     // runtime/ui/tvout_ios.mm: the game is on a TV
 
 static void push(const QEvent &e) {
     pthread_mutex_lock(&q_lock);
@@ -333,7 +335,7 @@ bool menu_handle_event(const SDL_Event *e) {
 
 void menu_apply_window_requests(void *win) {
     SDL_Window *w = (SDL_Window *)win;
-    g_pixel_density = SDL_GetWindowPixelDensity(w);
+    g_pixel_density = ui_window_density(w);  // (runtime/ui/tvout_ios.mm: the TV's real pixels when on one)
     {
         float ds = SDL_GetWindowDisplayScale(w);
         g_display_scale = ds > 0 ? ds : g_pixel_density;
@@ -1805,8 +1807,10 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     if (ds <= 0) ds = 1;
     if (getenv("LARECOMP_MENU_TOUCH")) g_touch_ui = true;  // (test: the touch layout on this Mac)
     float scale = fminf((float)(th / 1080.0), (float)(tw / 1600.0));
-    if (39 * scale / ds < 15) scale = 15 * ds / 39;
-    if (g_touch_ui && 39 * scale / ds > 24) scale = 24 * ds / 39;
+    // (on a TV, runtime/ui/tvout_ios.mm: read from the sofa and not touched, so sized to the picture only)
+    bool on_tv = tvout_on();
+    if (!on_tv && 39 * scale / ds < 15) scale = 15 * ds / 39;
+    if (!on_tv && g_touch_ui && 39 * scale / ds > 24) scale = 24 * ds / 39;
     if (scale < 0.3f) scale = 0.3f;
     g_min_touch_px = 44 * ds;
     io.FontGlobalScale = scale / g_atlas_scale;

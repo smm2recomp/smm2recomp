@@ -106,6 +106,8 @@ extern "C" {
 void rt_log(const char *fmt, ...);  // runtime/rt.h LOG
 void ui_window_init(void);
 SDL_Window *ui_window(void);
+extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph);  // runtime/ui/tvout_ios.mm
+extern "C" void tvout_tick(void);
 void menu_apply_window_requests(void *sdl_window);
 #ifdef __APPLE__
 void *ui_metal_layer(void);
@@ -1230,7 +1232,7 @@ extern "C" void launcher_run(const char *root) {
     io.IniFilename = NULL;
     {
         int ww, wh;
-        SDL_GetWindowSizeInPixels(win, &ww, &wh);
+        ui_window_pixels(win, &ww, &wh);
         float atlas = wh > 1080 ? 2.0f : 1.0f;  // (sharp text on big / Retina windows)
         ImFontConfig cfg;
         cfg.OversampleH = 2;
@@ -1311,7 +1313,8 @@ extern "C" void launcher_run(const char *root) {
 
 #ifdef __APPLE__
         int pw, ph;
-        SDL_GetWindowSizeInPixels(win, &pw, &ph);
+        tvout_tick();
+        ui_window_pixels(win, &pw, &ph);  // (on a TV: its real pixels, runtime/ui/tvout_ios.mm)
         layer.drawableSize = CGSizeMake(pw, ph);
         @autoreleasepool {
             id<CAMetalDrawable> drawable = [layer nextDrawable];
@@ -1338,6 +1341,11 @@ extern "C" void launcher_run(const char *root) {
             ImGui_ImplVulkan_NewFrame();
 #endif
             ImGui_ImplSDL3_NewFrame();
+#ifdef __APPLE__
+            // (SDL's pixel size is bounds x the screen's scale; on a TV the drawable is the TV's real pixels instead)
+            if (io.DisplaySize.x > 0 && io.DisplaySize.y > 0)
+                io.DisplayFramebufferScale = ImVec2((float)pw / io.DisplaySize.x, (float)ph / io.DisplaySize.y);
+#endif
             ImGui::NewFrame();
             ImVec2 ds = io.DisplaySize;
             float s = ds.y / 720.0f;

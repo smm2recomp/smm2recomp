@@ -25,7 +25,7 @@ ios_info_plist() {
     <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
     <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
     <key>UILaunchScreen</key><dict/>
-    <key>UIRequiresFullScreen</key><true/>
+    <!-- no UIRequiresFullScreen: with it iPadOS never hands the app a TV (runtime/ui/tvout_ios.mm) -->
     <key>UIStatusBarHidden</key><true/>
     <key>UIViewControllerBasedStatusBarAppearance</key><false/>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
