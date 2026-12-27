@@ -1070,6 +1070,7 @@ static bool course_held(void) {
 static void play_exec(Cpu *c) {
     g_scene = c->x[0];
     test_pit();
+    coop_test_tick(c);
     if (course_held()) return;
     if (course_waiting) {
         // The play state's exec does its entry on the state's first frame only: with the machine's frame count
@@ -1607,6 +1608,7 @@ void bridge_register(void) {
     hle_override(FADE_OUT_ENTER, fade_out, "mod: scene fade Out (bridge)");
     hle_override(FADE_BLACK_ENTER, fade_black, "mod: scene fade black (bridge)");
     hle_override(PAUSE_EXEC, pause_exec, "mod: Endless pause (bridge)");
+    coop_register();
     hle_override(RESTART_EXEC, restart_exec, "mod: Endless play cRestartEndlessMode (bridge: co-op takes every player down)");
     hle_override(PLAY_EXEC, play_exec, "mod: Endless play state (bridge)");
     hle_override(PRECHECK_EXEC, precheck_exec, "mod: Endless play cPreCheck (bridge)");
