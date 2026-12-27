@@ -20,6 +20,7 @@ void input_game_visible(float out[4]);  // runtime/hle/touch.c: the picture's pa
 }
 
 extern "C" void menu_toggle(void);                // runtime/ui/menu.mm
+extern "C" void menu_fps_flash(void);             // runtime/ui/menu.mm: a tap's frame rate
 extern "C" bool menu_input_captured(void);        // runtime/ui/menu.mm: menu or name entry up (it takes the touches)
 extern "C" bool input_gamepad_connected(void);    // runtime/hle/input.c
 extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph);  // runtime/ui/tvout_ios.mm (a TV's real pixels)
@@ -227,6 +228,27 @@ extern "C" bool touchpad_handle_event(const SDL_Event *e) {
     float px = e->tfinger.x * w, py = e->tfinger.y * h;
     Layout l;
     layout((float)w, (float)h, &l);
+    {   // a quick tap away from the touch controls flashes the frame rate (menu.mm menu_fps_flash); the touch itself
+        // goes on to the game as before. Short (under 0.3 s) and still (under 3% of the height): drags, holds and the
+        // Course Maker's painting strokes don't
+        static SDL_FingerID tap_id;
+        static Uint64 tap_t;
+        static float tap_x, tap_y;
+        if (e->type == SDL_EVENT_FINGER_DOWN) {
+            bool on_control = shown() && !(l.bars && !(px < l.gx0 || px >= l.gx1 || py < l.gy0 || py >= l.gy1)) &&
+                              hit(px, py, l, g_hidden.load()) >= 0;
+            if (!on_control && !menu_input_captured()) tap_id = e->tfinger.fingerID + 1, tap_t = SDL_GetTicks(), tap_x = px, tap_y = py;
+            else if (tap_id) tap_id = 0;  // (a second finger on a control: not a tap)
+        } else if (tap_id == e->tfinger.fingerID + 1) {
+            float d = 0.03f * h;
+            if (fabsf(px - tap_x) > d || fabsf(py - tap_y) > d || SDL_GetTicks() - tap_t > 300 || e->type == SDL_EVENT_FINGER_CANCELED)
+                tap_id = 0;
+            else if (e->type == SDL_EVENT_FINGER_UP) {
+                menu_fps_flash();
+                tap_id = 0;
+            }
+        }
+    }
     int slot = -1;
     for (int i = 0; i < 10; i++)
         if (fingers[i].id == e->tfinger.fingerID + 1) slot = i;

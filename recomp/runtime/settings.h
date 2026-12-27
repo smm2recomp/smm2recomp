@@ -66,6 +66,7 @@ typedef struct {
     bool mute_in_background;  // silence the output while the window is unfocused / minimized or the app is in the
                               // background (Audio tab, #76): runtime/services/audio.c, bg_mute.h
     bool show_fps;
+    bool tap_fps;      // a tap on the screen (not on a touch control) shows the frame rate for a few seconds (menu.mm)
     bool show_memory;  // the app's memory use in the corner (menu.mm, platform.h plat_memory_used)
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
     bool menu_ab_swap;   // a controller's A and B trade places in the game's menus, not in play (#84; SMM2's title

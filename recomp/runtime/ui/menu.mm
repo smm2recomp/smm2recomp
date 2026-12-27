@@ -195,6 +195,29 @@ static char g_kbd_title[200];  // the game's header or guide text, if it gives o
 static int g_kbd_max = 8;
 static bool capturing() { return g_open.load() || g_kbd.load() == 1; }
 // The on-screen controller's menu button (runtime/ui/touchpad.mm)
+// A tap on the screen shows the frame rate for a few seconds (Settings > On screen > Tap for FPS; on by default on
+// iPhone / iPad): touchpad.mm reports a short touch that wasn't on a touch control (it still goes to the game too);
+// shown 2.5 s, then it fades over 1 s. Light: a counter per frame, and a small window only while it shows.
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+#define TAP_FPS_DEFAULT true
+#else
+#define TAP_FPS_DEFAULT false
+#endif
+extern "C" float touchpad_top_inset(void);  // runtime/ui/touchpad.mm
+extern "C" char g_window_shot_request[256];  // runtime/game_hooks.c (saved by the renderer)
+static std::atomic<double> g_flash_at{-100};
+static double g_flash_fps = 60;
+extern "C" void menu_fps_flash(void) {
+    if (g_settings.tap_fps) g_flash_at = SDL_GetTicksNS() / 1e9;
+}
+static float fps_flash_alpha(double now) {
+    double t = now - g_flash_at.load();
+    return t < 0 || t > 3.5 ? 0.0f : t < 2.5 ? 1.0f : (float)(3.5 - t);
+}
+
 extern "C" void menu_toggle(void) { set_open(!g_open.load()); }
 
 // A notice over the game for a few seconds (bottom centre), from any thread: menu_notice(text, seconds)
@@ -1069,6 +1092,10 @@ static void tab_advanced(void) {
     opt_section("On screen");
     opt_hint("The frame rate in the top right corner.");
     opt_toggle("Show FPS", &g_settings.show_fps, false, "Shows the frame rate in the top right corner.");
+    opt_hint("A tap on the screen shows the frame rate for a few seconds.");
+    opt_toggle("Tap for FPS", &g_settings.tap_fps, TAP_FPS_DEFAULT,
+               "A quick tap on the screen, away from the touch controls, shows the frame rate in the top right corner "
+               "for a few seconds. The tap still reaches the game as usual.");
     opt_hint("The app's memory use in the top right corner.");
     opt_toggle("Show memory use", &g_settings.show_memory, false,
                "Shows how much memory the app uses in the top right corner, once a second (on iPad and iPhone also how "
@@ -1775,7 +1802,28 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         extern bool game_online_setup_due(void);  // runtime/game_hooks.c (the game's own, or none)
         if (++frames == 120 && game_online_setup_due()) menu_online_setup_open(true);
     }
-    if (!open && !kbd && !g_settings.show_fps && !g_settings.show_memory && !ov_img && !touchpad_visible() && !notice_active()) {
+    {   // the frame rate for a tap's flash (fps_flash below): frames counted here, every presented frame, read once a
+        // second - io.Framerate is only kept while the overlay draws, which it skips while nothing is on it
+        static double t0;
+        static long n;
+        const double t = SDL_GetTicksNS() / 1e9;
+        n++;
+        if (t - t0 >= 1.0) { if (t0 > 0) g_flash_fps = n / (t - t0); n = 0, t0 = t; }
+    }
+    {   // (test) LARECOMP_TEST_TAP_FPS=<frame>: a tap's flash at that frame, the window saved 30 and 260 frames after
+        // (build/tapfps_on.png shown, build/tapfps_off.png faded)
+        static long at = -1, f;
+        if (at < 0) at = getenv("LARECOMP_TEST_TAP_FPS") ? atol(getenv("LARECOMP_TEST_TAP_FPS")) : 0;
+        if (at > 0) {
+            f++;
+            if (f == at) menu_fps_flash(), LOG("[ui] test: a tap's frame rate (tap for FPS %s)\n", g_settings.tap_fps ? "on" : "off");
+            if (f == at + 30) snprintf(g_window_shot_request, sizeof g_window_shot_request, "build/tapfps_on.png");
+            if (f == at + 260) snprintf(g_window_shot_request, sizeof g_window_shot_request, "build/tapfps_off.png");
+            if (f > at && f <= at + 600 && (f - at) % 60 == 0) LOG("[ui] test: tap for FPS reads %.1f fps\n", g_flash_fps);
+        }
+    }
+    const float flash = fps_flash_alpha(SDL_GetTicksNS() / 1e9);
+    if (!open && !kbd && !g_settings.show_fps && !g_settings.show_memory && flash <= 0 && !ov_img && !touchpad_visible() && !notice_active()) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }
@@ -1868,6 +1916,17 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::End();
     }
 
+    if (flash > 0 && !g_settings.show_fps && !open) {  // (a tap's frame rate: top right, under the touch controls' top row)
+        float y = fmaxf(16 * scale, touchpad_top_inset() * io.DisplaySize.y + 8 * scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, flash);
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16 * scale, y), 0, ImVec2(1, 0));
+        ImGui::SetNextWindowBgAlpha(0.5f);
+        ImGui::Begin("##tapfps", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                           ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::Text("%.0f fps", g_flash_fps);
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
     if (!open && !kbd) touchpad_draw((float)tw, (float)th);
     if (!open && notice_active()) {
         char t[512];

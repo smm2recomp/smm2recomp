@@ -1,4 +1,7 @@
 #include "settings.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "game.h"
 
 #include <stdio.h>
@@ -29,6 +32,11 @@ Settings g_settings = {
     .movie_audio = true,
     .skip_intro = false,
     .show_fps = false,
+#if (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+    .tap_fps = true,  // (iPhone / iPad: touch is the input there is)
+#else
+    .tap_fps = false,
+#endif
     .show_memory = false,
     .inv_keys = true,
     .tracker = true,
@@ -122,6 +130,7 @@ void settings_load(void) {
         else if (!strcmp(key, "mute_in_background")) g_settings.mute_in_background = atoi(val) != 0;
         else if (!strcmp(key, "skip_intro")) g_settings.skip_intro = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
+        else if (!strcmp(key, "tap_fps")) g_settings.tap_fps = atoi(val) != 0;
         else if (!strcmp(key, "show_memory")) g_settings.show_memory = atoi(val) != 0;
         else if (!strcmp(key, "ahead_fast")) g_settings.ahead_fast = atoi(val) != 0;
         else if (!strcmp(key, "theme")) {  // (a name from g_theme_names; anything else: the default)
@@ -212,6 +221,7 @@ void settings_save(void) {
     fprintf(f, "mute_in_background = %d\n", g_settings.mute_in_background);
     fprintf(f, "skip_intro = %d\n", g_settings.skip_intro);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
+    fprintf(f, "tap_fps = %d\n", g_settings.tap_fps);
     fprintf(f, "show_memory = %d\n", g_settings.show_memory);
     fprintf(f, "ahead_fast = %d\n", g_settings.ahead_fast);
     fprintf(f, "theme = %s\n", g_theme_names[g_settings.theme >= 0 && g_settings.theme < N_THEMES ? g_settings.theme : THEME_DEFAULT]);
