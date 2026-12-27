@@ -98,3 +98,19 @@ int coop_players_standing(void) {
     }
     return n;
 }
+
+// Start Over from the pause in a co-op course (bridge.c restart_exec): every player is taken down, as SMM2's restart
+// takes down its one player, so the course restarts for all. One life goes, as with one player: each player's miss
+// asks endless.c start_course, and the first ask of a Start Over posts the miss; the others take nothing, until the
+// course is set up again (coop_restart_end, the bridge's retry).
+static _Atomic int g_restart;  // 0 none, 1 a Start Over whose miss isn't posted yet, 2 posted
+void coop_restart_begin(void) { g_restart = 1; }
+int coop_restart_take(void) {  // 1: post this miss (the Start Over's), 2: take no life (its other players), 0: none
+    int r = g_restart;
+    if (r == 1) g_restart = 2;
+    return r;
+}
+void coop_restart_end(void) {
+    if (g_restart) LOG("[mod] co-op: Start Over done, the course is set up again\n");
+    g_restart = 0;
+}

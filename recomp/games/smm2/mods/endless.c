@@ -1629,7 +1629,18 @@ WRAPPER(start_course, 0x14ecf30, answers_run()) {
     }
     // co-op: the game asks this for any player's miss (its Endless code knows one player); SMM2's local multiplayer
     // rule is that the course is only lost when every player is down (owner, 2026-10-21): while one stands, no life
-    if (coop_in_course()) {
+    int restart = coop_in_course() ? coop_restart_take() : 0;
+    if (restart == 2) {  // (a co-op Start Over's other players: its one life is posted already)
+        pthread_mutex_lock(&state_lock);
+        uint32_t lives = runs[d].lives, clears = runs[d].clears;
+        pthread_mutex_unlock(&state_lock);
+        set_play(c, no, d, lives, clears);
+        LOG("[mod] co-op: Start Over on %s: another player down, no further life (lives %u)\n", code, lives);
+        finish(c, no, true, 2);
+        return;
+    }
+    if (restart == 1) LOG("[mod] co-op: Start Over on %s: every player down, one life\n", code);
+    if (coop_in_course() && !restart) {
         int up = coop_players_standing();
         if (up > 0) {
             pthread_mutex_lock(&state_lock);

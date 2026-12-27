@@ -417,6 +417,45 @@ extern "C" void tvout_init(SDL_Window *win) {
     tv_route("start");
 }
 
+// The parts of the window the device covers (iOS 27.1+, an app built with its SDK: the window is the whole screen, the
+// iPhone Duo's outer screen with its button section too; linked against an earlier SDK the system kept the app out of
+// it, the black area). The picture draws under them; the touch controls, the menu and the game's own safe area keep
+// clear: each occlusion region goes into the safe area (the root view controller's additional insets, the edge it is
+// nearest), which SDL's safe area and so touchpad.mm and menu.mm follow. The division (the fold) is only logged.
+static void occlusion_keep_clear(void) API_AVAILABLE(ios(27.1)) {
+    UIViewController *vc = g_game_win.rootViewController;
+    if (!vc) return;
+    CGRect b = g_game_view.bounds;
+    CGFloat W = b.size.width, H = b.size.height;
+    UIEdgeInsets need = UIEdgeInsetsZero;
+    NSMutableString *desc = [NSMutableString string];
+    for (UIViewReservedRegion *r in [g_game_view reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind]) {
+        if (!r.active) continue;
+        CGRect f = CGRectIntersection(r.frame, b);
+        [desc appendFormat:@" occlusion %.0f,%.0f %.0fx%.0f", r.frame.origin.x, r.frame.origin.y, r.frame.size.width, r.frame.size.height];
+        if (CGRectIsNull(f) || CGRectIsEmpty(f)) continue;
+        CGFloat l = CGRectGetMaxX(f), rt = W - CGRectGetMinX(f), t = CGRectGetMaxY(f), bt = H - CGRectGetMinY(f);
+        CGFloat m = fmin(fmin(l, rt), fmin(t, bt));
+        if (m == l) need.left = fmax(need.left, l);
+        else if (m == rt) need.right = fmax(need.right, rt);
+        else if (m == t) need.top = fmax(need.top, t);
+        else need.bottom = fmax(need.bottom, bt);
+    }
+    for (UIViewReservedRegion *r in [g_game_view reservedRegionsOfKind:UIViewReservedRegionKind.divisionRegionKind])
+        if (r.active) [desc appendFormat:@" division %.0f,%.0f %.0fx%.0f", r.frame.origin.x, r.frame.origin.y, r.frame.size.width, r.frame.size.height];
+    UIEdgeInsets add = vc.additionalSafeAreaInsets, now = g_game_view.safeAreaInsets;
+    UIEdgeInsets base = UIEdgeInsetsMake(now.top - add.top, now.left - add.left, now.bottom - add.bottom, now.right - add.right);
+    UIEdgeInsets want = UIEdgeInsetsMake(fmax(0, need.top - base.top), fmax(0, need.left - base.left),
+                                         fmax(0, need.bottom - base.bottom), fmax(0, need.right - base.right));
+    static NSString *was_desc;
+    if (!UIEdgeInsetsEqualToEdgeInsets(want, add) || ![desc isEqualToString:was_desc ?: @"-"]) {
+        rt_log("[screen] reserved regions:%s; touch controls and menu kept clear by top %.0f left %.0f bottom %.0f right %.0f\n",
+               desc.length ? desc.UTF8String : " none", want.top, want.left, want.bottom, want.right);
+        was_desc = [desc copy];
+        if (!UIEdgeInsetsEqualToEdgeInsets(want, add)) vc.additionalSafeAreaInsets = want;
+    }
+}
+
 // The UI thread's loops (game and start screen), a few times a second: puts things right if UIKit or SDL moved them
 // (SDL's fullscreen toggle resizes its window), and logs the accessory's availability as it changes
 extern "C" void tvout_tick(void) {
@@ -441,6 +480,11 @@ extern "C" void tvout_tick(void) {
                        i.bottom, i.right);
             }
         }
+    }
+    if (@available(iOS 27.1, *)) {
+        if (!g_on_tv && g_game_view) occlusion_keep_clear();
+        else if (g_on_tv && !UIEdgeInsetsEqualToEdgeInsets(g_game_win.rootViewController.additionalSafeAreaInsets, UIEdgeInsetsZero))
+            g_game_win.rootViewController.additionalSafeAreaInsets = UIEdgeInsetsZero;  // (the TV: nothing covers it)
     }
     if (@available(iOS 27.0, *)) {
         static int was = -1;

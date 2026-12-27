@@ -113,6 +113,9 @@ int coop_players(void);         // coop.c: players for an Endless / 100 Mario co
 void coop_course(bool on);       // coop.c (hooks.c): the course starting is played in co-op, or not
 bool coop_in_course(void);      // coop.c: the course being played is in co-op
 int coop_players_standing(void); // coop.c: players in the course now who are neither down nor in a bubble
+void coop_restart_begin(void);   // coop.c: a Start Over from the pause takes every player down (bridge.c)
+int coop_restart_take(void);     // coop.c: 1 post this miss (the Start Over's), 2 no life (its other players), 0 none
+void coop_restart_end(void);     // coop.c: the course is set up again
 int endless_course_style(void);  // endless.c: a run's current course style (0 SMB1 .. 4 3D World), -1 none, -2 unknown
 void endless_note_course(uint64_t data_id, const char *code);  // course.c -> endless.c: which code a data id is
 // hybrid (online.c -> endless.c): the player id the backend's own record gives the player; from then on the player's
