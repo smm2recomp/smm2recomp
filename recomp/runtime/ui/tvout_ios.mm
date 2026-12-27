@@ -1,7 +1,9 @@
-// TV out (iPad / iPhone with a TV or monitor on USB-C / HDMI): the game goes full screen on the TV and the device's own
-// screen goes black (a short note first). Touches, the trackpad / mouse and keys still work: the device's screen maps
-// onto the TV's picture (a touch in the middle of the iPad is a touch in the middle of the TV). Unplugging the TV brings
-// the game back to the device; quitting gives the TV back to iPadOS (its extended desktop).
+// TV out (iPad / iPhone with a TV or monitor on USB-C / HDMI, or AirPlay): the game renders to the TV at the TV's own
+// resolution (not a mirror of the device) and the device shows "Outputting to TV", then goes black. Touches, the
+// trackpad / mouse and keys still work: the device's screen maps onto the TV's picture (a touch in the middle of the
+// iPad is a touch in the middle of the TV, so the on-screen controls the TV shows can be played by position). A
+// Menu button on the device (it shows again with any touch) opens the overlay menu. Connecting or disconnecting
+// mid-game moves the game; quitting gives the TV back to iOS. The approach, for other ports: docs/tv-out-ios.md.
 //
 // How: iPadOS 27 hands an app the TV only when a view controller registers an external-display scene accessory
 // (UISceneAccessory.externalNonInteractive; without it the TV stays the extended desktop and the app never sees it).
@@ -52,7 +54,9 @@ static UIWindowScene *g_app_scene;    // the device's scene
 static UIWindowScene *g_tv_scene;     // the TV's (from the scene accessory)
 static UIWindow *g_pad_win;           // the device's screen while the game is on the TV
 static UIViewController *g_pad_vc;
-static UILabel *g_note;
+static UIView *g_note;                // "Outputting to TV" and the Menu button (fade out, back with a touch)
+static void note_show(double secs);
+extern "C" void menu_toggle(void);    // runtime/ui/menu.mm
 static id g_reg;                      // UISceneAccessoryRegistration (iOS 27)
 static bool g_off;
 static std::atomic<bool> g_on_tv{false};
@@ -97,6 +101,7 @@ static void pad_touches(UIView *v, NSSet<UITouch *> *touches, UIEvent *event, in
     CGSize b = v.bounds.size;
     int ww = 1, wh = 1;
     SDL_GetWindowSize(g_win, &ww, &wh);
+    if (phase == 0) note_show(4);
     for (UITouch *t in touches) {
         CGPoint p = [t locationInView:v];
         float nx = b.width > 0 ? (float)fmin(fmax(p.x / b.width, 0), 1) : 0;
@@ -143,6 +148,28 @@ static void pad_touches(UIView *v, NSSet<UITouch *> *touches, UIEvent *event, in
 }
 @end
 
+// the note's view: only its button takes touches; the rest go to the pad view behind it (and on to the TV's picture)
+@interface RecompTVNoteView : UIView
+@end
+@implementation RecompTVNoteView
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *h = [super hitTest:p withEvent:e];
+    return h == self ? nil : h;
+}
+@end
+
+// "Outputting to TV" then black: shown when the game moves to the TV and for a few seconds after any touch
+static void note_show(double secs) {
+    UIView *n = g_note;
+    if (!n || !g_on_tv) return;
+    static unsigned gen;
+    unsigned mine = ++gen;
+    if (n.alpha < 1) [UIView animateWithDuration:0.2 animations:^{ n.alpha = 1; }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (mine == gen) [UIView animateWithDuration:0.8 animations:^{ n.alpha = 0; }];
+    });
+}
+
 @interface RecompTVPadVC : UIViewController
 @end
 @implementation RecompTVPadVC
@@ -155,20 +182,53 @@ static void pad_touches(UIView *v, NSSet<UITouch *> *touches, UIEvent *event, in
         h.allowedTouchTypes = @[ @(UITouchTypeIndirectPointer) ];
         [v addGestureRecognizer:h];
     }
+    UIView *note = [RecompTVNoteView new];  // (the whole screen, passing touches through except on the button)
+    note.translatesAutoresizingMaskIntoConstraints = NO;
+    note.alpha = 0;
+    [v addSubview:note];
+    [note.leadingAnchor constraintEqualToAnchor:v.leadingAnchor].active = YES;
+    [note.trailingAnchor constraintEqualToAnchor:v.trailingAnchor].active = YES;
+    [note.topAnchor constraintEqualToAnchor:v.topAnchor].active = YES;
+    [note.bottomAnchor constraintEqualToAnchor:v.bottomAnchor].active = YES;
+    note.userInteractionEnabled = YES;
+    UILabel *t = [UILabel new];
+    t.text = @"Outputting to TV";
+    t.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+    t.font = [UIFont systemFontOfSize:28 weight:UIFontWeightSemibold];
     UILabel *l = [UILabel new];
-    l.numberOfLines = 2;
-    l.textAlignment = NSTextAlignmentCenter;
-    l.text = @"Playing on the TV\nThis screen stays black; touches here work on the TV's picture";
+    l.numberOfLines = 0;
+    l.text = @"This screen goes black. Touches here work on the TV's picture.";
     l.textColor = [UIColor colorWithWhite:1 alpha:0.5];
-    l.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
-    l.alpha = 0;
-    l.translatesAutoresizingMaskIntoConstraints = NO;
-    l.userInteractionEnabled = NO;
-    [v addSubview:l];
-    [l.centerXAnchor constraintEqualToAnchor:v.centerXAnchor].active = YES;
-    [l.centerYAnchor constraintEqualToAnchor:v.centerYAnchor].active = YES;
-    g_note = l;
+    l.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    for (UILabel *x in @[ t, l ]) {
+        x.textAlignment = NSTextAlignmentCenter;
+        x.userInteractionEnabled = NO;
+        x.translatesAutoresizingMaskIntoConstraints = NO;
+        [note addSubview:x];
+        [x.centerXAnchor constraintEqualToAnchor:note.centerXAnchor].active = YES;
+        [x.widthAnchor constraintLessThanOrEqualToAnchor:note.widthAnchor multiplier:0.8].active = YES;
+    }
+    [t.bottomAnchor constraintEqualToAnchor:note.centerYAnchor constant:-6].active = YES;
+    [l.topAnchor constraintEqualToAnchor:note.centerYAnchor constant:6].active = YES;
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:@"Menu" forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    b.tintColor = [UIColor colorWithWhite:1 alpha:0.8];
+    b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+    b.layer.cornerRadius = 10;
+    b.contentEdgeInsets = UIEdgeInsetsMake(8, 18, 8, 18);
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    [b addTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventTouchUpInside];
+    [note addSubview:b];
+    [b.trailingAnchor constraintEqualToAnchor:note.safeAreaLayoutGuide.trailingAnchor constant:-16].active = YES;
+    [b.topAnchor constraintEqualToAnchor:note.safeAreaLayoutGuide.topAnchor constant:16].active = YES;
+    g_note = note;
     self.view = v;
+}
+- (void)menuTapped {
+    rt_log("[tv] Menu tapped on the device\n");
+    menu_toggle();
+    note_show(4);
 }
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
@@ -272,11 +332,7 @@ static void tv_route(const char *why) {  // main thread
             g_pad_win.hidden = NO;
             [g_pad_win makeKeyAndVisible];
             [g_pad_vc becomeFirstResponder];
-            g_note.alpha = 1;
-            UILabel *note = g_note;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                [UIView animateWithDuration:0.8 animations:^{ note.alpha = 0; }];
-            });
+            note_show(6);
         }
         if (moved || resized)
             rt_log("[tv] (%s) game on the TV: %.0fx%.0f pt -> %.0fx%.0f px (scale %.3f), pacing to the TV's %.0f Hz; "
@@ -396,6 +452,7 @@ extern "C" void tvout_tick(void) {
 }
 
 extern "C" float tvout_display_hz(void) { return g_on_tv ? g_tv_hz.load() : 0; }
+extern "C" bool tvout_on(void) { return g_on_tv; }
 
 extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph) {
     if (w && w == g_win && g_on_tv && g_px_w > 0) { *pw = g_px_w, *ph = g_px_h; return; }
@@ -407,6 +464,7 @@ extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph) {
 extern "C" void tvout_init(SDL_Window *) {}
 extern "C" void tvout_tick(void) {}
 extern "C" float tvout_display_hz(void) { return 0; }
+extern "C" bool tvout_on(void) { return false; }
 extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph) { SDL_GetWindowSizeInPixels(w, pw, ph); }
 
 #endif
