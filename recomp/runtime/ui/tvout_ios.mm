@@ -21,7 +21,9 @@
 #include <SDL3/SDL.h>
 #include <atomic>
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
+#include <string.h>
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -431,6 +433,22 @@ extern "C" void tvout_init(SDL_Window *win) {
 // it, the black area). The picture draws under them; the touch controls, the menu and the game's own safe area keep
 // clear: each occlusion region goes into the safe area (the root view controller's additional insets, the edge it is
 // nearest), which SDL's safe area and so touchpad.mm and menu.mm follow. The division (the fold) is only logged.
+// The occlusion regions as last seen (view points; -1: none known: before iOS 27.1, an earlier SDK, on the TV), for the
+// touch controls (touchpad.mm), which keep clear only of a region level with them: iOS's own left inset on the Duo's
+// outer screen is the corner's width down the whole edge, but only the corner is covered [obs 2026-12-27: safe area
+// left 84, occlusion 0,0 84x82 (167x84 at times) and 29,29 37x37; touches at the edge lower down reach the game].
+static pthread_mutex_t g_occ_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_occ_n = -1;
+static float g_occ[8][4], g_occ_vw, g_occ_vh;
+extern "C" int tvout_reserved(float (*out)[4], int max, float *vw, float *vh) {
+    pthread_mutex_lock(&g_occ_lock);
+    int n = g_occ_n;
+    for (int i = 0; i < n && i < max; i++) memcpy(out[i], g_occ[i], sizeof g_occ[i]);
+    *vw = g_occ_vw, *vh = g_occ_vh;
+    pthread_mutex_unlock(&g_occ_lock);
+    return n < max ? n : max;
+}
+__attribute__((unused)) static void occlusion_forget(void) { pthread_mutex_lock(&g_occ_lock); g_occ_n = -1; pthread_mutex_unlock(&g_occ_lock); }
 #if SDK_27_1
 static void occlusion_keep_clear(void) API_AVAILABLE(ios(27.1)) {
     UIViewController *vc = g_game_win.rootViewController;
@@ -439,11 +457,14 @@ static void occlusion_keep_clear(void) API_AVAILABLE(ios(27.1)) {
     CGFloat W = b.size.width, H = b.size.height;
     UIEdgeInsets need = UIEdgeInsetsZero;
     NSMutableString *desc = [NSMutableString string];
+    float occ[8][4];
+    int nocc = 0;
     for (UIViewReservedRegion *r in [g_game_view reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind]) {
         if (!r.active) continue;
         CGRect f = CGRectIntersection(r.frame, b);
         [desc appendFormat:@" occlusion %.0f,%.0f %.0fx%.0f", r.frame.origin.x, r.frame.origin.y, r.frame.size.width, r.frame.size.height];
         if (CGRectIsNull(f) || CGRectIsEmpty(f)) continue;
+        if (nocc < 8) occ[nocc][0] = f.origin.x, occ[nocc][1] = f.origin.y, occ[nocc][2] = f.size.width, occ[nocc][3] = f.size.height, nocc++;
         CGFloat l = CGRectGetMaxX(f), rt = W - CGRectGetMinX(f), t = CGRectGetMaxY(f), bt = H - CGRectGetMinY(f);
         CGFloat m = fmin(fmin(l, rt), fmin(t, bt));
         if (m == l) need.left = fmax(need.left, l);
@@ -453,6 +474,10 @@ static void occlusion_keep_clear(void) API_AVAILABLE(ios(27.1)) {
     }
     for (UIViewReservedRegion *r in [g_game_view reservedRegionsOfKind:UIViewReservedRegionKind.divisionRegionKind])
         if (r.active) [desc appendFormat:@" division %.0f,%.0f %.0fx%.0f", r.frame.origin.x, r.frame.origin.y, r.frame.size.width, r.frame.size.height];
+    pthread_mutex_lock(&g_occ_lock);
+    memcpy(g_occ, occ, sizeof occ);
+    g_occ_n = nocc, g_occ_vw = (float)W, g_occ_vh = (float)H;
+    pthread_mutex_unlock(&g_occ_lock);
     UIEdgeInsets add = vc.additionalSafeAreaInsets, now = g_game_view.safeAreaInsets;
     UIEdgeInsets base = UIEdgeInsetsMake(now.top - add.top, now.left - add.left, now.bottom - add.bottom, now.right - add.right);
     UIEdgeInsets want = UIEdgeInsetsMake(fmax(0, need.top - base.top), fmax(0, need.left - base.left),
@@ -495,8 +520,11 @@ extern "C" void tvout_tick(void) {
 #if SDK_27_1
     if (@available(iOS 27.1, *)) {
         if (!g_on_tv && g_game_view) occlusion_keep_clear();
-        else if (g_on_tv && !UIEdgeInsetsEqualToEdgeInsets(g_game_win.rootViewController.additionalSafeAreaInsets, UIEdgeInsetsZero))
-            g_game_win.rootViewController.additionalSafeAreaInsets = UIEdgeInsetsZero;  // (the TV: nothing covers it)
+        else if (g_on_tv) {
+            occlusion_forget();
+            if (!UIEdgeInsetsEqualToEdgeInsets(g_game_win.rootViewController.additionalSafeAreaInsets, UIEdgeInsetsZero))
+                g_game_win.rootViewController.additionalSafeAreaInsets = UIEdgeInsetsZero;  // (the TV: nothing covers it)
+        }
     }
 #endif
 #if SDK_27
@@ -554,6 +582,7 @@ extern "C" void tvout_tick(void) {}
 extern "C" float tvout_display_hz(void) { return 0; }
 extern "C" bool tvout_on(void) { return false; }
 extern "C" float tvout_render_cap(void) { return 0; }
+extern "C" int tvout_reserved(float (*)[4], int, float *, float *) { return -1; }
 extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph) { SDL_GetWindowSizeInPixels(w, pw, ph); }
 
 #endif

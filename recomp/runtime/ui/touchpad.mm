@@ -58,8 +58,27 @@ static void update_insets(SDL_Window *win) {
     g_inset_l = (float)safe.x * k, g_inset_r = (float)(ww - safe.x - safe.w) * k;
 }
 
+// The parts of the screen the device covers, when it says (iOS 27.1+: tvout_ios.mm; -1 otherwise): a control keeps
+// clear of a region level with it only, not of the whole side iOS's safe area gives up for it (the iPhone Duo's outer
+// screen: a corner covered, a left inset the corner's width down the whole edge, so the left controls sat well in
+// from the edge while the right ones hugged it). No region reported: the safe area's insets, as before.
+extern "C" int tvout_reserved(float (*out)[4], int max, float *vw, float *vh);  // runtime/ui/tvout_ios.mm
+static float side_inset(bool right, float y, float r, float w, float h) {
+    float occ[8][4], vw = 0, vh = 0;
+    int n = tvout_reserved(occ, 8, &vw, &vh);
+    if (n <= 0 || vw <= 0 || vh <= 0) return right ? g_inset_r.load() : g_inset_l.load();
+    float kx = w / vw, ky = h / vh, m = 0.01f * h, reach = r * 1.25f + m, in = 0;  // (1.25: the touch radius, hit())
+    for (int i = 0; i < n; i++) {
+        float x0 = occ[i][0] * kx, y0 = occ[i][1] * ky, x1 = x0 + occ[i][2] * kx, y1 = y0 + occ[i][3] * ky;
+        if (y1 <= y - reach || y0 >= y + reach) continue;  // (not level with the control)
+        if (!right && x0 < 0.5f * w) in = fmaxf(in, x1 + m);
+        if (right && x1 > 0.5f * w) in = fmaxf(in, w - x0 + m);
+    }
+    return in;
+}
 static float cx(const Control &c, float w, float h) {
-    return c.x < 0 ? w - g_inset_r.load() + c.x * h : g_inset_l.load() + c.x * h;
+    float y = c.y * h, r = c.r * h;
+    return c.x < 0 ? w - side_inset(true, y, r, w, h) + c.x * h : side_inset(false, y, r, w, h) + c.x * h;
 }
 
 // Where each control is now, in window pixels (centre, radius), and whether the bar layout is in use
