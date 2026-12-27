@@ -108,6 +108,12 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
     // iPhone / iPad: Match display and its fractions render at most 2160 lines (4K). The device's own screens are
     // below it; a TV on iPadOS 27 can report twice its size (runtime/ui/tvout_ios.mm), and 4x ran out of memory.
     if (forced <= 0 && !(mode >= 1 && mode <= 8)) h = fmin(h, 2.0);
+    {   // an iPhone's picture on a TV: at most 1080 lines, whatever the setting; MetalFX scales it up to the TV
+        // (a 1440p monitor at 1.4x kept the phone's GPU at 14 of 16.7 ms a frame, and slowed down once it was warm)
+        extern float tvout_render_cap(void);  // runtime/ui/tvout_ios.mm: 0 when there's no cap
+        float cap = tvout_render_cap();
+        if (cap > 0 && forced <= 0) h = fmin(h, cap);
+    }
 #endif
     h = fmax(h, 0.1);  // (.25x of a small window)
     // Screen fit: how far past Fit the image is scaled (1 = Fit; Fill = the scale that covers the window)

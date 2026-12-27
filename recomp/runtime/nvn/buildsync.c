@@ -33,6 +33,7 @@ static double now_ms(void) {
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t done = PTHREAD_COND_INITIALIZER;
 static int inflight;
+static _Atomic int waiting;  // draws waiting for a build now (the compile-ahead holds off meanwhile)
 static double last_activity;  // (now_ms of the last build started or finished)
 
 void build_begin(void) {
@@ -70,12 +71,15 @@ int build_wait(_Atomic int *state, const char *what) {
     int s = atomic_load(state);
     if (s != BUILD_PENDING) return s;
     double t0 = now_ms();
+    atomic_fetch_add(&waiting, 1);
     pthread_mutex_lock(&lock);
     while ((s = atomic_load(state)) == BUILD_PENDING) pthread_cond_wait(&done, &lock);
+    atomic_fetch_sub(&waiting, 1);
     count_wait(now_ms() - t0, state, what);
     pthread_mutex_unlock(&lock);
     return s;
 }
+int build_waiting(void) { return atomic_load(&waiting); }
 int build_inflight(void) {
     pthread_mutex_lock(&lock);
     int n = inflight;
@@ -210,8 +214,10 @@ void job_run_or_wait(JobQueue *q, BuildJob *j) {
         run_job(j);
         pthread_mutex_lock(&lock);
     } else {
+        atomic_fetch_add(&waiting, 1);
         pthread_mutex_lock(&lock);
         while (atomic_load(&j->state) != JOB_DONE) pthread_cond_wait(&done, &lock);
+        atomic_fetch_sub(&waiting, 1);
     }
     count_wait(now_ms() - t0, j, "job");
     pthread_mutex_unlock(&lock);

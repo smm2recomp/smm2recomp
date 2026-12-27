@@ -62,6 +62,7 @@ static bool g_off;
 static std::atomic<bool> g_on_tv{false};
 static std::atomic<int> g_px_w{0}, g_px_h{0};
 static std::atomic<float> g_tv_hz{0};
+static std::atomic<bool> g_is_phone{false};  // an iPhone (set in tvout_init, on the main thread)
 
 static void tv_route(const char *why);
 static void log_screens(const char *why) {
@@ -380,6 +381,7 @@ extern "C" void tvout_init(SDL_Window *win) {
     if (!uw || !uw.windowScene) { rt_log("[tv] no UIWindow / scene for the game window: TV out off\n"); return; }
     g_win = win;
     g_game_win = uw;
+    g_is_phone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
     g_game_view = uw.rootViewController.view;
     g_dev_scale = g_game_view.layer.contentsScale > 0 ? g_game_view.layer.contentsScale : uw.screen.nativeScale;
     g_app_scene = uw.windowScene;
@@ -423,6 +425,23 @@ extern "C" void tvout_tick(void) {
     Uint64 now = SDL_GetTicks();
     if (now - last < 250) return;
     last = now;
+    {  // the device's window and its safe area, logged as they change (iPhone Duo: outer / inner screen, folding)
+        static CGRect was_b;
+        static UIEdgeInsets was_i;
+        if (!g_on_tv && g_game_view) {
+            CGRect b = g_game_win.bounds;
+            UIEdgeInsets i = g_game_view.safeAreaInsets;
+            if (!CGRectEqualToRect(b, was_b) || !UIEdgeInsetsEqualToEdgeInsets(i, was_i)) {
+                was_b = b, was_i = i;
+                UIScreen *sc = g_game_win.screen;
+                rt_log("[screen] window %.0fx%.0f pt @%.2f (screen %.0fx%.0f pt, mode %.0fx%.0f), safe area insets "
+                       "top %.0f left %.0f bottom %.0f right %.0f\n",
+                       b.size.width, b.size.height, g_game_view.contentScaleFactor, sc.bounds.size.width,
+                       sc.bounds.size.height, sc.currentMode.size.width, sc.currentMode.size.height, i.top, i.left,
+                       i.bottom, i.right);
+            }
+        }
+    }
     if (@available(iOS 27.0, *)) {
         static int was = -1;
         UISceneAccessoryRegistration *r = g_reg;
@@ -453,6 +472,16 @@ extern "C" void tvout_tick(void) {
 
 extern "C" float tvout_display_hz(void) { return g_on_tv ? g_tv_hz.load() : 0; }
 extern "C" bool tvout_on(void) { return g_on_tv; }
+// The render height cap on a TV, in units of 1080 lines (runtime/nvn/output_scale.c): an iPhone's GPU renders the
+// TV's picture at most at 1080p and MetalFX scales it up; an iPad's renders at the TV's size (up to 4K). 0: no cap.
+// RECOMP_TV_RENDER_LINES=<lines> overrides it (any device).
+extern "C" float tvout_render_cap(void) {
+    if (!g_on_tv) return 0;
+    static float env = -1;
+    if (env < 0) env = getenv("RECOMP_TV_RENDER_LINES") ? (float)atof(getenv("RECOMP_TV_RENDER_LINES")) / 1080.0f : 0;
+    if (env > 0) return env;
+    return g_is_phone ? 1.0f : 0;
+}
 
 extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph) {
     if (w && w == g_win && g_on_tv && g_px_w > 0) { *pw = g_px_w, *ph = g_px_h; return; }
@@ -465,6 +494,7 @@ extern "C" void tvout_init(SDL_Window *) {}
 extern "C" void tvout_tick(void) {}
 extern "C" float tvout_display_hz(void) { return 0; }
 extern "C" bool tvout_on(void) { return false; }
+extern "C" float tvout_render_cap(void) { return 0; }
 extern "C" void ui_window_pixels(SDL_Window *w, int *pw, int *ph) { SDL_GetWindowSizeInPixels(w, pw, ph); }
 
 #endif

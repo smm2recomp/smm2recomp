@@ -1965,7 +1965,7 @@ static NSString *shader_salt(void) {
 // waiting 1-2 s in all). Now, from the game's first program on (its key's window origin and depth mode are then
 // known), a background thread translates what the game will draw - the programs it sets up (shader_ahead_program_set)
 // and every shader in its files in the RomFS (shader_ahead_scan), in the order ahead_scanned() gives - with that key
-// and compiles the sources Metal hasn't seen, 4 at a time (2 on iOS) at utility priority. It waits while the game is
+// and compiles the sources Metal hasn't seen, 4 at a time (1 on iOS) at utility priority. It waits while the game is
 // building (build_idle_ms(): the game's own first uses go first) and while the device is hot or in low power mode.
 // What it compiles lands in Metal's own shader cache, where the game's first use then finds it (a hit costs well under
 // a millisecond). Nothing is kept but the sources' hashes. A whole pass is about 6900 sources, 7-11 minutes on an M4
@@ -2014,6 +2014,34 @@ static bool ahead_has_file(char kind, const char *msl) {  // (compiled anyway: p
 
 typedef struct { dispatch_semaphore_t slots; dispatch_group_t group; dispatch_queue_t q; } AheadCtx;
 
+// cache/ahead.progress: what an unfinished pass has compiled so far (its stamp, then one source key per line), so
+// that the next start goes on from there instead of compiling them all again (on an iPhone a pass takes longer than
+// most sessions: each start had redone 4000+ compiles). Saved every 200 compiles and when the pass stops.
+static NSString *g_ahead_stamp;
+static void ahead_progress_save(void) {
+    NSString *stamp = g_ahead_stamp;
+    if (!stamp || ah.map_only) return;
+    NSMutableString *out = [stamp mutableCopy];
+    @synchronized(ah.done) {
+        for (NSNumber *k in ah.done) [out appendFormat:@"%llx\n", k.unsignedLongLongValue];
+    }
+    mkdir("cache", 0755);
+    [out writeToFile:@"cache/ahead.progress" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+static int ahead_progress_load(NSString *stamp) {  // (the keys into ah.done and ah.known: not compiled again)
+    NSString *t = [NSString stringWithContentsOfFile:@"cache/ahead.progress" encoding:NSUTF8StringEncoding error:nil];
+    if (!t || ![t hasPrefix:stamp]) return 0;
+    int n = 0;
+    for (NSString *line in [[t substringFromIndex:stamp.length] componentsSeparatedByString:@"\n"]) {
+        if (!line.length) continue;
+        NSNumber *k = @(strtoull(line.UTF8String, NULL, 16));
+        [ah.done addObject:k];
+        [ah.known addObject:k];
+        n++;
+    }
+    return n;
+}
+
 static void ahead_compile(char kind, const char *msl, const char *from, AheadCtx *cx) {
     NSNumber *key = @(fnv64(msl) ^ (uint64_t)kind);
     @synchronized(ah.done) {
@@ -2029,7 +2057,7 @@ static void ahead_compile(char kind, const char *msl, const char *from, AheadCtx
     if (quiet < 0) quiet = getenv("LARECOMP_AHEAD_QUIET_MS") ? atof(getenv("LARECOMP_AHEAD_QUIET_MS"))
                            : shader_ahead_fast() ? 0 : 1500;  // (Video > Shaders, full speed: no waiting)
     // (and while the device is hot or saving power: it's the game's to use first)
-    while ((build_idle_ms() < quiet || NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious ||
+    while ((build_waiting() > 0 || build_idle_ms() < quiet || NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious ||
             NSProcessInfo.processInfo.lowPowerModeEnabled) && !ah.stop)
         usleep(20000);
     dispatch_semaphore_wait(cx->slots, DISPATCH_TIME_FOREVER);
@@ -2046,6 +2074,7 @@ static void ahead_compile(char kind, const char *msl, const char *from, AheadCtx
             if (ok) { ah.compiled++; [ah.done addObject:key]; }
             else ah.failed++;
         }
+        if (ok && ah.compiled % 200 == 0) ahead_progress_save();
         dispatch_semaphore_signal(slots);
     });
 }
@@ -2097,7 +2126,10 @@ static bool ahead_scanned(const AheadShader *s, void *ud) {
     return !ah.stop;
 }
 
-static void ahead_stop(void) { ah.stop = 1; }
+static void ahead_stop(void) {
+    ah.stop = 1;
+    if (atomic_load(&ah.started) && ah.done) ahead_progress_save();  // (quitting: keep what this start compiled)
+}
 
 // (game thread: its first program, with the key the archives' programs will be compiled with)
 static void shader_ahead_start(const ShaderKey *vkey, const ShaderKey *fkey) {
@@ -2116,11 +2148,16 @@ static void shader_ahead_start(const ShaderKey *vkey, const ShaderKey *fkey) {
     ah.known = [NSMutableSet new];
     ah.done = [NSMutableSet new];
     ah.where = [NSMutableDictionary new];
+    g_ahead_stamp = stamp;
+    if (scan && !(mode && !strcmp(mode, "force"))) {
+        int had = ahead_progress_load(stamp);
+        if (had) LOG("[shader] compile-ahead: %d sources compiled by an earlier start (cache/ahead.progress) are skipped\n", had);
+    }
     atexit(ahead_stop);
     char *romfs = strdup(g_romfs_dir);
     int jobs = getenv("LARECOMP_AHEAD_JOBS") ? atoi(getenv("LARECOMP_AHEAD_JOBS"))
                : shader_ahead_fast() ? (int)NSProcessInfo.processInfo.activeProcessorCount
-               : TARGET_OS_IPHONE ? 2 : 4;
+               : TARGET_OS_IPHONE ? 1 : 4;  // (iPhone / iPad: one, so the game's own builds find the compiler free)
     shader_ahead_status_set(scan ? 1 : 2, 0, 0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         ah.t0 = ah.last_log = now_ms();
@@ -2144,6 +2181,9 @@ static void shader_ahead_start(const ShaderKey *vkey, const ShaderKey *fkey) {
             if (full && !ah.stop && !ah.map_only) {
                 mkdir("cache", 0755);
                 [stamp writeToFile:@"cache/ahead.done" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                unlink("cache/ahead.progress");
+            } else {
+                ahead_progress_save();
             }
             shader_ahead_status_set(full ? 2 : 0, st.shaders + st.programs, ah.compiled);
         }
@@ -3257,7 +3297,9 @@ static MTLRenderPipelineDescriptor *render_pipe_desc(const ExecState *s, const P
 @interface MPipe : NSObject {
 @public
     _Atomic int state;  // BUILD_*
+    _Atomic int taken;  // its build has started (the queue's block or a draw waiting for it: whichever comes first)
     id<MTLRenderPipelineState> pipe;
+    void (^build)(void);  // (set before the queue sees it; run once, by whoever takes it)
 }
 @end
 @implementation MPipe
@@ -3289,7 +3331,11 @@ static MPipe *pipe_request(Prog *pr, MTLRenderPipelineDescriptor *pd, NSString *
     pdc.fragmentFunction = pr->fs;
     NSString *k = [key copy];
     build_begin();
-    dispatch_async(q, ^{
+    // (the build runs once: from the queue, or - when a draw needs it first, still queued behind the scan's other
+    // requests - right away on the draw's thread: pipe_build_now. The game's own wait goes first.)
+    __unsafe_unretained MPipe *weak_fresh = fresh;
+    fresh->build = ^{
+        MPipe *fresh = weak_fresh;
         double t0 = now_ms();
         id<MTLRenderPipelineState> ps = pipeline_cache_find_render(pdc);
         if (!ps) {
@@ -3302,8 +3348,20 @@ static MPipe *pipe_request(Prog *pr, MTLRenderPipelineDescriptor *pd, NSString *
         }
         fresh->pipe = ps;
         build_finish(&fresh->state, ps ? BUILD_READY : BUILD_FAILED);
+    };
+    dispatch_async(q, ^{  // (the block keeps fresh alive until it has run)
+        if (!atomic_exchange(&fresh->taken, 1)) fresh->build();
     });
     return fresh;
+}
+// A draw needs this pipeline now: when its build hasn't started (queued behind others), it runs here first
+static void pipe_build_now(MPipe *m) {
+    void (^b)(void) = m->build;
+    if (b && !atomic_exchange(&m->taken, 1)) {
+        static int n;
+        if (n++ < 20) LOG("[shader] a draw's pipeline was still queued: built now, ahead of the rest\n");
+        b();
+    }
 }
 
 static void draw(CmdRec *r, bool indexed) {
@@ -3486,6 +3544,7 @@ static void draw(CmdRec *r, bool indexed) {
         uint64_t khash = pipe_key_hash(pk);
         MPipe *m = pipe_request(pr, pd, pk, khash, &created);
         if (created) g_prefetch.unforeseen++;  // (a build the scan didn't start)
+        pipe_build_now(m);
         build_wait(&m->state, "pipeline");
         void *t = pend_take(khash);
         if (t) CFRelease(t);

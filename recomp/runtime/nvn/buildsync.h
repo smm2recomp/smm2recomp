@@ -18,6 +18,7 @@ void build_finish(_Atomic int *state, int result);  // the build's result: one f
 int build_wait(_Atomic int *state, const char *what);  // until it isn't PENDING (counted in g_prefetch when it waits)
 void build_drain(void);                             // until no build is in flight (before a reset drops them)
 int build_inflight(void);                           // builds in flight now
+int build_waiting(void);                            // draws waiting for a build now
 double build_idle_ms(void);                         // since the last build started or finished (0 while any runs):
                                                     // the compile-ahead waits for the game's bursts to end
 
