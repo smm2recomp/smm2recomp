@@ -322,6 +322,8 @@ Added for SMM2:
 | `RECOMP_SOFT16=1` | (Metal) decode packed 16-bit colour textures (RGBA4 / RGB565 / RGB5A1) on the CPU, as on GPUs without them |
 | `RECOMP_NO_CORES=1` | run guest threads without per-core exclusivity (LAS's behaviour; SMM2 races then) |
 | `LARECOMP_RENDER_THREAD=0` / `1` | (run with the Vulkan backend only so far) the game's submissions translated on the submitting thread, as before / on a render thread of our own; over the settings file's `render_thread = default \| on \| off` (default: on, off on Apple systems; the `[rq]` line at start says what decided) |
+| `LARECOMP_VK_MIP_CHAIN=0` | (Vulkan) a draw into one mip level of a texture that samples only its larger levels gets a copy of the texture, as before; by default it reads them in place |
+| `LARECOMP_VK_DEPTH_DIRECT=0` / `1` | (Vulkan) a draw that samples the depth it only tests against gets a copy of it, as before / reads it in place (default: in place, copied on NVIDIA) |
 | `LARECOMP_SYNC_EARLY=0` | (Vulkan) a fence wait waits for the fence's own submission, as before; by default it waits one fence behind, so the game builds the next frame while the GPU draws this one (`runtime/nvn/vulkan/exec.c` `renderer_wait_seq`) |
 | `LARECOMP_SYNC_KEEPS_CORE=1` | (Vulkan) a guest thread keeps its emulated core while it waits for the GPU at a fence, as before; by default it gives the core up |
 | `LARECOMP_SUBMIT_KEEPS_CORE=1` | with the render thread off, a guest thread keeps its emulated core while its submission is translated, as before; by default it gives the core up |

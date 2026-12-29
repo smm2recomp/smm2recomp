@@ -62,6 +62,7 @@ static uint32_t gw_chunk_draws;  // draws and dispatches recorded since the last
 static bool gw_dirty;             // a storing shader was recorded since the GPU last finished everything (renderer_flush)
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool in_pass;
+static bool pass_depth_written, pass_depth_sampled;  // (this pass: depth read in place, depth_direct_on)
 
 uint64_t vk_completed_seq(void) {
     uint64_t v = 0;
@@ -1351,6 +1352,7 @@ static void begin_pass(void) {
     if (new_shape) LOG("[vk] pass shape %d began\n", new_shape);
     ss_forget();  // (whatever ran between the passes may have set its own state)
     in_pass = true;
+    pass_depth_written = pass_depth_sampled = false;
     pass_serial++;
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
     stat_passes++;
@@ -1544,7 +1546,9 @@ static VkPipeline clear_pipeline(int index, int kind, uint32_t mask, bool depth,
 
 static void clear(int index, int kind, const void *color, uint32_t mask, bool depth, float dval, bool stencil, uint32_t sval,
                   uint32_t smask) {
+    if ((depth || stencil) && in_pass && pass_depth_sampled) { vk_end_pass(); st.rt_dirty = true; }  // (depth read in place)
     begin_pass();
+    pass_depth_written |= depth || stencil;
     VkCommandBuffer cb = vk_cmd();
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
     VkRect2D rect = scissor_rect();
@@ -2173,6 +2177,78 @@ static bool is_attachment(NvnTexture *t) {
     return false;
 }
 
+// A mip chain (3D World's bloom: each level drawn from the one above it, then back up) samples the texture it draws
+// into, but through a sampler whose LOD clamp holds it to other levels than the one drawn. When every sampler that
+// reads the texture in this draw stays on levels below the lowest one drawn, they are read in place through a view of
+// just those levels - other subresources of the image, which nothing in the pass writes: no snapshot, no pass break.
+// The levels sampled are then the same as a snapshot's. Anything else (a level at or above one drawn, a sampler
+// without a LOD clamp, a depth target) is copied as before. Returns the number of levels to view, 0 for a copy.
+static uint32_t feedback_levels_below(ShaderInfo **infos, NvnTexture *t) {
+    static int on = -1;  // LARECOMP_VK_MIP_CHAIN=0: copied, as before
+    if (on < 0) { const char *e = getenv("LARECOMP_VK_MIP_CHAIN"); on = !e || atoi(e) != 0; }
+    if (!on) return 0;
+    const TexBackend *b = t->backend;
+    if (!b || t == st.rt.depth || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT) || b->samples > 1 || b->layers > 1 ||
+        b->base_type != VK_IMAGE_VIEW_TYPE_2D || !st.spool)
+        return 0;
+    uint32_t drawn = b->levels;  // (the lowest level drawn into)
+    for (int i = 0; i < st.rt.ncolor; i++)
+        if (st.rt.color[i] == t) {
+            uint32_t lv = st.rt.has_cview[i] && (st.rt.cview[i].setmask & 1) ? st.rt.cview[i].base_level : 0;
+            if (lv < drawn) drawn = lv;
+        }
+    if (!drawn || drawn >= b->levels) return 0;
+    for (int sg = 0; sg < 2; sg++)
+        for (int i = 0; i < infos[sg]->ntex; i++) {
+            ShaderTexture *st_ = &infos[sg]->tex[i];
+            if (shader_texture_object(sg, st_) != t) continue;
+            int slot = ((int)st_->handle_offset - 0x20) / 8;
+            uint32_t tsc = (uint32_t)(st.tex[sg][slot] >> 20) & 0xFFF;
+            if (st_->type != TEXTYPE_2D || st_->is_image || tsc >= (uint32_t)st.spool->count) return 0;
+            // (a fetch names its level itself, past the sampler's clamp; so does the size of a level, in a query or for a
+            // texel offset: translate.c glsl_sample)
+            char fetch[32], size[32];
+            snprintf(fetch, sizeof fetch, "texelFetch(t%d,", i);
+            snprintf(size, sizeof size, "tsize%d(int(", i);
+            if (!infos[sg]->msl || strstr(infos[sg]->msl, fetch) || strstr(infos[sg]->msl, size)) return 0;
+            const NvnSamplerDesc *d = &((NvnSamplerDesc *)st.spool->entries)[tsc];
+            // (vk_sampler's clamp: a sampler that isn't mipmapped stays within a quarter level of its minimum)
+            float hi = d->min_filter <= 1 ? d->lod_min + 0.25f : d->lod_max < d->lod_min ? d->lod_min : d->lod_max;
+            if (d->lod_min < 0 || hi > 1000 || ceilf(hi) >= (float)drawn) return 0;
+        }
+    return drawn;
+}
+
+// The bound depth target sampled by a draw that writes neither depth nor stencil is read in place too: Vulkan allows
+// sampling an attachment that nothing in its rendering instance writes. A pass that wrote depth already ends first (the
+// next one begins with a barrier), and a depth write or clear after such a read ends the pass again. From
+// super-odyssey-pc-recomp runtime/nvn/vulkan/exec.c 9402-9436, 11966-11985 at fc71b0d (MIT). NVIDIA copies, as it does.
+// LARECOMP_VK_DEPTH_DIRECT=0 / 1: never / always.
+static bool draw_samples_depth;                      // (this draw: onto the pass once begin_pass has run)
+static bool depth_direct_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("LARECOMP_VK_DEPTH_DIRECT");
+        on = e && *e ? atoi(e) != 0 : g_vk.props.vendorID != 0x10DE;
+        LOG("[vk] depth sampled while bound: %s\n", on ? "read in place" : "copied");
+    }
+    return on;
+}
+// (a stencil test that keeps every value writes nothing: SavageWindRecomp exec.c depth_read_only)
+static bool draw_writes_ds(void) {
+    if (!st.rt.depth) return false;
+    if (st.ds[0] && st.ds[1]) return true;
+    if (!st.ds[3]) return false;
+    uint32_t ops = st.ds[5] | st.ds[6] << 8 | st.ds[7] << 16;
+    for (int f = 0; f < 2; f++) {
+        uint32_t o = f ? ops >> 12 : ops;
+        if (!(st.stencil_mask[f] & 0xFF)) continue;
+        for (int k = 0; k < 3; k++)
+            if (stencil_op((o >> (4 * k)) & 0xF) != VK_STENCIL_OP_KEEP) return true;
+    }
+    return false;
+}
+
 static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
     Snap *s = NULL;
     for (int i = 0; i < nsnaps; i++) if (snaps[i].key == t) s = &snaps[i];
@@ -2412,6 +2488,7 @@ static void alias_draw_check(void) {
 
 static void resolve_feedback(Prog *pr) {
     nfeedback = 0;
+    draw_samples_depth = false;
     static int off = -1;
     if (off < 0) off = getenv("LARECOMP_NO_FEEDBACK") != NULL;
     if (off) return;
@@ -2423,6 +2500,29 @@ static void resolve_feedback(Prog *pr) {
             bool have = false;
             for (int k = 0; k < nfeedback; k++) have |= feedback_tex[k] == t;
             if (have || nfeedback == 4) continue;
+            uint32_t below = feedback_levels_below(infos, t);
+            if (below) {
+                TexBackend *b = vk_tex(t, true);
+                if (ct_on()) LOG("[ct] in place %p %ux%u levels 0..%u\n", (void *)t, b->width, b->height, below - 1);
+                feedback_tex[nfeedback] = t;
+                feedback_view[nfeedback++] = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, below, 0, 1,
+                                                           (VkComponentMapping){0}, b->aspect);
+                continue;
+            }
+            if (t == st.rt.depth && !draw_writes_ds() && depth_direct_on()) {
+                TexBackend *b = vk_tex(t, true);
+                if (b && b->image && b->samples <= 1 && (b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+                    if (ct_on()) LOG("[ct] in place %p %ux%u depth\n", (void *)t, b->width, b->height);
+                    if (in_pass && pass_depth_written) { vk_end_pass(); st.rt_dirty = true; }
+                    draw_samples_depth = true;
+                    // (an outdated snapshot isn't renewed here: a later draw that also writes depth takes a new one)
+                    for (int k = 0; k < 8; k++) if (snap_tex[k] == t && !snap_ok[k]) snap_tex[k] = NULL;
+                    feedback_tex[nfeedback] = t;
+                    feedback_view[nfeedback++] = vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, b->levels ? b->levels : 1, 0, 1,
+                                                               (VkComponentMapping){0}, VK_IMAGE_ASPECT_DEPTH_BIT);
+                    continue;
+                }
+            }
             static int nosnap = -1;
             if (nosnap < 0) nosnap = getenv("LARECOMP_NO_SNAPSHOT_REUSE") != NULL;
             int si = -1;
@@ -2463,7 +2563,9 @@ static void resolve_feedback(Prog *pr) {
             }
             feedback_tex[nfeedback] = t;
             feedback_view[nfeedback++] = vk_image_view(dst, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, dst->levels, 0, 1, id, sa);
-            if (si < 0) { static int rr; si = rr++ & 7; snap_tex[si] = t; }
+            for (int k = 0; si < 0 && k < 8; k++) if (!snap_tex[k]) si = k;
+            if (si < 0) { static int rr; si = rr++ & 7; }
+            snap_tex[si] = t;
             snap_ok[si] = true;
             st.rt_dirty = true;
         }
@@ -3700,6 +3802,7 @@ static void draw_(CmdRec *r, bool indexed) {
     if (ct_on()) ct_draw(pr, "draw");
     alias_draw_check();
     resolve_feedback(pr);
+    if (in_pass && pass_depth_sampled && draw_writes_ds()) { vk_end_pass(); st.rt_dirty = true; }
     snap_reason = "draw-depthwrite";
     if (st.rt.depth && st.ds[0] && st.ds[1]) snapshots_invalidate(st.rt.depth);
     snap_reason = "draw-colorwrite";
@@ -3707,6 +3810,8 @@ static void draw_(CmdRec *r, bool indexed) {
         if (st.rt.color[i] && ((st.channel_mask >> (i * 4)) & 0xF)) snapshots_invalidate(st.rt.color[i]);
     lavapipe_mrt_split(pr);
     begin_pass();
+    pass_depth_written |= draw_writes_ds();
+    pass_depth_sampled |= draw_samples_depth;
     if (in_pass) g_pass_last_prog = pr;
     VkCommandBuffer cb = vk_cmd();
 
