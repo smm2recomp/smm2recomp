@@ -44,6 +44,24 @@ uint64_t plat_memory_used(uint64_t *left);
 uint64_t plat_memory_available(void);
 void plat_sleep_until_ns(uint64_t t);      // precise wait for plat_now_ns() >= t
 void plat_thread_realtime(uint64_t period_ns);  // periodic timing thread (vsync): don't coalesce its timers
+// The calling thread is one of the frame's critical threads: on Windows, no power throttling (EcoQoS) for it and, on a
+// hybrid CPU, a preference for the performance cores (selected CPU sets); on Linux / Android with big and little cores
+// (arm64 big.LITTLE, Intel hybrid), its affinity limited to the big ones. LARECOMP_PCORE=0: off. Elsewhere a no-op.
+enum { PLAT_PERF_GAME, PLAT_PERF_RENDER, PLAT_PERF_VSYNC };
+#if defined(_WIN32) || defined(__linux__)
+void plat_thread_perf_core(int role);
+#else
+static inline void plat_thread_perf_core(int role) { (void)role; }
+#endif
+// Linux / Android: a guest thread, on the big cores too; and the calling thread on all of the process's cores again (a
+// thread inherits its creator's affinity, so the shader threads would otherwise stay on the big cores). Elsewhere no-ops.
+#ifdef __linux__
+void plat_thread_guest(void);
+void plat_thread_default_core(void);
+#else
+static inline void plat_thread_guest(void) {}
+static inline void plat_thread_default_core(void) {}
+#endif
 #ifdef _WIN32
 // One process-wide high resolution timer for the kernel's timed waits (kernel.c kwait): set (again) to go off at
 // plat_now_ns() >= t (false: no timer), and waited for by one thread started after it was first set.

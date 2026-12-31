@@ -37,6 +37,7 @@ struct KThread {
     // in-place reboot (kernel_stop_threads): thread_main's setjmp point, where the thread unwinds to and ends
     jmp_buf unwind;
     bool started, finished;
+    bool is_main;          // the game's main thread (kernel_create_main_thread)
     bool joined;           // its host thread was joined (threads_reap; a reboot joins the rest)
     bool want_core;        // waiting for its core (kernel.c "cores"); core: -1 = not pinned
     uint32_t last_svc;     // (diagnostics: kernel_dump_threads)
@@ -68,4 +69,8 @@ KThread *kernel_current_thread(void);
 // Around a host wait inside a service (sockets, TLS): the calling thread's core is free meanwhile
 void kernel_host_wait_begin(void);
 void kernel_host_wait_end(void);
+// Around the handler of a request to a file system object (runtime/ipc.c): the same, unless RECOMP_IPC_KEEPS_CORE
+bool kernel_ipc_core_away(void);
+void kernel_ipc_core_back(bool away);
+void kernel_ipc_note(const char *name);  // the service object a request goes to (the [ipcstat] line, kernel.c)
 uint64_t kernel_heap_size(void);  // bytes from HEAP_BASE set by SetHeapSize

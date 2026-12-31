@@ -116,6 +116,7 @@ static void stop_ahead(void) { vah.stop = 1; }
 static void *worker(void *arg) {
     bool scan = arg != NULL;
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+    plat_thread_default_core();
     vah.t0 = vah.last_log = now_ms();
     maxwell_gmem_base = HEAP_BASE;  // (as the game's translations: the bounds appear in the sources)
     maxwell_gmem_size = HEAP_MAX;

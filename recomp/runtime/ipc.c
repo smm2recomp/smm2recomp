@@ -52,16 +52,26 @@ Service *ipc_in_object(IpcReq *req, int i) {
     return o && o->type == KOBJ_SESSION ? ((KSession *)o)->svc : NULL;
 }
 
+// The service objects' reference counts and the domains' object tables. Guest threads of different cores can be in
+// ipc_handle_request at once, also on one session: a domain's objects all go through its session.
+static pthread_mutex_t g_objs_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static uint32_t session_new(Service *s) {
     KSession *k = calloc(1, sizeof *k);
     k->obj.type = KOBJ_SESSION;
     k->svc = s;
+    pthread_mutex_lock(&g_objs_lock);
     s->refs++;
+    pthread_mutex_unlock(&g_objs_lock);
     return kernel_new_handle(&k->obj);
 }
 
 static void service_release(Service *s) {
-    if (s && --s->refs == 0 && s->on_close) s->on_close(s);
+    if (!s) return;
+    pthread_mutex_lock(&g_objs_lock);
+    bool last = --s->refs == 0;
+    pthread_mutex_unlock(&g_objs_lock);
+    if (last && s->on_close) s->on_close(s);
 }
 
 uint32_t ipc_connect_named_port(const char *name) {
@@ -160,8 +170,10 @@ int ipc_handle_request(Cpu *c, uint32_t handle) {
             req.domain_obj = *(uint32_t *)(payload + 4);
             if (dcmd == 2) {  // close object
                 if (req.domain_obj < 256) {
+                    pthread_mutex_lock(&g_objs_lock);
                     Service *o = sess->domain->objs[req.domain_obj];
                     sess->domain->objs[req.domain_obj] = NULL;
+                    pthread_mutex_unlock(&g_objs_lock);
                     service_release(o);
                 }
                 goto write_response;
@@ -184,7 +196,10 @@ int ipc_handle_request(Cpu *c, uint32_t handle) {
             target = req.domain_obj < 256 ? sess->domain->objs[req.domain_obj] : NULL;
             if (!target) { LOG("[ipc] domain object %u missing\n", req.domain_obj); return 0xE401; }
         }
+        kernel_ipc_note(target->name);
+        bool away = target->off_core && kernel_ipc_core_away();
         target->handler(target, &req, &resp);
+        kernel_ipc_core_back(away);
     } else if (req.type == 5 || req.type == 7) {  // control
         req.cmd = *(uint32_t *)(payload + 8);
         LOG("[ipc] control %u on %s (handle %x)\n", req.cmd, sess->svc->name, handle);
@@ -218,10 +233,18 @@ write_response:;
     int ndomain_out = 0;
     for (int i = 0; i < resp.nobjects; i++) {
         if (dom) {
+            pthread_mutex_lock(&g_objs_lock);
             int id = 1;
             while (id < 256 && sess->domain->objs[id]) id++;
-            sess->domain->objs[id] = resp.objects[i];
-            resp.objects[i]->refs++;
+            if (id < 256) {
+                sess->domain->objs[id] = resp.objects[i];
+                resp.objects[i]->refs++;
+            }
+            pthread_mutex_unlock(&g_objs_lock);
+            if (id == 256) {  // (the table is full: no object, where the slot after the table was written before)
+                LOG("[ipc] domain of %s has no free object id for %s\n", sess->svc->name, resp.objects[i]->name);
+                id = 0;
+            }
             domain_out[ndomain_out++] = id;
         } else {
             resp.move_handles[resp.nmove++] = session_new(resp.objects[i]);

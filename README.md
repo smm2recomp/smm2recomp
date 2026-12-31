@@ -292,6 +292,7 @@ SMM2 Recomp is licensed under the [GNU General Public License v3.0 or later](LIC
 It includes code under other licenses, which keep their own terms:
 
 - the recompiler started as a fork of [LAS Recomp](https://github.com/peiikai/LASRecomp) (MIT, [recomp/LICENSE-LASRecomp](recomp/LICENSE-LASRecomp))
+- the Vulkan backend's handling of shaders that store to guest memory comes from [Savage Wind Recomp](https://github.com/Revivedx/SavageWindRecomp) (MIT, [recomp/LICENSE-SavageWindRecomp](recomp/LICENSE-SavageWindRecomp))
 - the third-party libraries in `recomp/third_party/` each have their own license file (Dear ImGui, SMAA, bcdec, Mbed TLS and others)
 
 The optional course pack is not part of this project or its downloads: the app downloads it onto your device when you

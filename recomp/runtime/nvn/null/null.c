@@ -100,7 +100,8 @@ void backend_present(NvnTexture *t) {
     (void)t;
     total_frames++;
     extern void input_frame(uint64_t frame);
-    input_frame(total_frames);
+    extern bool rq_is_render_thread(void);
+    if (!rq_is_render_thread()) input_frame(total_frames);  // (else nvnQueuePresentTexture calls it)
     extern void fnprof_frame(uint64_t frame);
     fnprof_frame(total_frames);
     extern void warp_frame(uint64_t frame);

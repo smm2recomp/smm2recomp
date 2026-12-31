@@ -111,6 +111,8 @@ typedef struct NvnWindow {
 typedef struct NvnSync {
     volatile int signaled;
     volatile uint64_t seq;  // GPU submission this fence belongs to (renderer_fence_seq), 0 = none
+    volatile uint64_t item;  // (render queue, rqueue.h) the queued submission it belongs to, 0 = seq says
+    volatile uint32_t rec, exe;  // (render queue) times a command list was recorded with it / such a list ran
 } NvnSync;
 
 // ---- command recording (stored in guest command memory)

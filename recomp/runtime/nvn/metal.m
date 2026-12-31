@@ -1678,7 +1678,8 @@ void backend_present(NvnTexture *t) {
     total_frames++;
     g_frame_counter++;
     extern void input_frame(uint64_t frame);
-    input_frame(total_frames);
+    extern bool rq_is_render_thread(void);
+    if (!rq_is_render_thread()) input_frame(total_frames);  // (else nvnQueuePresentTexture calls it)
     static long slow_ms = -1;  // LARECOMP_SLOW_FRAME_MS=<ms>: sleep per presented frame (simulate a slow machine)
     if (slow_ms < 0) slow_ms = getenv("LARECOMP_SLOW_FRAME_MS") ? atol(getenv("LARECOMP_SLOW_FRAME_MS")) : 0;
     if (slow_ms > 0 && total_frames > 2600) usleep((useconds_t)slow_ms * 1000);

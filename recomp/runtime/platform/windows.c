@@ -130,6 +130,102 @@ bool plat_alarm_set(uint64_t t) {
 
 bool plat_alarm_wait(void) { return WaitForSingleObject(alarm_timer, INFINITE) == WAIT_OBJECT_0; }
 
+// ---- performance cores (hybrid CPUs: P-cores + E-cores)
+// Windows may run the game, render and vsync threads on efficiency cores, where they run far slower. Each of those
+// threads opts out of power throttling (EcoQoS) and, on a hybrid CPU, selects the CPU sets of the faster cores
+// (EfficiencyClass above the lowest). Selected CPU sets are a soft preference, never a hard pin, and they are only the
+// cores the process affinity allows: when the affinity already excludes the E-cores (or the P-cores), nothing is
+// selected, so an affinity-limited run (e.g. 0xF) schedules exactly as before. Not hybrid: no CPU sets.
+// LARECOMP_PCORE=0: none of this (the process-wide opt-out in plat_init stays).
+static INIT_ONCE pcore_once = INIT_ONCE_STATIC_INIT;
+static bool pcore_off;
+static ULONG *pcore_ids;  // the selected CPU set ids (NULL: no selection)
+static ULONG pcore_n;
+static const char *pcore_how = "";
+
+static BOOL CALLBACK pcore_init(PINIT_ONCE o, PVOID p, PVOID *c) {
+    (void)o, (void)p, (void)c;
+    const char *e = getenv("LARECOMP_PCORE");
+    if (e && *e && atoi(e) == 0) {
+        pcore_off = true;
+        fprintf(stderr, "[pcore] off (LARECOMP_PCORE=0): default scheduling, thread power throttling unchanged\n");
+        return TRUE;
+    }
+    ULONG len = 0;
+    GetSystemCpuSetInformation(NULL, 0, &len, GetCurrentProcess(), 0);
+    uint8_t *buf = len ? malloc(len) : NULL;
+    if (!buf || !GetSystemCpuSetInformation((PSYSTEM_CPU_SET_INFORMATION)buf, len, &len, GetCurrentProcess(), 0)) {
+        free(buf);
+        pcore_how = " (CPU sets unavailable)";
+        fprintf(stderr, "[pcore] CPU set information unavailable (error %lu): power throttling off only\n", GetLastError());
+        return TRUE;
+    }
+    // The process affinity mask covers its primary group only: filter by it when the system has a single group.
+    DWORD_PTR proc = 0, sys = 0;
+    bool filter = GetActiveProcessorGroupCount() == 1 && GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys) && proc;
+    int lo = 255, hi = -1, all_p = 0, all_e = 0, ok_p = 0, ok_e = 0, n = 0;
+    for (ULONG off = 0; off < len;) {  // pass 1: the efficiency classes
+        SYSTEM_CPU_SET_INFORMATION *i = (SYSTEM_CPU_SET_INFORMATION *)(buf + off);
+        if (!i->Size) break;
+        if (i->Type == CpuSetInformation) {
+            int ec = i->CpuSet.EfficiencyClass;
+            if (ec < lo) lo = ec;
+            if (ec > hi) hi = ec;
+            n++;
+        }
+        off += i->Size;
+    }
+    bool hybrid = n && hi > lo;
+    if (hybrid) pcore_ids = calloc((size_t)n, sizeof *pcore_ids);
+    for (ULONG off = 0; off < len;) {  // pass 2: count, and the P-cores the affinity allows
+        SYSTEM_CPU_SET_INFORMATION *i = (SYSTEM_CPU_SET_INFORMATION *)(buf + off);
+        if (!i->Size) break;
+        if (i->Type == CpuSetInformation) {
+            bool perf = i->CpuSet.EfficiencyClass > lo;
+            bool allowed = !filter || (i->CpuSet.Group == 0 && i->CpuSet.LogicalProcessorIndex < 64 &&
+                                       (proc >> i->CpuSet.LogicalProcessorIndex) & 1);
+            perf ? all_p++ : all_e++;
+            if (allowed) perf ? ok_p++ : ok_e++;
+            if (allowed && perf && pcore_ids) pcore_ids[pcore_n++] = i->CpuSet.Id;
+        }
+        off += i->Size;
+    }
+    free(buf);
+    if (!hybrid) {
+        pcore_how = " (not hybrid: no CPU sets)";
+        fprintf(stderr, "[pcore] CPU not hybrid (%d logical processors, one efficiency class): power throttling off, "
+                        "no CPU sets\n", n);
+    } else if (!ok_p || !ok_e) {
+        free(pcore_ids), pcore_ids = NULL, pcore_n = 0;
+        pcore_how = " (affinity decides: no CPU sets)";
+        fprintf(stderr, "[pcore] hybrid CPU: %d performance + %d efficiency logical processors; the process affinity "
+                        "allows %d + %d: no CPU sets (the affinity decides), power throttling off\n", all_p, all_e, ok_p, ok_e);
+    } else {
+        pcore_how = " (performance-core CPU sets)";
+        fprintf(stderr, "[pcore] hybrid CPU: %d performance + %d efficiency logical processors%s; game/render/vsync "
+                        "threads prefer the %d performance ones, power throttling off\n", all_p, all_e,
+                filter && (ok_p != all_p || ok_e != all_e) ? " (affinity-limited)" : "", ok_p);
+    }
+    return TRUE;
+}
+
+void plat_thread_perf_core(int role) {
+    InitOnceExecuteOnce(&pcore_once, pcore_init, NULL, NULL);
+    if (pcore_off) return;
+    THREAD_POWER_THROTTLING_STATE tp = {
+        .Version = THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        .ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        .StateMask = 0,  // (controlled, and off: never EcoQoS)
+    };
+    bool thr = SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &tp, sizeof tp) != 0;
+    bool sets = !pcore_ids || SetThreadSelectedCpuSets(GetCurrentThread(), pcore_ids, pcore_n) != 0;
+    static volatile LONG logged;  // (once per role: a reboot's new game thread applies the same, quietly)
+    static const char *const names[] = {"game", "render", "vsync"};
+    if (role < 0 || role > 2 || (InterlockedOr(&logged, 1 << role) & (1 << role))) return;
+    fprintf(stderr, "[pcore] %s thread: power throttling %s%s%s\n", names[role], thr ? "off" : "unchanged (refused)",
+            pcore_how, sets ? "" : " (CPU sets refused)");
+}
+
 void plat_thread_realtime(uint64_t period_ns) {
     (void)period_ns;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);

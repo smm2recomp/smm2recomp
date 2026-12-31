@@ -121,6 +121,8 @@ void settings_load(void) {
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "mute_in_background")) g_settings.mute_in_background = atoi(val) != 0;
         else if (!strcmp(key, "skip_intro")) g_settings.skip_intro = atoi(val) != 0;
+        else if (!strcmp(key, "render_thread"))  // (anything else: default)
+            g_settings.render_thread = !strcmp(val, "on") ? RT_ON : !strcmp(val, "off") ? RT_OFF : RT_DEFAULT;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
         else if (!strcmp(key, "show_memory")) g_settings.show_memory = atoi(val) != 0;
         else if (!strcmp(key, "ahead_fast")) g_settings.ahead_fast = atoi(val) != 0;
@@ -211,6 +213,8 @@ void settings_save(void) {
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "mute_in_background = %d\n", g_settings.mute_in_background);
     fprintf(f, "skip_intro = %d\n", g_settings.skip_intro);
+    fprintf(f, "# render_thread: default (the game picks for this computer), on or off; read when the game starts\n");
+    fprintf(f, "render_thread = %s\n", g_settings.render_thread == RT_ON ? "on" : g_settings.render_thread == RT_OFF ? "off" : "default");
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
     fprintf(f, "show_memory = %d\n", g_settings.show_memory);
     fprintf(f, "ahead_fast = %d\n", g_settings.ahead_fast);

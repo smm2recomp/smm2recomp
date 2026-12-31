@@ -411,6 +411,14 @@ void shader_ahead_prefer(const char *rel);
 // ------------------------------------------------------------------ IStorage (raw RomFS image)
 typedef struct { int fd; uint64_t size; } Storage;
 
+// A file system object: its requests wait for the disk and the OS, with the caller's emulated core free
+// (runtime/kernel.c kernel_ipc_core_away)
+static Service *fs_object(const char *name, ServiceHandler h, void *state) {
+    Service *s = service_new(name, h, state);
+    s->off_core = true;
+    return s;
+}
+
 static void storage(Service *s, IpcReq *req, IpcResp *resp) {
     Storage *st = s->state;
     switch (req->cmd) {
@@ -457,7 +465,7 @@ static Service *open_romfs_storage(void) {
     struct stat sb;
     if (romfs_fd >= 0 && !fstat(romfs_fd, &sb)) st->size = sb.st_size;
     else st->size = g_rix.size;
-    return service_new("IStorage(romfs)", storage, st);
+    return fs_object("IStorage(romfs)", storage, st);
 }
 
 // What a fatal error is likely about, for the error message (runtime/platform: plat_fatal_notice); "" when unknown
@@ -485,7 +493,7 @@ static Service *open_data_storage(uint64_t data_id) {
     static struct { uint64_t id; RomfsIndex *ix; } open_[16];
     static int n;
     for (int i = 0; i < n; i++)
-        if (open_[i].id == data_id) return service_new("IStorage(data)", data_storage, open_[i].ix);
+        if (open_[i].id == data_id) return fs_object("IStorage(data)", data_storage, open_[i].ix);
     char dir[64], why[256];
     snprintf(dir, sizeof dir, "sysdata/%016llx", (unsigned long long)data_id);
     struct stat st;
@@ -494,7 +502,7 @@ static Service *open_data_storage(uint64_t data_id) {
     if (!romfs_index(dir, NULL, ix, why, sizeof why)) { LOG("[fs] %s: %s\n", dir, why); free(ix); return NULL; }
     open_[n].id = data_id, open_[n].ix = ix, n++;
     LOG("[fs] system data %016llx: %s (%d files)\n", (unsigned long long)data_id, dir, ix->nfiles);
-    return service_new("IStorage(data)", data_storage, ix);
+    return fs_object("IStorage(data)", data_storage, ix);
 }
 
 // ------------------------------------------------------------------ host-directory filesystem
@@ -656,7 +664,7 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
         HostFile *f = calloc(1, sizeof *f);
         f->fd = fd;
         strlcpy(f->path, p, sizeof f->path);
-        ipc_return_object(resp, service_new("IFile", file, f));
+        ipc_return_object(resp, fs_object("IFile", file, f));
         break;
     }
     case 9: {  // OpenDirectory(mode)
@@ -666,7 +674,7 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
         hd->d = d;
         hd->mode = (int)IN(uint32_t, 0);
         snprintf(hd->path, sizeof hd->path, "%s", p);
-        ipc_return_object(resp, service_new("IDirectory", directory, hd));
+        ipc_return_object(resp, fs_object("IDirectory", directory, hd));
         break;
     }
     case 10: break;  // Commit
@@ -692,7 +700,7 @@ static Service *open_host_fs(const char *sub) {
         if (*q == '/') { *q = 0; mkdir(cmd, 0755); *q = '/'; }
     mkdir(cmd, 0755);
     LOG("[fs] mounted host directory %s\n", fs->root);
-    return service_new("IFileSystem", filesystem, fs);
+    return fs_object("IFileSystem", filesystem, fs);
 }
 
 // ------------------------------------------------------------------ fsp-srv
