@@ -466,6 +466,8 @@ void rt_unwind_point(void) {
 static void *thread_main(void *arg) {
     KThread *t = arg;
     t_cur = t;
+    plat_thread_guest();
+    if (t->is_main) plat_thread_perf_core(PLAT_PERF_GAME);  // (the game's frame runs here)
     crash_handler_install();
     rt_set_fpcr(0);
     pthread_mutex_lock(&g_klock);
@@ -541,6 +543,7 @@ KThread *kernel_create_main_thread(uint64_t entry, uint64_t stack_size, int prio
     uint64_t stack = STACK_BASE + STACK_SIZE - ((stack_size + 0xFFFF) & ~0xFFFFull);
     region_add(stack, stack_size, 0xB, 3);
     KThread *t = thread_new(entry, 0, stack + stack_size, prio, 0);
+    t->is_main = true;
     t->handle = kernel_new_handle(&t->obj);
     return t;
 }

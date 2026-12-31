@@ -10,6 +10,10 @@
 #include <unistd.h>
 #include "../runtime/nvn/buildsync.h"
 
+#ifdef __linux__
+void plat_thread_default_core(void) {}  // (runtime/platform/linux.c, not linked here)
+#endif
+
 static int failures;
 #define CHECK(name, cond) do { if (!(cond)) { printf("FAIL %s: %s (line %d)\n", name, #cond, __LINE__); failures++; return; } } while (0)
 

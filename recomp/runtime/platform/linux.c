@@ -14,6 +14,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,11 @@
 #include <unistd.h>
 
 #include "../platform.h"
+
+#ifdef __ANDROID__  // (Bionic has no pthread_setaffinity_np: the calling thread's own, which is all it is used for)
+static int set_own_affinity(pthread_t t, size_t n, const cpu_set_t *set) { (void)t; return sched_setaffinity(gettid(), n, set); }
+#define pthread_setaffinity_np set_own_affinity
+#endif
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -91,6 +97,156 @@ uint64_t plat_now_ns(void) {
 void plat_sleep_until_ns(uint64_t t) {
     struct timespec ts = {.tv_sec = (time_t)(t / 1000000000u), .tv_nsec = (long)(t % 1000000000u)};
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+}
+
+// The frame's critical threads on the big cores of a big.LITTLE / hybrid CPU: the scheduler places a thread by its recent
+// load, so the game or render thread, idle for part of each frame, may land on a little core. A core's class: its
+// cpu_capacity (arm64), the kernel's P / E core lists (Intel), else its highest frequency; within the process affinity.
+// LARECOMP_PCORE=0: off.
+static pthread_once_t pcore_once = PTHREAD_ONCE_INIT;
+static cpu_set_t pcore_set, pcore_all;  // the big cores; the process's own cores (plat_thread_default_core)
+static int pcore_n;  // 0: no selection (off, not hybrid, one class allowed, or one big core)
+
+static long cpu_sysfs_long(int cpu, const char *file) {
+    char p[96], b[32];
+    snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/%s", cpu, file);
+    FILE *f = fopen(p, "r");
+    if (!f) return -1;
+    long v = fgets(b, sizeof b, f) ? atol(b) : -1;
+    fclose(f);
+    return v;
+}
+
+// "0-7,16-23" (a sysfs cpu list) into a set; the number of cpus, or -1 when the file is missing / empty
+static int cpulist_read(const char *path, cpu_set_t *set) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char b[256];
+    bool ok = fgets(b, sizeof b, f) != NULL;
+    fclose(f);
+    if (!ok) return -1;
+    CPU_ZERO(set);
+    int n = 0;
+    for (char *p = b; *p && *p != '\n';) {
+        char *q;
+        long lo = strtol(p, &q, 10), hi = lo;
+        if (q == p) break;
+        if (*q == '-') hi = strtol(q + 1, &q, 10);
+        for (long c = lo; c <= hi && c < CPU_SETSIZE; c++) { CPU_SET((int)c, set); n++; }
+        p = *q == ',' ? q + 1 : q;
+    }
+    return n ? n : -1;
+}
+
+static void pcore_log_set(const char *how, int ncpu) {
+    char list[256] = "";
+    size_t n = 0;
+    for (int c = 0; c < CPU_SETSIZE; c++)
+        if (CPU_ISSET(c, &pcore_set) && n < sizeof list - 8) n += (size_t)snprintf(list + n, sizeof list - n, "%s%d", n ? "," : "", c);
+    fprintf(stderr, "[pcore] big.LITTLE / hybrid CPU (%s): game threads on cores %s (%d of %d)\n", how, list, pcore_n, ncpu);
+}
+
+static void pcore_find(void) {
+    const char *e = getenv("LARECOMP_PCORE");
+    if (e && *e && atoi(e) == 0) { fprintf(stderr, "[pcore] off (LARECOMP_PCORE=0): default scheduling\n"); return; }
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) return;
+    pcore_all = allowed;
+    int ncpu = CPU_COUNT(&allowed);
+    char how[96];
+#if defined(__aarch64__) || defined(__arm__)
+    // big = every class above the lowest, the lowest found among all the CPU's cores, not only those the affinity allows
+    // (Android may keep the app in front off the little cores: the middle ones would count as little)
+    long cap[CPU_SETSIZE], lo = -1, hi = -1, nconf = sysconf(_SC_NPROCESSORS_CONF);
+    int ncap = nconf > 0 && nconf < CPU_SETSIZE ? (int)nconf : CPU_SETSIZE;
+    for (int c = 0; c < ncap; c++) {
+        cap[c] = cpu_sysfs_long(c, "cpu_capacity");
+        if (cap[c] <= 0) continue;
+        if (lo < 0 || cap[c] < lo) lo = cap[c];
+        if (cap[c] > hi) hi = cap[c];
+    }
+    if (lo > 0 && hi > lo) {
+        CPU_ZERO(&pcore_set);
+        for (int c = 0; c < ncap; c++)
+            if (CPU_ISSET(c, &allowed) && cap[c] > lo) { CPU_SET(c, &pcore_set); pcore_n++; }
+        if (!pcore_n) { fprintf(stderr, "[pcore] the affinity allows only little cores: default scheduling\n"); return; }
+        snprintf(how, sizeof how, "cpu_capacity %ld..%ld", lo, hi);
+        pcore_log_set(how, ncpu);
+        return;
+    }
+    if (lo > 0) { fprintf(stderr, "[pcore] %d cores of one capacity: default scheduling\n", ncpu); return; }
+#else
+    // Intel hybrid: the kernel lists the P and E cores (these files exist only on a hybrid CPU)
+    cpu_set_t pc, ec;
+    if (cpulist_read("/sys/devices/cpu_core/cpus", &pc) > 0 && cpulist_read("/sys/devices/cpu_atom/cpus", &ec) > 0) {
+        CPU_AND(&pcore_set, &pc, &allowed);
+        CPU_AND(&ec, &ec, &allowed);
+        if (CPU_COUNT(&pcore_set) && CPU_COUNT(&ec)) {
+            pcore_n = CPU_COUNT(&pcore_set);
+            pcore_log_set("cpu_core / cpu_atom", ncpu);
+            return;
+        }
+        fprintf(stderr, "[pcore] hybrid CPU, but the affinity allows one kind only: default scheduling\n");
+        return;
+    }
+#endif
+    // Otherwise each core's highest frequency, and only a large gap counts: a desktop's favoured cores (Turbo Boost Max
+    // 3.0, some Ryzen frequency drivers) report a few percent more than the rest of the same kind of core, and pinning
+    // the game to those one or two would be a big regression. Big and little when the slowest is under 80 % of the
+    // fastest; big = every core within 80 % of the fastest.
+    long f[CPU_SETSIZE], flo = -1, fhi = -1;
+    for (int c = 0; c < CPU_SETSIZE; c++) {
+        f[c] = CPU_ISSET(c, &allowed) ? cpu_sysfs_long(c, "cpufreq/cpuinfo_max_freq") : -1;
+        if (f[c] <= 0) continue;
+        if (flo < 0 || f[c] < flo) flo = f[c];
+        if (f[c] > fhi) fhi = f[c];
+    }
+    if (flo <= 0 || flo * 5 >= fhi * 4) {
+        fprintf(stderr, "[pcore] %d cores of one class (highest frequency %ld..%ld kHz): default scheduling\n", ncpu, flo, fhi);
+        return;
+    }
+    CPU_ZERO(&pcore_set);
+    for (int c = 0; c < CPU_SETSIZE; c++)
+        if (f[c] > 0 && f[c] * 5 >= fhi * 4) { CPU_SET(c, &pcore_set); pcore_n++; }
+    snprintf(how, sizeof how, "highest frequency %ld..%ld kHz", flo, fhi);
+    pcore_log_set(how, ncpu);
+}
+
+// (one big core: no selection, or the main and render threads would share it)
+static void pcore_init(void) {
+    pcore_find();
+    if (pcore_n != 1) return;
+    pcore_n = 0;
+    fprintf(stderr, "[pcore] only one big core: default scheduling\n");
+}
+
+void plat_thread_default_core(void) {
+    pthread_once(&pcore_once, pcore_init);
+    if (pcore_n) pthread_setaffinity_np(pthread_self(), sizeof pcore_all, &pcore_all);
+}
+
+// The game's other threads join the big cores too, when there are at least 4 (as many as the Switch's own cores); with
+// fewer they stay on all cores, or they would crowd out the main and render threads. LARECOMP_PCORE_GUEST=0: never.
+void plat_thread_guest(void) {
+    pthread_once(&pcore_once, pcore_init);
+    if (!pcore_n) return;
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("LARECOMP_PCORE_GUEST");
+        on = pcore_n >= 4 && (!e || !*e || atoi(e) != 0);
+        fprintf(stderr, "[pcore] guest threads: %s\n", on ? "big cores" : "all cores");
+    }
+    pthread_setaffinity_np(pthread_self(), sizeof (on ? pcore_set : pcore_all), on ? &pcore_set : &pcore_all);
+}
+
+void plat_thread_perf_core(int role) {
+    pthread_once(&pcore_once, pcore_init);
+    if (!pcore_n) return;
+    bool ok = pthread_setaffinity_np(pthread_self(), sizeof pcore_set, &pcore_set) == 0;
+    static _Atomic int logged;  // (once per role: a reboot's new game thread applies the same, quietly)
+    static const char *const names[] = {"game", "render", "vsync"};
+    if (role < 0 || role > 2 || (atomic_fetch_or(&logged, 1 << role) & (1 << role))) return;
+    fprintf(stderr, "[pcore] %s thread: %s\n", names[role], ok ? "big cores" : "affinity refused (default scheduling)");
 }
 
 // Real-time scheduling where the user may have it (rtkit / limits.conf), else just a higher priority: keeps the

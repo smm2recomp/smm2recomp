@@ -110,6 +110,7 @@ extern __thread uint64_t g_blocked_ns;  // kernel.c: this thread's time blocked 
 static void *rq_main(void *arg) {
     (void)arg;
     on_rt = true;
+    plat_thread_perf_core(PLAT_PERF_RENDER);
     for (;;) {
         pthread_mutex_lock(&mx);
         if (!head) {  // (idle, not the frame's work: vulkan/exec.c vk_pace_frame)

@@ -8,6 +8,7 @@
 #ifndef LOG
 #include "rt.h"
 #endif
+#include "../platform.h"
 #include "buildsync.h"
 
 PrefetchStats g_prefetch;
@@ -166,6 +167,7 @@ static void unlink_job(JobQueue *q, BuildJob *j) {  // (under q->lock)
 }
 static void *worker(void *a) {
     JobQueue *q = a;
+    plat_thread_default_core();  // (not the big cores of the thread that started it: platform.h)
     for (;;) {
         pthread_mutex_lock(&q->lock);
         while (!q->head) pthread_cond_wait(&q->cond, &q->lock);

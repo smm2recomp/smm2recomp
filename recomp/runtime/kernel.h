@@ -37,6 +37,7 @@ struct KThread {
     // in-place reboot (kernel_stop_threads): thread_main's setjmp point, where the thread unwinds to and ends
     jmp_buf unwind;
     bool started, finished;
+    bool is_main;          // the game's main thread (kernel_create_main_thread)
     bool joined;           // its host thread was joined (threads_reap; a reboot joins the rest)
     bool want_core;        // waiting for its core (kernel.c "cores"); core: -1 = not pinned
     uint32_t last_svc;     // (diagnostics: kernel_dump_threads)

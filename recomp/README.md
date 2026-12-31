@@ -324,6 +324,8 @@ Added for SMM2:
 | `LARECOMP_RENDER_THREAD=0` / `1` | (run with the Vulkan backend only so far) the game's submissions translated on the submitting thread, as before / on a render thread of our own; over the settings file's `render_thread = default \| on \| off` (default: on, off on Apple systems; the `[rq]` line at start says what decided) |
 | `LARECOMP_VK_MIP_CHAIN=0` | (Vulkan) a draw into one mip level of a texture that samples only its larger levels gets a copy of the texture, as before; by default it reads them in place |
 | `LARECOMP_VK_DEPTH_DIRECT=0` / `1` | (Vulkan) a draw that samples the depth it only tests against gets a copy of it, as before / reads it in place (default: in place, copied on NVIDIA) |
+| `LARECOMP_PCORE=0` | (Windows, Linux, Android) the game's threads on whichever cores the system picks, as before; by default, on a CPU with fast and slow cores, they run on the fast ones (Windows: the main, render and vsync threads prefer them). The `[pcore]` lines at start say what was found |
+| `LARECOMP_PCORE_GUEST=0` | (Linux, Android) only the main, render and vsync threads on the fast cores, as with fewer than 4 fast ones |
 | `LARECOMP_SYNC_EARLY=0` | (Vulkan) a fence wait waits for the fence's own submission, as before; by default it waits one fence behind, so the game builds the next frame while the GPU draws this one (`runtime/nvn/vulkan/exec.c` `renderer_wait_seq`) |
 | `LARECOMP_SYNC_KEEPS_CORE=1` | (Vulkan) a guest thread keeps its emulated core while it waits for the GPU at a fence, as before; by default it gives the core up |
 | `LARECOMP_SUBMIT_KEEPS_CORE=1` | with the render thread off, a guest thread keeps its emulated core while its submission is translated, as before; by default it gives the core up |
